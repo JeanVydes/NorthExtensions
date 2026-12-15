@@ -1,10 +1,17 @@
 # Native SDK tools
 
-The external host selects either the original integer calculator or, when
-`NORTH_AGENT_READ_ROOT` is set, the published `norte-tools 0.1.0` `ReadTool`.
-The loop derives declarations from the same Norte `ToolRegistry` that dispatches
-typed calls. It retains the native call IDs and inference continuity, and feeds
-only bounded text to the model, not the SDK's structured audit projection.
+The external host composes the integer calculator and published
+`norte-tools 0.1.0` `ReadTool` independently. The calculator defaults on when no
+read root is provided; set `NORTH_AGENT_CALCULATOR=1` alongside
+`NORTH_AGENT_READ_ROOT` to register both, or use `0` to disable the calculator.
+The same Norte `ToolRegistry` provides declarations and dispatches typed calls.
+The loop preserves approved native parts, structured content, error status and
+call identities under per-result and cumulative budgets. The example host
+discloses only its authorized text and a safe functional-error message. It
+does not send the SDK's read audit metadata, and executor failures still stop
+the loop. Any future policy that permits media or references must authorize
+those independently; preservation in the SDK domain does not imply a wire
+can transmit every part.
 
 Set `NORTH_AGENT_MAX_INFERENCES` (1–16, default 2) and
 `NORTH_AGENT_MAX_TOOL_CALLS` (0–32, default 1) to bound the run. The host also
@@ -47,8 +54,9 @@ authority over traversal and opening in the host. Neither SDK nor North is
 changed in this slice.
 
 To exercise only a synthetic file through the live host and North CLI, use the
-first vertical's smoke script with `--read-fixture`. The script generates its
-own temporary directory and does not read files from an existing workspace.
+first vertical's smoke script with `--read-fixture`. For both tools in one loop, use `--read-then-multiply` instead. The script
+creates its own temporary directory and does not read files from existing
+workspaces.
 The normal CI does not call the provider.
 
 The live Linux smoke used Savant 1.4 over the SDK Responses adapter, the
@@ -58,3 +66,10 @@ its exact unpredictable line. The parent and two distinct child executions
 all reached committed Completed observations. Native continuity events were
 observed on both children (two and one). No project file or credential
 content was sent as model input.
+
+The mixed-tool profile was also exercised with Savant 1.4 through the North
+CLI and RAEP. The host read newly generated operands and multiplied them in
+the same invocation. It returned the exact expected product after three
+distinct, settled child inferences and two authorized tool calls. The parent
+completed. Native continuity events were observed in both tool-requesting
+inferences.

@@ -1,89 +1,152 @@
 //! Explicit host selection of native SDK declarations and authorized executors.
 
-use norte_core::{Cancellation, Error, FnTool, Result, ToolDeclaration, ToolOutput, ToolRegistry};
+use norte_core::{
+    Cancellation, Error, FnTool, Result, ToolDeclaration, ToolName, ToolOutput, ToolRegistry,
+};
 use std::{ffi::OsString, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
 #[cfg(target_os = "linux")]
 const MAX_MATCHES: usize = 100;
 
+// This host's operator settings, not a list of executable tools. Each run
+// builds its own SDK registry with capability checks bound to that run.
 #[derive(Clone)]
-pub(super) enum Tools {
-    Calculator,
+pub(super) struct Tools {
+    calculator: Option<CancellationToken>,
     #[cfg(target_os = "linux")]
-    Read(super::read_fs::Root),
+    read: Option<(super::read_fs::Root, CancellationToken)>,
 }
 
 impl Tools {
-    pub(super) fn from_operator_root(root: Option<OsString>) -> Result<Self> {
-        let Some(path) = root else {
-            return Ok(Self::Calculator);
+    pub(super) fn from_operator(
+        path: Option<OsString>,
+        calculator: Option<OsString>,
+        grants: &super::Grants,
+    ) -> Result<Self> {
+        let enabled = match calculator {
+            None => path.is_none(),
+            Some(value) if value == "1" => true,
+            Some(value) if value == "0" => false,
+            Some(_) => {
+                return Err(Error::InvalidInput(
+                    "NORTH_AGENT_CALCULATOR must be 0 or 1".to_owned(),
+                ));
+            }
         };
-        #[cfg(target_os = "linux")]
-        {
-            super::read_fs::Root::open(std::path::Path::new(&path)).map(Self::Read)
-        }
         #[cfg(not(target_os = "linux"))]
-        {
-            drop(path);
-            Err(Error::InvalidInput(
-                "confined read is only available on Linux".to_owned(),
-            ))
+        if path.is_some() {
+            return Err(Error::InvalidInput(
+                "confined read requires Linux".to_owned(),
+            ));
         }
+        Ok(Self {
+            calculator: enabled.then(|| grants.calculator.clone()),
+            #[cfg(target_os = "linux")]
+            read: path
+                .map(|path| super::read_fs::Root::open(std::path::Path::new(&path)))
+                .transpose()?
+                .map(|root| (root, grants.read.clone())),
+        })
     }
 
     pub(super) fn bind(
         self,
-        grant: CancellationToken,
         cancelled: Cancellation,
-    ) -> Result<ToolRegistry> {
-        let allowed = move || !grant.is_cancelled() && !cancelled.is_cancelled();
+    ) -> Result<(
+        ToolRegistry,
+        impl Fn(&ToolName, ToolOutput) -> Option<ToolOutput> + Send + Sync,
+    )> {
         let mut registry = ToolRegistry::new();
-        match self {
-            Self::Calculator => {
-                registry.register_tool_declaration(ToolDeclaration::new(
-                    "multiply",
-                    "Multiply two signed 32-bit integers exactly.",
-                    Arc::new(FnTool::new(move |args: arguments::Factors| {
-                        let granted = allowed();
-                        async move {
-                            if !granted {
-                                return Err(Error::InvalidInput("tool not granted".to_owned()));
-                            }
-                            let product = i64::from(args.left)
-                                .checked_mul(i64::from(args.right))
-                                .ok_or_else(|| {
-                                Error::InvalidInput("invalid factors".to_owned())
-                            })?;
-                            Ok(ToolOutput::text(product.to_string()))
-                        }
-                    })),
-                ))?;
-            }
-            #[cfg(target_os = "linux")]
-            Self::Read(root) => {
-                let limits = norte_tools::ReadLimits {
-                    max_file_bytes: 128 * 1024,
-                    max_output_bytes: 8 * 1024,
-                    max_lines: 100,
-                    max_matches: MAX_MATCHES,
-                    max_line_width: 512,
-                };
-                let access: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new(allowed);
-                let storage_access = Arc::clone(&access);
-                let read = norte_tools::ReadTool::new()
-                    .with_file_system(root.bind(move || storage_access()))
-                    .with_limits(limits);
-                let mut declaration = read.into_declaration();
-                declaration.executor = Arc::new(ReadAccess {
-                    inner: declaration.executor,
-                    access,
-                });
-                registry.register_tool_declaration(declaration)?;
-            }
+        if let Some(grant) = &self.calculator
+            && !grant.is_cancelled()
+        {
+            register_calculator(&mut registry, grant.clone(), cancelled.clone())?;
         }
-        Ok(registry)
+        #[cfg(target_os = "linux")]
+        if let Some((root, grant)) = &self.read
+            && !grant.is_cancelled()
+        {
+            register_read(&mut registry, root, grant.clone(), cancelled.clone())?;
+        }
+        Ok((registry, move |name: &ToolName, output: ToolOutput| {
+            if cancelled.is_cancelled() {
+                return None;
+            }
+            let grant = match name.as_str() {
+                "multiply" => self.calculator.as_ref()?,
+                #[cfg(target_os = "linux")]
+                "read" => &self.read.as_ref()?.1,
+                _ => return None,
+            };
+            if grant.is_cancelled() {
+                return None;
+            }
+            // The two local executors expose only their documented text. In
+            // particular, read's structured audit report is not model input.
+            if output.is_error {
+                return Some(ToolOutput::error(
+                    "The tool could not complete the request.",
+                ));
+            }
+            let [norte_core::Part::Text(text)] = output.parts.as_slice() else {
+                return None;
+            };
+            (text.text.len() <= 16_384).then(|| ToolOutput::text(text.text.clone()))
+        }))
     }
+}
+
+fn register_calculator(
+    registry: &mut ToolRegistry,
+    grant: CancellationToken,
+    cancelled: Cancellation,
+) -> Result<()> {
+    registry.register_tool_declaration(ToolDeclaration::new(
+        "multiply",
+        "Multiply two signed 32-bit integers exactly.",
+        Arc::new(FnTool::new(move |args: arguments::Factors| {
+            let grant = grant.clone();
+            let cancelled = cancelled.clone();
+            async move {
+                if grant.is_cancelled() || cancelled.is_cancelled() {
+                    return Err(Error::InvalidInput("tool not granted".to_owned()));
+                }
+                let product = i64::from(args.left)
+                    .checked_mul(i64::from(args.right))
+                    .ok_or_else(|| Error::InvalidInput("invalid factors".to_owned()))?;
+                Ok(ToolOutput::text(product.to_string()))
+            }
+        })),
+    ))
+}
+
+#[cfg(target_os = "linux")]
+fn register_read(
+    registry: &mut ToolRegistry,
+    root: &super::read_fs::Root,
+    grant: CancellationToken,
+    cancelled: Cancellation,
+) -> Result<()> {
+    let limits = norte_tools::ReadLimits {
+        max_file_bytes: 128 * 1024,
+        max_output_bytes: 8 * 1024,
+        max_lines: 100,
+        max_matches: MAX_MATCHES,
+        max_line_width: 512,
+    };
+    let access: Arc<dyn Fn() -> bool + Send + Sync> =
+        Arc::new(move || !grant.is_cancelled() && !cancelled.is_cancelled());
+    let storage_access = Arc::clone(&access);
+    let mut declaration = norte_tools::ReadTool::new()
+        .with_file_system(root.bind(move || storage_access()))
+        .with_limits(limits)
+        .into_declaration();
+    declaration.executor = Arc::new(ReadAccess {
+        inner: declaration.executor,
+        access,
+    });
+    registry.register_tool_declaration(declaration)
 }
 
 #[expect(
@@ -148,30 +211,4 @@ impl ReadAccess {
 }
 
 #[cfg(all(test, target_os = "linux"))]
-mod tests {
-    use super::*;
-    use norte_core::{CallId, ToolContext, ToolName};
-
-    #[expect(
-        clippy::disallowed_types,
-        reason = "The SDK wire boundary accepts native JSON arguments"
-    )]
-    #[tokio::test]
-    async fn bound_native_read_reports_text_and_refuses_after_revocation() -> Result<()> {
-        let directory = tempfile::tempdir().map_err(Error::Io)?;
-        std::fs::write(directory.path().join("allowed.txt"), b"authorized text")
-            .map_err(Error::Io)?;
-        let tools = Tools::Read(super::super::read_fs::Root::open(directory.path())?);
-        let grant = CancellationToken::new();
-        let context = ToolContext::new().with_call(CallId::new());
-        let registry = tools.bind(grant.clone(), context.cancellation())?;
-        let name = ToolName::new("read")?;
-        let arguments: serde_json::Value = serde_json::from_str(r#"{"path":"allowed.txt"}"#)?;
-        let output = registry.execute(&context, &name, arguments.clone()).await?;
-        assert!(output.parts.iter().any(|part| matches!(part, norte_core::Part::Text(text) if text.text.contains("authorized text"))));
-        assert!(output.structured.is_some());
-        grant.cancel();
-        assert!(registry.execute(&context, &name, arguments).await.is_err());
-        Ok(())
-    }
-}
+mod tests;

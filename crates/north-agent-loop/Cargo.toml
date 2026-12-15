@@ -12,6 +12,7 @@ workspace = true
 norte-core.workspace = true
 north-runtime.workspace = true
 thiserror.workspace = true
+serde_json.workspace = true
 
 [dev-dependencies]
 norte-core = { workspace = true, features = ["schema"] }

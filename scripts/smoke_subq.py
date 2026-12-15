@@ -46,8 +46,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--north", required=True)
     parser.add_argument("--host", required=True)
-    parser.add_argument("--read-fixture", action="store_true",
-                        help="exercise SDK ReadTool on a new, synthetic one-file directory")
+    profiles = parser.add_mutually_exclusive_group()
+    profiles.add_argument("--read-fixture", action="store_true",
+                          help="exercise SDK ReadTool on a new, synthetic one-file directory")
+    profiles.add_argument("--read-then-multiply", action="store_true",
+                          help="read synthetic operands, then multiply them in the same run")
     args = parser.parse_args()
 
     key = os.environ.get("NORTH_PROVIDER_SUBQ_KEY")
@@ -65,11 +68,24 @@ def main():
 
     with ExitStack() as resources:
         expected = "1219253925"
-        if args.read_fixture:
+        expected_calls, expected_turns = 1, 2
+        profile = "calculator"
+        if args.read_fixture or args.read_then_multiply:
             root = Path(resources.enter_context(tempfile.TemporaryDirectory()))
-            expected = "NORTH-READ-" + secrets.token_hex(8)
-            (root / "public-fixture.txt").write_text(expected + "\n", encoding="utf-8")
             host_env["NORTH_AGENT_READ_ROOT"] = str(root)
+            if args.read_fixture:
+                expected = "NORTH-READ-" + secrets.token_hex(8)
+                contents = expected
+                profile = "read-fixture"
+            else:
+                left, right = (10000 + secrets.randbelow(90000) for _ in range(2))
+                contents = f"left={left}\nright={right}"
+                expected = str(left * right)
+                expected_calls, expected_turns = 2, 3
+                profile = "read-then-multiply"
+                host_env.update(NORTH_AGENT_CALCULATOR="1", NORTH_AGENT_MAX_INFERENCES="3",
+                                NORTH_AGENT_MAX_TOOL_CALLS="2")
+            (root / "public-fixture.txt").write_text(contents + "\n", encoding="utf-8")
         # Diagnostics are not included in reusable evidence.
         diagnostic_log = resources.enter_context(tempfile.TemporaryFile())
         host = resources.enter_context(subprocess.Popen(
@@ -86,6 +102,10 @@ def main():
             }
             if args.read_fixture:
                 task["task"] = "Use the read tool to read public-fixture.txt. Return only the line's text."
+            elif args.read_then_multiply:
+                task["task"] = ("First use read on public-fixture.txt to retrieve the two operands. "
+                                "Only after reading them, use multiply with the returned left and right values. "
+                                "Return only the exact integer from multiply, with no separators.")
             invocation = subprocess.run(
                 base + ["invoke"] + route + ["north.agent.run", "1.0.0", json.dumps(task)],
                 env=cli_env, capture_output=True, text=True, timeout=150, check=False
@@ -103,11 +123,11 @@ def main():
                 result = json.loads(invocation.stdout)
             except json.JSONDecodeError:
                 raise SystemExit("The CLI did not return one typed JSON reply.") from None
-            if result.get("tool_calls") != 1 or result.get("text", "").strip() != expected:
-                raise SystemExit("Missing the exact result of one authorized tool call.")
+            if result.get("tool_calls") != expected_calls or result.get("text", "").strip() != expected:
+                raise SystemExit("Missing the exact result of the expected authorized tool calls.")
             children = result.get("children", [])
-            if len(children) != 2:
-                raise SystemExit("Expected two observed inference executions.")
+            if len(children) != expected_turns:
+                raise SystemExit("Unexpected observed inference count.")
             identities = [assert_completed(result["parent"]), *(assert_completed(c) for c in children)]
             if len(set(identities)) != len(identities):
                 raise SystemExit("Parent and children must have distinct identities.")
@@ -118,7 +138,7 @@ def main():
                 "raep_invocations": 1,
                 "model_executions": len(children),
                 "tool_calls": result["tool_calls"],
-                "tool_profile": "read-fixture" if args.read_fixture else "calculator",
+                "tool_profile": profile,
                 "result": result["text"].strip(),
                 "parent": result["parent"],
                 "children": children,

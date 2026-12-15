@@ -154,7 +154,10 @@ async fn exercise(grant: Grant) -> Check {
                     &model,
                     adapter.as_ref(),
                     &mut inference,
-                    &tools,
+                    (&tools, |_, mut output| {
+                        output.structured = None;
+                        Some(output)
+                    }),
                     &ToolContext::new(),
                     budget,
                 )
