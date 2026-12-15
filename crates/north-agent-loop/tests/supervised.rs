@@ -6,7 +6,7 @@ use norte_core::{
     ToolDeclaration, ToolOutput, ToolRegistry, ToolResultPart, WireFamily,
 };
 use norte_testing::{ScriptedModel, StrictContinuity};
-use north_agent_loop::{Budget, LoopError, run};
+use north_agent_loop::{Budget, Instructions, LoopError, run};
 use north_runtime::{
     Cursor, ExecutionId, Fingerprint, Observation, Outcome, Owner, PrincipalId, RequestKey,
     ScopeId, Submission,
@@ -17,6 +17,15 @@ use std::{num::NonZeroUsize, sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 
 type Check<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+const SYSTEM: &str = "Use exact arithmetic.";
+
+#[test]
+fn instructions_are_nonblank_and_byte_bounded() {
+    assert!(Instructions::new("  ".into()).is_none());
+    assert!(Instructions::new("é".repeat(2048)).is_some());
+    assert!(Instructions::new("é".repeat(2049)).is_none());
+}
 
 const TASK: &str = "Multiply 12345 by 98765 using the tool.";
 
@@ -67,11 +76,24 @@ fn call_events(
     ])
 }
 
+fn check_initial(request: &ModelRequest, name: &str) -> Check {
+    assert_eq!(
+        request.messages,
+        [Message::system(SYSTEM), Message::user(TASK)]
+    );
+    let [tool] = request.tools.as_slice() else {
+        return Err("expected one available tool".into());
+    };
+    assert_eq!(tool.name.as_str(), name);
+    Ok(())
+}
+
 fn check_follow_up(request: &ModelRequest, call_id: CallId, expected: &str) -> Check {
     assert_eq!(request.tools.len(), 0);
-    let [task, assistant, result] = request.messages.as_slice() else {
+    let [system, task, assistant, result] = request.messages.as_slice() else {
         return Err("expected task, assistant call and tool result".into());
     };
+    assert_eq!(*system, Message::system(SYSTEM));
     assert_eq!(*task, Message::user(TASK));
     let call = assistant.tool_calls().pop().ok_or("missing tool call")?;
     assert_eq!(call.call_id, call_id);
@@ -125,6 +147,7 @@ async fn exercise(grant: Grant) -> Check {
     let tools = registry(name, guard, grant)?;
     let budget = Budget::new(2, 1).ok_or("invalid budget")?;
     // One-shot fixture keys commit to the fixed script above, not arbitrary requests.
+    let instructions = Instructions::new(SYSTEM.into()).ok_or("instructions rejected")?;
     let mut first = Some(intent("multiply-task")?);
     let mut second = Some(intent("multiply-answer")?);
     let (_, channel) = admit_behavior_with_inference(
@@ -134,11 +157,7 @@ async fn exercise(grant: Grant) -> Check {
         CancellationToken::new(),
         move |request| {
             if let Some(initial) = first.take() {
-                assert_eq!(request.messages, [Message::user(TASK)]);
-                let [tool] = request.tools.as_slice() else {
-                    return Err(SupervisionError::Binding);
-                };
-                assert_eq!(tool.name.as_str(), name);
+                check_initial(request, name).map_err(|_| SupervisionError::Binding)?;
                 if matches!(grant, Grant::Revoke) {
                     denied.cancel();
                 }
@@ -150,7 +169,7 @@ async fn exercise(grant: Grant) -> Check {
         move |_, _, mut inference| {
             Ok::<_, ()>(async move {
                 run(
-                    TASK,
+                    (TASK, Some(&instructions)),
                     &model,
                     adapter.as_ref(),
                     &mut inference,

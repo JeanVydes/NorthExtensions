@@ -19,6 +19,24 @@ use thiserror::Error;
 const MAX_TASK_BYTES: usize = 4096;
 const MAX_ANSWER_BYTES: usize = 8192;
 
+/// Operator-supplied system text. Sent to the provider; never include secrets.
+#[derive(Clone)]
+pub struct Instructions(String);
+
+impl Instructions {
+    /// Accept nonblank text of at most 4096 UTF-8 bytes.
+    #[must_use]
+    pub fn new(text: String) -> Option<Self> {
+        (text.len() <= 4096 && !text.trim().is_empty()).then_some(Self(text))
+    }
+
+    /// Exact text for binding the host's admission fingerprint.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 /// A process-local result, delivered by the host after parent settlement.
 /// This does not retain the task, tool inputs or hidden model reasoning.
 pub struct Answer {
@@ -94,7 +112,7 @@ impl Budget {
 /// Rejects malformed or repeated calls, failed tools, invalid continuity,
 /// exhausted budgets and supervised inference failures.
 pub async fn run<S: Store + Send + Sync + 'static>(
-    task: &str,
+    (task, instructions): (&str, Option<&Instructions>),
     model: &ModelRef,
     continuity: &dyn ContinuityAdapter,
     inference: &mut Inference<S>,
@@ -111,7 +129,11 @@ pub async fn run<S: Store + Send + Sync + 'static>(
     if tools.len() > 32 {
         return Err(LoopError::Limit);
     }
-    let mut history = vec![Message::user(task)];
+    let mut history = Vec::new();
+    if let Some(system) = instructions {
+        history.push(Message::system(system.as_str()));
+    }
+    history.push(Message::user(task));
     let mut children = Vec::new();
     let mut seen = Vec::new();
     let mut remaining = disclosure::TOTAL;

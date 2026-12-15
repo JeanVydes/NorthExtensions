@@ -63,7 +63,7 @@ async fn run_case(case: Case) -> Check {
         move |_, _, mut inference| {
             Ok::<_, ()>(async move {
                 run(
-                    TASK,
+                    (TASK, None),
                     &model,
                     adapter.as_ref(),
                     &mut inference,
