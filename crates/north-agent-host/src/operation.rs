@@ -166,7 +166,6 @@ impl AgentOperation {
         let sdk_session = session.as_str().parse::<norte_core::SessionId>().ok();
         let model = self.host.model.clone();
         let tools = self.host.tools.clone();
-        let tool_grant = self.host.grants.tools.clone();
         let (receipt, output) = admit_behavior_with_inference(
             &self.runtime,
             &self.host.owner,
@@ -181,7 +180,7 @@ impl AgentOperation {
                     Some(id) => context.with_session(id),
                     None => context,
                 };
-                let registry = tools.bind(tool_grant, context.cancellation())?;
+                let (registry, disclose) = tools.bind(context.cancellation())?;
                 Ok::<_, norte_core::Error>(async move {
                     let _guard = guard;
                     tokio::select! {
@@ -195,7 +194,7 @@ impl AgentOperation {
                             model.reference(),
                             model.continuity(),
                             &mut inference,
-                            &registry,
+                            (&registry, disclose),
                             &context,
                             budget,
                         ) => result,

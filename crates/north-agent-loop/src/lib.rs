@@ -4,9 +4,11 @@
 //! The host selects the model and grants access; this crate owns only the
 //! request sequence. North owns admission, deadlines and child settlement.
 
+mod disclosure;
+
 use norte_core::{
     Accumulated, ContinuityAdapter, FinishReason, Message, ModelRef, ModelRequest, Part,
-    ReplayDecision, Role, StreamLimits, ToolContext, ToolRegistry, ToolResultPart,
+    ReplayDecision, Role, StreamLimits, ToolContext, ToolName, ToolOutput, ToolRegistry,
 };
 use north_runtime::{
     ExecutionId, Store,
@@ -80,8 +82,13 @@ impl Budget {
 
 /// Run an admitted behavior with the host's SDK tools. Each executor must
 /// check its own authority; an advertised declaration is not a grant.
-/// Only bounded text is sent back to the model; SDK-specific structured
-/// metadata on a text result is not forwarded.
+/// Pair the SDK registry with an explicit disclosure decision. Return `None`
+/// to deny, or an approved native output, excluding private data and audit
+/// metadata. Functional failures can be returned as approved error outputs;
+/// executor failures and cancellation never become model messages. Each
+/// approved result is limited to 32 parts and 16 KiB including its envelope,
+/// with 128 KiB across results. Native preservation does not guarantee that
+/// every provider wire supports media, citations or structured content.
 ///
 /// # Errors
 /// Rejects malformed or repeated calls, failed tools, invalid continuity,
@@ -91,7 +98,10 @@ pub async fn run<S: Store + Send + Sync + 'static>(
     model: &ModelRef,
     continuity: &dyn ContinuityAdapter,
     inference: &mut Inference<S>,
-    tools: &ToolRegistry,
+    (tools, disclose): (
+        &ToolRegistry,
+        impl Fn(&ToolName, ToolOutput) -> Option<ToolOutput> + Send + Sync,
+    ),
     context: &ToolContext,
     budget: Budget,
 ) -> Result<Answer, LoopError<S::Error>> {
@@ -104,6 +114,7 @@ pub async fn run<S: Store + Send + Sync + 'static>(
     let mut history = vec![Message::user(task)];
     let mut children = Vec::new();
     let mut seen = Vec::new();
+    let mut remaining = disclosure::TOTAL;
     for step in 1..=budget.inferences {
         if context.is_cancelled() {
             return Err(LoopError::Cancelled);
@@ -157,16 +168,12 @@ pub async fn run<S: Store + Send + Sync + 'static>(
             if context.is_cancelled() {
                 return Err(LoopError::Cancelled);
             }
-            let [Part::Text(text)] = output.parts.as_slice() else {
-                return Err(LoopError::Tool);
-            };
-            if output.is_error || !text.citations.is_empty() || text.continuity.is_some() {
-                return Err(LoopError::Tool);
-            }
-            if text.text.len() > 16_384 {
-                return Err(LoopError::Limit);
-            }
-            results.push(ToolResultPart::text(call.call_id, text.text.clone()));
+            results.push(disclosure::result(
+                &mut remaining,
+                call.call_id,
+                output,
+                |native| disclose(&call.name, native),
+            )?);
         }
         history.push(assistant);
         history.push(Message::tool(results));
@@ -233,18 +240,39 @@ fn replay<E>(
     // Every decision sees the same native history, never a partially
     // downgraded prefix. Preserve the SDK's tool identifiers and opaque parts.
     let mut projected = history.to_vec();
+    let mut remaining = disclosure::TOTAL;
     for message in &mut projected {
         for part in &mut message.parts {
-            let Some(token) = part.continuity() else {
-                continue;
-            };
-            match adapter.replay(target, history, token) {
-                ReplayDecision::Replay => {}
-                ReplayDecision::Drop => *part = part.clone().without_continuity(),
-                ReplayDecision::Downgrade(replacement) => *part = *replacement,
-                _ => return Err(LoopError::Continuity),
+            if let Part::ToolResult(result) = part {
+                for child in &mut result.parts {
+                    project(target, adapter, history, child)?;
+                    if !matches!(child, Part::Text(_) | Part::Media(_)) {
+                        return Err(LoopError::Continuity);
+                    }
+                }
+                disclosure::check_size(&mut remaining, result)?;
+            } else {
+                project(target, adapter, history, part)?;
             }
         }
     }
     Ok(projected)
+}
+
+fn project<E>(
+    target: &ModelRef,
+    adapter: &dyn ContinuityAdapter,
+    history: &[Message],
+    part: &mut Part,
+) -> Result<(), LoopError<E>> {
+    let Some(token) = part.continuity() else {
+        return Ok(());
+    };
+    match adapter.replay(target, history, token) {
+        ReplayDecision::Replay => {}
+        ReplayDecision::Drop => *part = part.clone().without_continuity(),
+        ReplayDecision::Downgrade(replacement) => *part = *replacement,
+        _ => return Err(LoopError::Continuity),
+    }
+    Ok(())
 }

@@ -18,14 +18,18 @@ use tokio_util::sync::CancellationToken;
 struct Grants {
     invoke: CancellationToken,
     inference: CancellationToken,
-    tools: CancellationToken,
+    calculator: CancellationToken,
+    #[cfg(target_os = "linux")]
+    read: CancellationToken,
 }
 
 impl Grants {
     fn shutdown(self) {
         self.invoke.cancel();
         self.inference.cancel();
-        self.tools.cancel();
+        self.calculator.cancel();
+        #[cfg(target_os = "linux")]
+        self.read.cancel();
     }
 }
 
@@ -59,7 +63,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
         limit("NORTH_AGENT_MAX_TOOL_CALLS", 1)?,
     )
     .ok_or("agent limits must be 1–16 inferences and 0–32 tool calls")?;
-    let tools = tools::Tools::from_operator_root(env::var_os("NORTH_AGENT_READ_ROOT"))?;
+    let tools = tools::Tools::from_operator(
+        env::var_os("NORTH_AGENT_READ_ROOT"),
+        env::var_os("NORTH_AGENT_CALCULATOR"),
+        &grants,
+    )?;
     let composition = Composition {
         model: composed,
         owner: owner.clone(),
