@@ -49,13 +49,18 @@ pub(super) fn child_keys(
             .checked_add(1)
             .filter(|count| *count <= limit)
             .ok_or(SupervisionError::Limits)?;
-        let bytes = serde_json::to_vec(request).map_err(|_| SupervisionError::Binding)?;
-        if bytes.len() > 1_048_576 {
-            return Err(SupervisionError::Limits);
-        }
+        let bytes =
+            norte_core::wire::encode_json_bounded(request, 1_048_576, "child request bytes")
+                .map_err(|error| match error {
+                    norte_core::Error::LimitExceeded { .. } => SupervisionError::Limits,
+                    _ => SupervisionError::Binding,
+                })?;
         let key = digest(&[b"north-ext/child-key/v1", &parent_key, &[ordinal]]);
         // North commits the deployment and native model identity at admission.
         let fingerprint = digest(&[b"north-ext/child-fingerprint/v2", &bytes]);
         intent(session.clone(), &key, fingerprint).map_err(|_| SupervisionError::Binding)
     }
 }
+
+#[cfg(test)]
+mod tests;
