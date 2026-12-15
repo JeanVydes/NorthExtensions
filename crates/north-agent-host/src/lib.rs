@@ -1,8 +1,8 @@
 //! Explicit registration of the agent operation for a trusted external host.
+#[cfg(target_os = "linux")]
+mod confined_fs;
 mod identity;
 mod operation;
-#[cfg(target_os = "linux")]
-mod read_fs;
 mod tools;
 mod wire_types;
 

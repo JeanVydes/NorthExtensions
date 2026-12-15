@@ -15,7 +15,7 @@ const MAX_MATCHES: usize = 100;
 pub(super) struct Tools {
     calculator: Option<CancellationToken>,
     #[cfg(target_os = "linux")]
-    read: Option<(super::read_fs::Root, CancellationToken)>,
+    read: Option<(super::confined_fs::ConfinedRoot, CancellationToken)>,
 }
 
 impl Tools {
@@ -44,7 +44,7 @@ impl Tools {
             calculator: enabled.then(|| grants.calculator.clone()),
             #[cfg(target_os = "linux")]
             read: path
-                .map(|path| super::read_fs::Root::open(std::path::Path::new(&path)))
+                .map(|path| super::confined_fs::ConfinedRoot::open(std::path::Path::new(&path)))
                 .transpose()?
                 .map(|root| (root, grants.read.clone())),
         })
@@ -124,7 +124,7 @@ fn register_calculator(
 #[cfg(target_os = "linux")]
 fn register_read(
     registry: &mut ToolRegistry,
-    root: &super::read_fs::Root,
+    root: &super::confined_fs::ConfinedRoot,
     grant: CancellationToken,
     cancelled: Cancellation,
 ) -> Result<()> {

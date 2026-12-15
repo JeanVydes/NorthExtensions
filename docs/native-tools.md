@@ -30,11 +30,16 @@ provided by the operator, not chosen by the model. Do not use a home directory,
 repository containing secrets, network filesystem, or untrusted mount. No
 write, edit, shell, browser, or arbitrary directory selection is registered.
 
-The host supplies a read-only implementation of the published
-`norte_tools::files::FileSystem` port. It pins a descriptor using Linux
-`openat2`, rejects symlinks, traversal, mount crossings, hard-linked and
-special files, and opens only the checked inode for data access. It has no
-path-based fallback. Local cancellation is cooperative: it prevents further
+The host's `confined_fs` adapter owns one pinned local root and supplies a
+read-only, revocable view of the published `norte_tools::files::FileSystem`
+port to the SDK's `ReadTool`. The SDK still owns tool input, matching, and
+output. The local adapter requires Linux with working `openat2` and procfs.
+It rejects symlinks, traversal, mount crossings, hard-linked and special
+files, and opens only the checked inode for data access. A non-Linux host
+rejects `NORTH_AGENT_READ_ROOT`; neither that case nor a failure to open the
+root falls back to the SDK's ambient `LocalFileSystem`. Other deployments can
+supply their own backends through the SDK port; they are not implemented by
+this local host. Local cancellation is cooperative: it prevents further
 reads and output at the checked boundaries, but cannot interrupt a kernel
 call in progress. The adapter is not a sandbox against privileged local
 administration. Read inputs are capped at 128 KiB, rendered output at 8 KiB

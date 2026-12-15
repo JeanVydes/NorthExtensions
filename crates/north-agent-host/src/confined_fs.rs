@@ -15,16 +15,16 @@ const MAX_BYTES: usize = 256 * 1024;
 const MAX_PATH_BYTES: usize = 4096;
 
 #[derive(Clone)]
-pub struct Root(Arc<Directory>);
+pub(super) struct ConfinedRoot(Arc<Directory>);
 
 struct Directory {
     root: OwnedFd,
     proc_fds: OwnedFd,
 }
 
-impl Root {
+impl ConfinedRoot {
     /// Opens a trusted directory, failing closed without openat2 and procfs.
-    pub fn open(operator_path: &Path) -> Result<Self> {
+    pub(super) fn open(operator_path: &Path) -> Result<Self> {
         if !operator_path.is_absolute()
             || operator_path
                 .components()
@@ -66,15 +66,18 @@ impl Root {
     }
 
     /// Bind to the current execution's cancellation and read grant.
-    pub fn bind(&self, allowed: impl Fn() -> bool + Send + Sync + 'static) -> Arc<dyn FileSystem> {
-        Arc::new(ScopedRead {
+    pub(super) fn bind(
+        &self,
+        allowed: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> Arc<dyn FileSystem> {
+        Arc::new(GrantedRead {
             root: Arc::clone(&self.0),
             allowed: Arc::new(allowed),
         })
     }
 }
 
-struct ScopedRead {
+struct GrantedRead {
     root: Arc<Directory>,
     allowed: Arc<dyn Fn() -> bool + Send + Sync>,
 }
@@ -159,7 +162,7 @@ impl Directory {
 }
 
 #[async_trait::async_trait]
-impl FileSystem for ScopedRead {
+impl FileSystem for GrantedRead {
     async fn kind(&self, _: &Path) -> Result<FileKind> {
         Err(denied())
     }
@@ -212,13 +215,14 @@ mod tests {
 
     #[tokio::test]
     async fn bounded_and_revocable() -> Result<()> {
-        assert!(Root::open(Path::new("/")).is_err());
-        assert!(Root::open(Path::new("/tmp/..")).is_err());
+        assert!(ConfinedRoot::open(Path::new("/")).is_err());
+        assert!(ConfinedRoot::open(Path::new("/tmp/..")).is_err());
         let directory = tempfile::tempdir().map_err(Error::Io)?;
         std::fs::write(directory.path().join("inside"), b"hello").map_err(Error::Io)?;
         let grant = Arc::new(AtomicBool::new(true));
         let bound = Arc::clone(&grant);
-        let files = Root::open(directory.path())?.bind(move || bound.load(Ordering::Acquire));
+        let files =
+            ConfinedRoot::open(directory.path())?.bind(move || bound.load(Ordering::Acquire));
         assert_eq!(files.read(Path::new("inside"), 5).await?, b"hello");
         assert!(matches!(
             files.read(Path::new("inside"), 4).await,
@@ -255,7 +259,7 @@ mod tests {
             directory.path().join("hard"),
         )
         .map_err(Error::Io)?;
-        let files = Root::open(directory.path())?.bind(|| true);
+        let files = ConfinedRoot::open(directory.path())?.bind(|| true);
         for path in [
             "../private",
             "link-dir/private",
@@ -285,7 +289,7 @@ mod race {
         std::fs::write(&target, b"inside").map_err(Error::Io)?;
         std::fs::write(&replacement, b"outside").map_err(Error::Io)?;
         let checks = AtomicUsize::new(0);
-        let root = Root::open(directory.path())?;
+        let root = ConfinedRoot::open(directory.path())?;
         let read = root.0.read(Path::new("inside"), 16, &|| {
             if checks.fetch_add(1, Ordering::Relaxed) == 1 {
                 std::fs::rename(&target, directory.path().join("renamed"))
