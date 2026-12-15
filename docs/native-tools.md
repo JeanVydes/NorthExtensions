@@ -36,10 +36,13 @@ The host supplies a read-only implementation of the SDK's
 special files, and opens only the checked inode for data access. It has no
 path-based fallback. Local cancellation is cooperative: it prevents further
 reads and output at the checked boundaries, but cannot interrupt a kernel
-call in progress. The adapter is not a sandbox against privileged local
-administration. Read inputs are capped at 128 KiB, rendered output at 8 KiB
-plus bounded SDK metadata, and model-visible output at 16 KiB. The host
-also rejects a request for more than 100 matches. The original registry SDK
+call in progress. This single-behavior host permits one queued or running
+blocking read per configured root, shared by all bindings. Dropping the waiter
+does not free that slot. Until the worker exits, another read fails immediately
+with a limit error rather than waiting. The adapter is not a sandbox against
+privileged local administration. Read inputs are capped at 128 KiB, rendered
+output at 8 KiB plus bounded SDK metadata, and model-visible output at 16 KiB.
+The host also rejects a request for more than 100 matches. The original registry SDK
 treated the configured match count as a default for explicit requests; the
 current Git pin enforces it as a ceiling. The host check is unchanged.
 
