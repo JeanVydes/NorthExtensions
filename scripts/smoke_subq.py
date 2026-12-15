@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Opt-in real SubQ smoke. No credentials or provider payloads are printed."""
 import argparse
+from contextlib import ExitStack
+from pathlib import Path
 import json
 import os
 import secrets
@@ -44,6 +46,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--north", required=True)
     parser.add_argument("--host", required=True)
+    parser.add_argument("--read-fixture", action="store_true",
+                        help="exercise SDK ReadTool on a new, synthetic one-file directory")
     args = parser.parse_args()
 
     key = os.environ.get("NORTH_PROVIDER_SUBQ_KEY")
@@ -59,10 +63,17 @@ def main():
     base = [args.north]
     route = ["--endpoint", f"http://127.0.0.1:{port}", "--token-env", "NORTH_SMOKE_BEARER"]
 
-    # The host's diagnostics are not included in reusable evidence.
-    with tempfile.TemporaryFile() as diagnostic_log, subprocess.Popen(
-        [args.host], env=host_env, stdout=subprocess.DEVNULL, stderr=diagnostic_log
-    ) as host:
+    with ExitStack() as resources:
+        expected = "1219253925"
+        if args.read_fixture:
+            root = Path(resources.enter_context(tempfile.TemporaryDirectory()))
+            expected = "NORTH-READ-" + secrets.token_hex(8)
+            (root / "public-fixture.txt").write_text(expected + "\n", encoding="utf-8")
+            host_env["NORTH_AGENT_READ_ROOT"] = str(root)
+        # Diagnostics are not included in reusable evidence.
+        diagnostic_log = resources.enter_context(tempfile.TemporaryFile())
+        host = resources.enter_context(subprocess.Popen(
+            [args.host], env=host_env, stdout=subprocess.DEVNULL, stderr=diagnostic_log))
         try:
             wait_for_listener(host, port)
             discovery = subprocess.run(base + ["discover"] + route, env=cli_env,
@@ -73,6 +84,8 @@ def main():
                 "task": "Use the multiply tool to multiply 12345 by 98765. "
                         "Then answer with only the exact integer from the tool, without separators."
             }
+            if args.read_fixture:
+                task["task"] = "Use the read tool to read public-fixture.txt. Return only the line's text."
             invocation = subprocess.run(
                 base + ["invoke"] + route + ["north.agent.run", "1.0.0", json.dumps(task)],
                 env=cli_env, capture_output=True, text=True, timeout=150, check=False
@@ -90,7 +103,7 @@ def main():
                 result = json.loads(invocation.stdout)
             except json.JSONDecodeError:
                 raise SystemExit("The CLI did not return one typed JSON reply.") from None
-            if result.get("tool_calls") != 1 or result.get("text", "").strip() != "1219253925":
+            if result.get("tool_calls") != 1 or result.get("text", "").strip() != expected:
                 raise SystemExit("Missing the exact result of one authorized tool call.")
             children = result.get("children", [])
             if len(children) != 2:
@@ -105,6 +118,7 @@ def main():
                 "raep_invocations": 1,
                 "model_executions": len(children),
                 "tool_calls": result["tool_calls"],
+                "tool_profile": "read-fixture" if args.read_fixture else "calculator",
                 "result": result["text"].strip(),
                 "parent": result["parent"],
                 "children": children,

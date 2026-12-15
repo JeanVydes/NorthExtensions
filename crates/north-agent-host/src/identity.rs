@@ -41,13 +41,14 @@ pub(super) fn child_keys(
     parent_key: [u8; 32],
     session: SessionId,
     binding: [u8; 32],
+    limit: u8,
 ) -> impl FnMut(&ModelRequest) -> Result<Submission, SupervisionError<std::convert::Infallible>> + Send
 {
     let mut ordinal = 0_u8;
     move |request| {
         ordinal = ordinal
             .checked_add(1)
-            .filter(|count| *count <= 2)
+            .filter(|count| *count <= limit)
             .ok_or(SupervisionError::Limits)?;
         let bytes = serde_json::to_vec(request).map_err(|_| SupervisionError::Binding)?;
         if bytes.len() > 1_048_576 {

@@ -1,8 +1,9 @@
 //! One explicit RAEP adapter. The extension receives no administrative handle.
-use norte::{Model, StreamEvent, openai::OpenAiResponses};
-use north_agent_loop::{Answer, Calculator, LoopError};
+use norte::{Model, StreamEvent};
+use norte_core::ToolContext;
+use north_agent_loop::{Answer, LoopError};
 use north_runtime::{
-    Admission, Cursor, ExecutionId, Observation, Outcome, Owner, SessionId,
+    Admission, Cursor, ExecutionId, Observation, Outcome, SessionId,
     supervisor::{Supervisor, admit_behavior_with_inference},
 };
 use north_store_memory::Memory;
@@ -24,21 +25,17 @@ use tokio_util::sync::CancellationToken;
 
 const NAME: &str = "north.agent.run";
 
+use super::Composition;
+
 struct AgentOperation {
     id: OperationContractId,
     runtime: Supervisor<Memory>,
-    model: OpenAiResponses,
-    owner: Owner,
-    grant: CancellationToken,
-    binding: [u8; 32],
+    host: Composition,
 }
 
 pub(super) fn compose(
     runtime: &Supervisor<Memory>,
-    model: OpenAiResponses,
-    owner: Owner,
-    grant: CancellationToken,
-    binding: [u8; 32],
+    host: Composition,
 ) -> Result<
     (
         OperationRegistry,
@@ -51,13 +48,11 @@ pub(super) fn compose(
         version: ContractVersion::new("1.0.0")?,
     };
     let mut registry = OperationRegistry::new(1, 16_384, 16_384);
+    let grant = host.grants.invoke.clone();
     registry.register(AgentOperation {
         id: id.clone(),
         runtime: runtime.clone(),
-        model,
-        owner,
-        grant: grant.clone(),
-        binding,
+        host,
     })?;
     Ok((registry, move |check: &ScopeCheck| {
         !grant.is_cancelled()
@@ -129,8 +124,8 @@ impl AgentOperation {
             return Err(RuntimeError::NotFound);
         };
         if context.principal().tenant.is_some()
-            || context.principal().subject.as_str() != self.owner.principal().as_str()
-            || self.grant.is_cancelled()
+            || context.principal().subject.as_str() != self.host.owner.principal().as_str()
+            || self.host.grants.invoke.is_cancelled()
         {
             return Err(RuntimeError::Denied {
                 reason: "agent capability not granted".into(),
@@ -156,31 +151,55 @@ impl AgentOperation {
             &parent_key,
             digest(&[
                 b"north-ext/turn-fingerprint/v1",
-                &self.binding,
+                &self.host.binding,
                 ctx.fingerprint().as_bytes(),
             ]),
         )
         .map_err(|_| RuntimeError::InvalidIdentifier)?;
-        let child = child_keys(parent_key, session, self.binding);
-        let model = self.model.clone();
-        let tool_grant = self.grant.clone();
+        let budget = self.host.budget;
+        let child = child_keys(
+            parent_key,
+            session.clone(),
+            self.host.binding,
+            budget.inferences(),
+        );
+        let sdk_session = session.as_str().parse::<norte_core::SessionId>().ok();
+        let model = self.host.model.clone();
+        let tools = self.host.tools.clone();
+        let tool_grant = self.host.grants.tools.clone();
         let (receipt, output) = admit_behavior_with_inference(
             &self.runtime,
-            &self.owner,
+            &self.host.owner,
             request,
-            self.grant.clone(),
+            self.host.grants.inference.clone(),
             child,
-            move |_, _, mut inference| {
-                let calculator = Calculator::new(move || !tool_grant.is_cancelled());
-                Ok::<_, std::convert::Infallible>(async move {
-                    north_agent_loop::run(
-                        &task,
-                        model.reference(),
-                        model.continuity(),
-                        &mut inference,
-                        &calculator,
-                    )
-                    .await
+            move |_, stopped, mut inference| {
+                let cancellation = CancellationToken::new();
+                let guard = cancellation.clone().drop_guard();
+                let context = ToolContext::new().with_cancellation(cancellation.clone());
+                let context = match sdk_session {
+                    Some(id) => context.with_session(id),
+                    None => context,
+                };
+                let registry = tools.bind(tool_grant, context.cancellation())?;
+                Ok::<_, norte_core::Error>(async move {
+                    let _guard = guard;
+                    tokio::select! {
+                        biased;
+                        () = stopped => {
+                            cancellation.cancel();
+                            Err(LoopError::Cancelled)
+                        }
+                        result = north_agent_loop::run(
+                            &task,
+                            model.reference(),
+                            model.continuity(),
+                            &mut inference,
+                            &registry,
+                            &context,
+                            budget,
+                        ) => result,
+                    }
                 })
             },
         )
@@ -205,11 +224,11 @@ impl AgentOperation {
 
     async fn completed(&self, id: ExecutionId, answer: Answer) -> Result<AgentReply, RuntimeError> {
         let parent = self.settled(&id).await?;
-        let mut children = Vec::with_capacity(2);
+        let mut children = Vec::with_capacity(answer.children.len());
         for child in &answer.children {
             children.push(self.settled(child).await?);
         }
-        if self.grant.is_cancelled() {
+        if self.host.grants.invoke.is_cancelled() {
             return Err(RuntimeError::Denied {
                 reason: "result disclosure no longer granted".into(),
             });
@@ -229,7 +248,7 @@ impl AgentOperation {
         let mut continuity_events = 0_u32;
         loop {
             let (next, event) = reader
-                .next(&self.owner, id, cursor)
+                .next(&self.host.owner, id, cursor)
                 .await
                 .map_err(|_| failure("lifecycle observation unavailable"))?
                 .ok_or_else(|| failure("missing terminal observation"))?;

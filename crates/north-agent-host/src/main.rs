@@ -2,13 +2,41 @@
 mod identity;
 mod operation;
 mod provider;
+#[cfg(target_os = "linux")]
+mod read_fs;
+mod tools;
 mod wire_types;
 
+use north_agent_loop::Budget;
 use north_daemon::RuntimeSettings;
 use north_runtime::{Owner, PrincipalId, ScopeId};
 use north_store_memory::Memory;
 use std::{env, error::Error, num::NonZeroUsize};
 use tokio_util::sync::CancellationToken;
+
+#[derive(Clone, Default)]
+struct Grants {
+    invoke: CancellationToken,
+    inference: CancellationToken,
+    tools: CancellationToken,
+}
+
+impl Grants {
+    fn shutdown(self) {
+        self.invoke.cancel();
+        self.inference.cancel();
+        self.tools.cancel();
+    }
+}
+
+struct Composition {
+    model: norte::openai::OpenAiResponses,
+    owner: Owner,
+    grants: Grants,
+    binding: [u8; 32],
+    budget: Budget,
+    tools: tools::Tools,
+}
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn Error>> {
@@ -24,8 +52,22 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let model = provider::open(key)?;
     let composed = model.clone();
     let binding = provider::binding_fingerprint();
-    let grant = CancellationToken::new();
-    let revoke = grant.clone();
+    let grants = Grants::default();
+    let revoke = grants.clone();
+    let budget = Budget::new(
+        limit("NORTH_AGENT_MAX_INFERENCES", 2)?,
+        limit("NORTH_AGENT_MAX_TOOL_CALLS", 1)?,
+    )
+    .ok_or("agent limits must be 1–16 inferences and 0–32 tool calls")?;
+    let tools = tools::Tools::from_operator_root(env::var_os("NORTH_AGENT_READ_ROOT"))?;
+    let composition = Composition {
+        model: composed,
+        owner: owner.clone(),
+        grants,
+        binding,
+        budget,
+        tools,
+    };
     let configuration = RuntimeSettings {
         listen: address,
         bearer,
@@ -40,9 +82,17 @@ async fn main() -> Result<(), Box<dyn Error>> {
         binding,
         async move {
             let _ = tokio::signal::ctrl_c().await;
-            revoke.cancel();
+            revoke.shutdown();
         },
-        move |supervisor| operation::compose(supervisor, composed, owner, grant, binding),
+        move |supervisor| operation::compose(supervisor, composition),
     )
     .await
+}
+
+fn limit(name: &str, default: u8) -> Result<u8, Box<dyn Error>> {
+    match env::var(name) {
+        Ok(value) => Ok(value.parse()?),
+        Err(env::VarError::NotPresent) => Ok(default),
+        Err(error) => Err(error.into()),
+    }
 }

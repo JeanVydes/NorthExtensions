@@ -11,11 +11,12 @@ workspace = true
 [dependencies]
 norte-core.workspace = true
 north-runtime.workspace = true
-schemars.workspace = true
-serde = { workspace = true, features = ["derive"] }
 thiserror.workspace = true
 
 [dev-dependencies]
+norte-core = { workspace = true, features = ["schema"] }
+schemars.workspace = true
+serde = { workspace = true, features = ["derive"] }
 north-store-memory.workspace = true
 norte-testing.workspace = true
 tokio.workspace = true
