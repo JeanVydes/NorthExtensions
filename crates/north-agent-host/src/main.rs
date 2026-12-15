@@ -11,7 +11,7 @@ use north_agent_loop::Budget;
 use north_daemon::RuntimeSettings;
 use north_runtime::{Owner, PrincipalId, ScopeId};
 use north_store_memory::Memory;
-use std::{env, error::Error, num::NonZeroUsize};
+use std::{env, error::Error, future::Future, io, num::NonZeroUsize};
 use tokio_util::sync::CancellationToken;
 
 #[derive(Clone, Default)]
@@ -94,13 +94,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
         parallelism: NonZeroUsize::MIN,
         recovery_bound: NonZeroUsize::new(16).ok_or("invalid recovery bound")?,
     };
+    let shutdown = shutdown_signal()?;
     north_daemon::run(
         configuration,
         Memory::new(),
         model,
         binding,
         async move {
-            let _ = tokio::signal::ctrl_c().await;
+            shutdown.await;
             revoke.shutdown();
         },
         move |supervisor| operation::compose(supervisor, composition),
@@ -114,4 +115,18 @@ fn limit(name: &str, default: u8) -> Result<u8, Box<dyn Error>> {
         Err(env::VarError::NotPresent) => Ok(default),
         Err(error) => Err(error.into()),
     }
+}
+
+// Register synchronously before starting any owned daemon work. The
+// returned future waits on receivers that are already subscribed.
+fn shutdown_signal() -> io::Result<impl Future<Output = ()> + Send> {
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut terminate = signal(SignalKind::terminate())?;
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    Ok(async move {
+        tokio::select! {
+            _ = terminate.recv() => (),
+            _ = interrupt.recv() => (),
+        }
+    })
 }
