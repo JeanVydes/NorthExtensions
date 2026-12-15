@@ -35,7 +35,6 @@ async fn run_case(case: Case) -> Check {
     let stop = CancellationToken::new();
     let (runtime, worker) = Supervisor::start(
         Memory::new(),
-        provider,
         &owner,
         NonZeroUsize::MIN,
         NonZeroUsize::MIN,
@@ -54,30 +53,30 @@ async fn run_case(case: Case) -> Check {
         })),
     ))?;
     let mut keys = [intent("first")?, intent("second")?, intent("third")?].into_iter();
-    let (_, channel) = admit_behavior_with_inference(
-        &runtime,
-        &owner,
-        intent("parent")?,
-        CancellationToken::new(),
-        move |_| keys.next().ok_or(SupervisionError::Binding),
-        move |_, _, mut inference| {
-            Ok::<_, ()>(async move {
-                run(
-                    (TASK, None),
-                    &model,
-                    adapter.as_ref(),
-                    &mut inference,
-                    (&tools, |_, mut output| {
-                        output.structured = None;
-                        Some(output)
-                    }),
-                    &ToolContext::new(),
-                    budget,
-                )
-                .await
-            })
-        },
-    )
+    let (_, channel) = admit_behavior(&runtime, &owner, intent("parent")?, move |_, _, scope| {
+        let binding = BoundModel::new(Arc::new(provider), [1; 32]);
+        let mut inference = scope.inference(CancellationToken::new(), move |_| {
+            Ok((
+                keys.next().ok_or(SupervisionError::Binding)?,
+                binding.clone(),
+            ))
+        });
+        Ok::<_, ()>(async move {
+            run(
+                (TASK, None),
+                &model,
+                adapter.as_ref(),
+                &mut inference,
+                (&tools, |_, mut output| {
+                    output.structured = None;
+                    Some(output)
+                }),
+                &ToolContext::new(),
+                budget,
+            )
+            .await
+        })
+    })
     .await?;
     let result = channel.ok_or("not freshly admitted")?.await?;
     stop.cancel();

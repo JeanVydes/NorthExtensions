@@ -40,7 +40,6 @@ pub(super) fn intent(
 pub(super) fn child_keys(
     parent_key: [u8; 32],
     session: SessionId,
-    binding: [u8; 32],
     limit: u8,
 ) -> impl FnMut(&ModelRequest) -> Result<Submission, SupervisionError<std::convert::Infallible>> + Send
 {
@@ -55,7 +54,8 @@ pub(super) fn child_keys(
             return Err(SupervisionError::Limits);
         }
         let key = digest(&[b"north-ext/child-key/v1", &parent_key, &[ordinal]]);
-        let fingerprint = digest(&[b"north-ext/child-fingerprint/v1", &binding, &bytes]);
+        // North commits the deployment and native model identity at admission.
+        let fingerprint = digest(&[b"north-ext/child-fingerprint/v2", &bytes]);
         intent(session.clone(), &key, fingerprint).map_err(|_| SupervisionError::Binding)
     }
 }
