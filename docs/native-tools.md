@@ -1,7 +1,7 @@
 # Native SDK tools
 
-The external host composes the integer calculator and published
-`norte-tools 0.1.0` `ReadTool` independently. The calculator defaults on when no
+The external host composes the integer calculator and Git-pinned
+`norte-tools` `ReadTool` independently. The calculator defaults on when no
 read root is provided; set `NORTH_AGENT_CALCULATOR=1` alongside
 `NORTH_AGENT_READ_ROOT` to register both, or use `0` to disable the calculator.
 The same Norte `ToolRegistry` provides declarations and dispatches typed calls.
@@ -30,7 +30,7 @@ provided by the operator, not chosen by the model. Do not use a home directory,
 repository containing secrets, network filesystem, or untrusted mount. No
 write, edit, shell, browser, or arbitrary directory selection is registered.
 
-The host supplies a read-only implementation of the published
+The host supplies a read-only implementation of the SDK's
 `norte_tools::files::FileSystem` port. It pins a descriptor using Linux
 `openat2`, rejects symlinks, traversal, mount crossings, hard-linked and
 special files, and opens only the checked inode for data access. It has no
@@ -39,19 +39,18 @@ reads and output at the checked boundaries, but cannot interrupt a kernel
 call in progress. The adapter is not a sandbox against privileged local
 administration. Read inputs are capped at 128 KiB, rendered output at 8 KiB
 plus bounded SDK metadata, and model-visible output at 16 KiB. The host
-also rejects a request for more than 100 matches: in SDK 0.1.0 the configured
-match count is a default, not a ceiling for explicit requests.
+also rejects a request for more than 100 matches. The original registry SDK
+treated the configured match count as a default for explicit requests; the
+current Git pin enforces it as a ceiling. The host check is unchanged.
 
 ## Search boundary
 
-SDK 0.1.0 and the inspected Norte main revision `8453513` support regex
-selection inside one explicitly named file. They do not publish a directory
-enumeration port or a directory-wide search tool. The frozen Norte Code #39
-grep walks paths and then reopens them, so its existing boundary is not safe
-to reuse for a confined search. The next upstream proposal should evaluate a
-bounded, independently injectable search capability in `norte-tools`, keeping
-authority over traversal and opening in the host. Neither SDK nor North is
-changed in this slice.
+The original SDK release and inspected Norte revision `8453513` supported
+regex selection inside one explicitly named file but provided no directory-wide
+search tool. The current Git pin includes bounded search in `norte-tools`.
+This host does not register it or supply an authorized enumeration adapter.
+The frozen Norte Code #39 grep walks paths and then reopens them, so its
+existing boundary is not safe to reuse for confined search.
 
 To exercise only a synthetic file through the live host and North CLI, use the
 first vertical's smoke script with `--read-fixture`. For both tools in one loop, use `--read-then-multiply` instead. The script

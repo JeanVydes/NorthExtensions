@@ -887,7 +887,7 @@ dependencies = [
 [[package]]
 name = "icr"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/ICR?rev=5d4c7980015c3b5730c408bcea0feebfc9ebddf2#5d4c7980015c3b5730c408bcea0feebfc9ebddf2"
+source = "git+https://github.com/JeanVydes/ICR?rev=6ce0570765769f5edf58f2cc38d9845298003e69#6ce0570765769f5edf58f2cc38d9845298003e69"
 dependencies = [
  "jiff",
  "norte",
@@ -1262,8 +1262,7 @@ dependencies = [
 [[package]]
 name = "norte"
 version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5d7ad82061e2cd09a7a0b87fab820d4663179703b4cee75b1813996fafeda361"
+source = "git+https://github.com/JeanVydes/Norte?rev=4515b8ddc92a6c79a9ded6dc9e53b6eded699600#4515b8ddc92a6c79a9ded6dc9e53b6eded699600"
 dependencies = [
  "norte-core",
  "norte-http",
@@ -1274,8 +1273,7 @@ dependencies = [
 [[package]]
 name = "norte-core"
 version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "02c01a17f06e0b9bf921d77dc1a9e1edd453522f8e360817d366270477ddf3ad"
+source = "git+https://github.com/JeanVydes/Norte?rev=4515b8ddc92a6c79a9ded6dc9e53b6eded699600#4515b8ddc92a6c79a9ded6dc9e53b6eded699600"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1299,8 +1297,7 @@ dependencies = [
 [[package]]
 name = "norte-http"
 version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "106fa99f7e5c43d354a7e4f4cc0b6755d6e73972c0c45ea3a67959217cb89b15"
+source = "git+https://github.com/JeanVydes/Norte?rev=4515b8ddc92a6c79a9ded6dc9e53b6eded699600#4515b8ddc92a6c79a9ded6dc9e53b6eded699600"
 dependencies = [
  "async-trait",
  "bytes",
@@ -1329,8 +1326,7 @@ dependencies = [
 [[package]]
 name = "norte-macros"
 version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8538bdb560a8b0ea0bd6824bded9c8041f2e6ddab3e516d64f0505e3506dc4eb"
+source = "git+https://github.com/JeanVydes/Norte?rev=4515b8ddc92a6c79a9ded6dc9e53b6eded699600#4515b8ddc92a6c79a9ded6dc9e53b6eded699600"
 dependencies = [
  "quote",
  "syn 2.0.119",
@@ -1339,8 +1335,7 @@ dependencies = [
 [[package]]
 name = "norte-openai"
 version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7111ff9fa27db89067bf4594bfb152f06c42199f975089db3604a0b86af31871"
+source = "git+https://github.com/JeanVydes/Norte?rev=4515b8ddc92a6c79a9ded6dc9e53b6eded699600#4515b8ddc92a6c79a9ded6dc9e53b6eded699600"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1355,8 +1350,7 @@ dependencies = [
 [[package]]
 name = "norte-testing"
 version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cdbafc701a92a896ab4db74eeeffd5a0d109d05321860bae24e3c0b29f08382e"
+source = "git+https://github.com/JeanVydes/Norte?rev=4515b8ddc92a6c79a9ded6dc9e53b6eded699600#4515b8ddc92a6c79a9ded6dc9e53b6eded699600"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -1369,8 +1363,7 @@ dependencies = [
 [[package]]
 name = "norte-tools"
 version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a5b01a1bab183ddcbbc31eea08d9de35ec4e6313e20eee2427efab30b5589122"
+source = "git+https://github.com/JeanVydes/Norte?rev=4515b8ddc92a6c79a9ded6dc9e53b6eded699600#4515b8ddc92a6c79a9ded6dc9e53b6eded699600"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -1391,8 +1384,7 @@ dependencies = [
 [[package]]
 name = "norte-types"
 version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d35587ac6195be72b1962a4bbf9a9f27414d84b5d7629073f87b2e8bbec061c8"
+source = "git+https://github.com/JeanVydes/Norte?rev=4515b8ddc92a6c79a9ded6dc9e53b6eded699600#4515b8ddc92a6c79a9ded6dc9e53b6eded699600"
 dependencies = [
  "bytes",
  "futures-core",
@@ -1447,7 +1439,7 @@ dependencies = [
 [[package]]
 name = "north-daemon"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/North?rev=ef872cc6d04eebaa7664b90b9d1b57445bf97fca#ef872cc6d04eebaa7664b90b9d1b57445bf97fca"
+source = "git+https://github.com/JeanVydes/North?rev=161699f3adc4ace9032daf2cfd5de754b2c0b6a4#161699f3adc4ace9032daf2cfd5de754b2c0b6a4"
 dependencies = [
  "axum",
  "icr",
@@ -1471,7 +1463,7 @@ dependencies = [
 [[package]]
 name = "north-runtime"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/North?rev=ef872cc6d04eebaa7664b90b9d1b57445bf97fca#ef872cc6d04eebaa7664b90b9d1b57445bf97fca"
+source = "git+https://github.com/JeanVydes/North?rev=161699f3adc4ace9032daf2cfd5de754b2c0b6a4#161699f3adc4ace9032daf2cfd5de754b2c0b6a4"
 dependencies = [
  "futures-util",
  "norte-core",
@@ -1483,7 +1475,7 @@ dependencies = [
 [[package]]
 name = "north-store-memory"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/North?rev=ef872cc6d04eebaa7664b90b9d1b57445bf97fca#ef872cc6d04eebaa7664b90b9d1b57445bf97fca"
+source = "git+https://github.com/JeanVydes/North?rev=161699f3adc4ace9032daf2cfd5de754b2c0b6a4#161699f3adc4ace9032daf2cfd5de754b2c0b6a4"
 dependencies = [
  "norte-core",
  "north-runtime",
@@ -1494,7 +1486,7 @@ dependencies = [
 [[package]]
 name = "north-store-sql"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/North?rev=ef872cc6d04eebaa7664b90b9d1b57445bf97fca#ef872cc6d04eebaa7664b90b9d1b57445bf97fca"
+source = "git+https://github.com/JeanVydes/North?rev=161699f3adc4ace9032daf2cfd5de754b2c0b6a4#161699f3adc4ace9032daf2cfd5de754b2c0b6a4"
 dependencies = [
  "norte-core",
  "north-runtime",
