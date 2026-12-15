@@ -4,7 +4,7 @@ use norte_core::ToolContext;
 use north_agent_loop::{Answer, LoopError};
 use north_runtime::{
     Admission, Cursor, ExecutionId, Observation, Outcome, SessionId,
-    supervisor::{Supervisor, admit_behavior_with_inference},
+    supervisor::{BoundModel, Supervisor, admit_behavior},
 };
 use north_store_memory::Memory;
 use raep_ports::{
@@ -162,22 +162,21 @@ impl AgentOperation {
         )
         .map_err(|_| RuntimeError::InvalidIdentifier)?;
         let budget = self.host.budget;
-        let child = child_keys(
-            parent_key,
-            session.clone(),
-            self.host.binding,
-            budget.inferences(),
-        );
+        let mut child = child_keys(parent_key, session.clone(), budget.inferences());
         let sdk_session = session.as_str().parse::<norte_core::SessionId>().ok();
         let model = self.host.model.clone();
         let tools = self.host.tools.clone();
-        let (receipt, output) = admit_behavior_with_inference(
+        let deployment = self.host.binding;
+        let revoked = self.host.grants.inference.clone();
+        let (receipt, output) = admit_behavior(
             &self.runtime,
             &self.host.owner,
             request,
-            self.host.grants.inference.clone(),
-            child,
-            move |_, stopped, mut inference| {
+            move |_, stopped, scope| {
+                let binding = BoundModel::new(std::sync::Arc::new(model.clone()), deployment);
+                let mut inference = scope.inference(revoked, move |generation| {
+                    Ok((child(generation)?, binding.clone()))
+                });
                 let cancellation = CancellationToken::new();
                 let guard = cancellation.clone().drop_guard();
                 let context = ToolContext::new().with_cancellation(cancellation.clone());

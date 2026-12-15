@@ -23,9 +23,17 @@ continuity events without logging their contents or asserting that every
 provider protocol is exercised.
 
 The exercised North source was `d7b3283e0966ed7666678284bc4ef13ae0aa4b10`
-from [North #48](https://github.com/JeanVydes/North/pull/48). The workspace
+from [North #48](https://github.com/JeanVydes/North/pull/48). The original workspace
 pin `333538df4e8e1ade3e0a3ff74e65edea043b608f` additionally corrects two
 selectors in an existing metrics test; no runtime or CLI source changed.
+
+The current host uses North's single behavior admission path. Only a fresh
+parent receives an inference grant. Every child submission pairs its native
+request fingerprint with the host-selected SDK model and non-secret
+deployment digest. This host uses one fixed Responses deployment per turn;
+it does not import history from other deployments. Change the deployment
+digest when the effective endpoint, wire or policy changes. A deployment
+digest is not a credential or an authorization grant.
 
 ## Reproduce
 

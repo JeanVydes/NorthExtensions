@@ -10,7 +10,7 @@ use north_agent_loop::{Budget, Instructions, LoopError, run};
 use north_runtime::{
     Cursor, ExecutionId, Fingerprint, Observation, Outcome, Owner, PrincipalId, RequestKey,
     ScopeId, Submission,
-    supervisor::{SupervisionError, Supervisor, admit_behavior_with_inference},
+    supervisor::{BoundModel, SupervisionError, Supervisor, admit_behavior},
 };
 use north_store_memory::Memory;
 use std::{num::NonZeroUsize, sync::Arc, time::Duration};
@@ -141,7 +141,7 @@ async fn exercise(grant: Grant) -> Check {
     let stop = CancellationToken::new();
     let one = NonZeroUsize::MIN;
     let (runtime, worker) =
-        Supervisor::start(Memory::new(), provider, &owner, one, one, stop.clone()).await?;
+        Supervisor::start(Memory::new(), &owner, one, one, stop.clone()).await?;
     let denied = CancellationToken::new();
     let guard = denied.clone();
     let tools = registry(name, guard, grant)?;
@@ -150,40 +150,38 @@ async fn exercise(grant: Grant) -> Check {
     let instructions = Instructions::new(SYSTEM.into()).ok_or("instructions rejected")?;
     let mut first = Some(intent("multiply-task")?);
     let mut second = Some(intent("multiply-answer")?);
-    let (_, channel) = admit_behavior_with_inference(
-        &runtime,
-        &owner,
-        intent("parent")?,
-        CancellationToken::new(),
-        move |request| {
+    let (_, channel) = admit_behavior(&runtime, &owner, intent("parent")?, move |_, _, scope| {
+        let binding = BoundModel::new(Arc::new(provider), [1; 32]);
+        let mut inference = scope.inference(CancellationToken::new(), move |request| {
             if let Some(initial) = first.take() {
                 check_initial(request, name).map_err(|_| SupervisionError::Binding)?;
                 if matches!(grant, Grant::Revoke) {
                     denied.cancel();
                 }
-                return Ok(initial);
+                return Ok((initial, binding.clone()));
             }
             check_follow_up(request, call_id, expected).map_err(|_| SupervisionError::Binding)?;
-            second.take().ok_or(SupervisionError::Conflict)
-        },
-        move |_, _, mut inference| {
-            Ok::<_, ()>(async move {
-                run(
-                    (TASK, Some(&instructions)),
-                    &model,
-                    adapter.as_ref(),
-                    &mut inference,
-                    (&tools, |_, mut output| {
-                        output.structured = None;
-                        Some(output)
-                    }),
-                    &ToolContext::new(),
-                    budget,
-                )
-                .await
-            })
-        },
-    )
+            Ok((
+                second.take().ok_or(SupervisionError::Conflict)?,
+                binding.clone(),
+            ))
+        });
+        Ok::<_, ()>(async move {
+            run(
+                (TASK, Some(&instructions)),
+                &model,
+                adapter.as_ref(),
+                &mut inference,
+                (&tools, |_, mut output| {
+                    output.structured = None;
+                    Some(output)
+                }),
+                &ToolContext::new(),
+                budget,
+            )
+            .await
+        })
+    })
     .await?;
     let result = channel.ok_or("not a fresh admission")?.await?;
     stop.cancel();
