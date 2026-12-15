@@ -146,11 +146,16 @@ impl AgentOperation {
             session.as_str().as_bytes(),
             ctx.invocation().as_str().as_bytes(),
         ]);
+        let instructions = self.host.instructions.clone();
         let request = intent(
             session.clone(),
             &parent_key,
             digest(&[
-                b"north-ext/turn-fingerprint/v1",
+                b"north-ext/turn-fingerprint/v2",
+                instructions
+                    .as_ref()
+                    .map_or("", north_agent_loop::Instructions::as_str)
+                    .as_bytes(),
                 &self.host.binding,
                 ctx.fingerprint().as_bytes(),
             ]),
@@ -190,7 +195,7 @@ impl AgentOperation {
                             Err(LoopError::Cancelled)
                         }
                         result = north_agent_loop::run(
-                            &task,
+                            (&task, instructions.as_ref()),
                             model.reference(),
                             model.continuity(),
                             &mut inference,

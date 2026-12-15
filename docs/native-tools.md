@@ -73,3 +73,13 @@ the same invocation. It returned the exact expected product after three
 distinct, settled child inferences and two authorized tool calls. The parent
 completed. Native continuity events were observed in both tool-requesting
 inferences.
+
+## Operator instructions
+
+The host can set `NORTH_AGENT_INSTRUCTIONS` at startup to supply nonblank
+system text, bounded to 4096 UTF-8 bytes. RAEP callers still supply only a
+user task, not a system role. The host fingerprints the exact instructions
+for admission; they are not returned or logged by the operation. This text
+**is sent to the model** and may be quoted in its answer, so never put
+credentials or private policy there. Instructions do not grant permissions;
+the host still enforces tool authority separately.

@@ -39,6 +39,7 @@ struct Composition {
     grants: Grants,
     binding: [u8; 32],
     budget: Budget,
+    instructions: Option<north_agent_loop::Instructions>,
     tools: tools::Tools,
 }
 
@@ -68,7 +69,17 @@ async fn main() -> Result<(), Box<dyn Error>> {
         env::var_os("NORTH_AGENT_CALCULATOR"),
         &grants,
     )?;
+    let instructions = env::var_os("NORTH_AGENT_INSTRUCTIONS")
+        .map(|value| {
+            value
+                .into_string()
+                .ok()
+                .and_then(north_agent_loop::Instructions::new)
+                .ok_or("NORTH_AGENT_INSTRUCTIONS requires nonblank UTF-8 text up to 4096 bytes")
+        })
+        .transpose()?;
     let composition = Composition {
+        instructions,
         model: composed,
         owner: owner.clone(),
         grants,
