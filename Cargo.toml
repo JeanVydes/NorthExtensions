@@ -1,0 +1,55 @@
+[workspace]
+members = ["crates/north-agent-loop", "crates/north-agent-host"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+publish = false
+
+[workspace.dependencies]
+north-runtime = { git = "https://github.com/JeanVydes/North", rev = "333538df4e8e1ade3e0a3ff74e65edea043b608f", version = "=0.1.0" }
+north-daemon = { git = "https://github.com/JeanVydes/North", rev = "333538df4e8e1ade3e0a3ff74e65edea043b608f", version = "=0.1.0" }
+north-store-memory = { git = "https://github.com/JeanVydes/North", rev = "333538df4e8e1ade3e0a3ff74e65edea043b608f", version = "=0.1.0" }
+norte = { version = "=0.1.0", default-features = false, features = ["openai"] }
+norte-core = { version = "=0.1.0", default-features = false }
+norte-testing = { version = "=0.1.0", default-features = false }
+raep-ports = { git = "https://github.com/JeanVydes/RAEP", rev = "666c7e07b2dfebaeeb3f2cefde3b19824d89a81e", version = "=0.2.0" }
+raep-server = { git = "https://github.com/JeanVydes/RAEP", rev = "666c7e07b2dfebaeeb3f2cefde3b19824d89a81e", version = "=0.2.0" }
+raep-types = { git = "https://github.com/JeanVydes/RAEP", rev = "666c7e07b2dfebaeeb3f2cefde3b19824d89a81e", version = "=0.2.0" }
+schemars = "1.1"
+serde = "1"
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt", "signal", "time"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+url = "2"
+
+[patch."https://github.com/JeanVydes/Norte"]
+norte = { version = "=0.1.0", registry = "crates-io" }
+norte-types = { version = "=0.1.0", registry = "crates-io" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+allow_attributes_without_reason = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+indexing_slicing = "deny"
+arithmetic_side_effects = "deny"
+await_holding_lock = "deny"
+dbg_macro = "deny"
+disallowed_types = "deny"
+disallowed_methods = "deny"
+disallowed_macros = "deny"
