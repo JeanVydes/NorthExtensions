@@ -1,0 +1,14 @@
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-indexing-slicing-in-tests = true
+disallowed-types = [
+  { path = "serde_json::Value", reason = "Extension domain values must have concrete types" },
+  { path = "serde_json::Map", reason = "Known fields belong to a concrete type" },
+]
+disallowed-methods = [
+  { path = "serde_json::from_value", reason = "Decode checked types at the owning boundary" },
+  { path = "serde_json::to_value", reason = "Encode concrete wire types at the boundary" },
+]
+disallowed-macros = [
+  { path = "serde_json::json", reason = "Construct checked domain types or typed wire inputs" },
+]

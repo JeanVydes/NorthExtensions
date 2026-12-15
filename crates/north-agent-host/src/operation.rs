@@ -1,0 +1,265 @@
+//! One explicit RAEP adapter. The extension receives no administrative handle.
+use norte::{Model, StreamEvent, openai::OpenAiResponses};
+use north_agent_loop::{Answer, Calculator, LoopError};
+use north_runtime::{
+    Admission, Cursor, ExecutionId, Observation, Outcome, Owner, SessionId,
+    supervisor::{Supervisor, admit_behavior_with_inference},
+};
+use north_store_memory::Memory;
+use raep_ports::{
+    InvocationContext, OperationHandler, OperationSpec, RuntimeError, RuntimeFuture, ScopeCheck,
+};
+use raep_server::OperationRegistry;
+use raep_types::{
+    CapabilitySet, ContractVersion, ExtensionName, Idempotency, InvocationMode, InvocationOutcome,
+    OperationContractId, OperationDescriptor, ResourceKind, ResourceRef, Scope, SideEffect,
+    StandardScope,
+};
+use schemars::generate::SchemaSettings;
+
+use super::identity::{child_keys, digest, intent};
+use super::wire_types::{AgentReply, Lifecycle, Task};
+use std::error::Error;
+use tokio_util::sync::CancellationToken;
+
+const NAME: &str = "north.agent.run";
+
+struct AgentOperation {
+    id: OperationContractId,
+    runtime: Supervisor<Memory>,
+    model: OpenAiResponses,
+    owner: Owner,
+    grant: CancellationToken,
+    binding: [u8; 32],
+}
+
+pub(super) fn compose(
+    runtime: &Supervisor<Memory>,
+    model: OpenAiResponses,
+    owner: Owner,
+    grant: CancellationToken,
+    binding: [u8; 32],
+) -> Result<
+    (
+        OperationRegistry,
+        impl Fn(&ScopeCheck) -> bool + Send + Sync + 'static + use<>,
+    ),
+    Box<dyn Error>,
+> {
+    let id = OperationContractId {
+        name: ExtensionName::new(NAME)?,
+        version: ContractVersion::new("1.0.0")?,
+    };
+    let mut registry = OperationRegistry::new(1, 16_384, 16_384);
+    registry.register(AgentOperation {
+        id: id.clone(),
+        runtime: runtime.clone(),
+        model,
+        owner,
+        grant: grant.clone(),
+        binding,
+    })?;
+    Ok((registry, move |check: &ScopeCheck| {
+        !grant.is_cancelled()
+            && check.operation.as_ref() == Some(&id)
+            && match (&check.scope, &check.resource) {
+                (Scope::Standard(StandardScope::Discover), ResourceRef::Server) => true,
+                (Scope::Extension(name), ResourceRef::Session(_)) => name == &id.name,
+                _ => false,
+            }
+    }))
+}
+
+impl OperationSpec for AgentOperation {
+    type Input = Task;
+    type Output = AgentReply;
+
+    fn descriptor(&self) -> OperationDescriptor {
+        let schema = SchemaSettings::draft2020_12();
+        OperationDescriptor {
+            id: self.id.clone(),
+            title: "Run a bounded agent turn".into(),
+            description: None,
+            input_schema: schema
+                .clone()
+                .into_generator()
+                .into_root_schema_for::<Task>()
+                .into(),
+            output_schema: schema
+                .for_serialize()
+                .into_generator()
+                .into_root_schema_for::<AgentReply>()
+                .into(),
+            scope: Scope::Extension(self.id.name.clone()),
+            resources: vec![ResourceKind::Session],
+            requires: CapabilitySet::new(),
+            side_effect: SideEffect::Mutating,
+            mode: InvocationMode::Immediate,
+            idempotency: Idempotency::None,
+        }
+    }
+}
+
+impl OperationHandler for AgentOperation {
+    fn invoke<'a>(
+        &'a self,
+        context: &'a InvocationContext,
+        resource: &'a ResourceRef,
+        input: Task,
+    ) -> RuntimeFuture<'a, InvocationOutcome<AgentReply>> {
+        Box::pin(async move {
+            let session = self.authorize(context, resource)?;
+            let task = input.task;
+            if task.is_empty() || task.len() > 4096 || task.trim().is_empty() {
+                return Err(RuntimeError::InvalidIdentifier);
+            }
+            let reply = self.run(context, session, task).await?;
+            Ok(InvocationOutcome::Returned(reply))
+        })
+    }
+}
+
+impl AgentOperation {
+    fn authorize(
+        &self,
+        context: &InvocationContext,
+        resource: &ResourceRef,
+    ) -> Result<SessionId, RuntimeError> {
+        let ResourceRef::Session(session) = resource else {
+            return Err(RuntimeError::NotFound);
+        };
+        if context.principal().tenant.is_some()
+            || context.principal().subject.as_str() != self.owner.principal().as_str()
+            || self.grant.is_cancelled()
+        {
+            return Err(RuntimeError::Denied {
+                reason: "agent capability not granted".into(),
+            });
+        }
+        SessionId::new(session.as_str()).map_err(|_| RuntimeError::InvalidIdentifier)
+    }
+
+    async fn run(
+        &self,
+        ctx: &InvocationContext,
+        session: SessionId,
+        task: String,
+    ) -> Result<AgentReply, RuntimeError> {
+        let parent_key = digest(&[
+            b"north-ext/turn-key/v1",
+            ctx.principal().subject.as_str().as_bytes(),
+            session.as_str().as_bytes(),
+            ctx.invocation().as_str().as_bytes(),
+        ]);
+        let request = intent(
+            session.clone(),
+            &parent_key,
+            digest(&[
+                b"north-ext/turn-fingerprint/v1",
+                &self.binding,
+                ctx.fingerprint().as_bytes(),
+            ]),
+        )
+        .map_err(|_| RuntimeError::InvalidIdentifier)?;
+        let child = child_keys(parent_key, session, self.binding);
+        let model = self.model.clone();
+        let tool_grant = self.grant.clone();
+        let (receipt, output) = admit_behavior_with_inference(
+            &self.runtime,
+            &self.owner,
+            request,
+            self.grant.clone(),
+            child,
+            move |_, _, mut inference| {
+                let calculator = Calculator::new(move || !tool_grant.is_cancelled());
+                Ok::<_, std::convert::Infallible>(async move {
+                    north_agent_loop::run(
+                        &task,
+                        model.reference(),
+                        model.continuity(),
+                        &mut inference,
+                        &calculator,
+                    )
+                    .await
+                })
+            },
+        )
+        .await
+        .map_err(|error| failure(&format!("behavior admission: {error}")))?;
+        let (Admission::Fresh(id), Some(output)) = (receipt, output) else {
+            return Err(RuntimeError::OutcomeUnknown {
+                message: "no fresh result channel".into(),
+            });
+        };
+        let answer = output
+            .await
+            .map_err(|_| RuntimeError::OutcomeUnknown {
+                message: "no result was delivered".into(),
+            })?
+            .map_err(|error| match error {
+                LoopError::Inference(error) => failure(&format!("supervised inference: {error}")),
+                other => failure(&other.to_string()),
+            })?;
+        self.completed(id, answer).await
+    }
+
+    async fn completed(&self, id: ExecutionId, answer: Answer) -> Result<AgentReply, RuntimeError> {
+        let parent = self.settled(&id).await?;
+        let mut children = Vec::with_capacity(2);
+        for child in &answer.children {
+            children.push(self.settled(child).await?);
+        }
+        if self.grant.is_cancelled() {
+            return Err(RuntimeError::Denied {
+                reason: "result disclosure no longer granted".into(),
+            });
+        }
+        Ok(AgentReply {
+            text: answer.text,
+            parent,
+            children,
+            tool_calls: answer.tool_calls,
+        })
+    }
+
+    async fn settled(&self, id: &ExecutionId) -> Result<Lifecycle, RuntimeError> {
+        let reader = self.runtime.observations();
+        let mut cursor = Cursor::new(0);
+        let mut started = false;
+        let mut continuity_events = 0_u32;
+        loop {
+            let (next, event) = reader
+                .next(&self.owner, id, cursor)
+                .await
+                .map_err(|_| failure("lifecycle observation unavailable"))?
+                .ok_or_else(|| failure("missing terminal observation"))?;
+            match event {
+                Observation::Started => started = true,
+                Observation::Inference(event)
+                    if matches!(*event, StreamEvent::Continuity { .. }) =>
+                {
+                    continuity_events = continuity_events.saturating_add(1);
+                }
+                Observation::Terminal(Outcome::Completed) if started => {
+                    return Ok(Lifecycle {
+                        execution: id.as_str().to_owned(),
+                        started,
+                        terminal: "completed",
+                        continuity_events,
+                    });
+                }
+                Observation::Terminal(_) => return Err(failure("execution did not complete")),
+                Observation::Inference(_) => {}
+            }
+            cursor = next;
+        }
+    }
+}
+
+fn failure(message: &str) -> RuntimeError {
+    eprintln!("north-agent-host: {message}");
+    RuntimeError::Failed {
+        message: message.to_owned(),
+        retryable: false,
+    }
+}

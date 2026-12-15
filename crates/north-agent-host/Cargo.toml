@@ -1,0 +1,26 @@
+[package]
+name = "north-agent-host"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+north-agent-loop = { path = "../north-agent-loop", version = "=0.1.0" }
+north-daemon.workspace = true
+north-runtime.workspace = true
+north-store-memory.workspace = true
+norte.workspace = true
+raep-ports.workspace = true
+raep-server.workspace = true
+raep-types.workspace = true
+schemars.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+url.workspace = true
+
+[lints]
+workspace = true
