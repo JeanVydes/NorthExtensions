@@ -9,13 +9,13 @@ rust-version = "1.94"
 publish = false
 
 [workspace.dependencies]
-north-runtime = { git = "https://github.com/JeanVydes/North", rev = "ef872cc6d04eebaa7664b90b9d1b57445bf97fca", version = "=0.1.0" }
-north-daemon = { git = "https://github.com/JeanVydes/North", rev = "ef872cc6d04eebaa7664b90b9d1b57445bf97fca", version = "=0.1.0" }
-north-store-memory = { git = "https://github.com/JeanVydes/North", rev = "ef872cc6d04eebaa7664b90b9d1b57445bf97fca", version = "=0.1.0" }
-norte = { version = "=0.1.0", default-features = false, features = ["openai"] }
-norte-core = { version = "=0.1.0", default-features = false }
-norte-tools = { version = "=0.1.0", default-features = false }
-norte-testing = { version = "=0.1.0", default-features = false }
+north-runtime = { git = "https://github.com/JeanVydes/North", rev = "161699f3adc4ace9032daf2cfd5de754b2c0b6a4", version = "=0.1.0" }
+north-daemon = { git = "https://github.com/JeanVydes/North", rev = "161699f3adc4ace9032daf2cfd5de754b2c0b6a4", version = "=0.1.0" }
+north-store-memory = { git = "https://github.com/JeanVydes/North", rev = "161699f3adc4ace9032daf2cfd5de754b2c0b6a4", version = "=0.1.0" }
+norte = { git = "https://github.com/JeanVydes/Norte", rev = "4515b8ddc92a6c79a9ded6dc9e53b6eded699600", version = "=0.1.0", default-features = false, features = ["openai"] }
+norte-core = { git = "https://github.com/JeanVydes/Norte", rev = "4515b8ddc92a6c79a9ded6dc9e53b6eded699600", version = "=0.1.0", default-features = false }
+norte-tools = { git = "https://github.com/JeanVydes/Norte", rev = "4515b8ddc92a6c79a9ded6dc9e53b6eded699600", version = "=0.1.0", default-features = false }
+norte-testing = { git = "https://github.com/JeanVydes/Norte", rev = "4515b8ddc92a6c79a9ded6dc9e53b6eded699600", version = "=0.1.0", default-features = false }
 raep-ports = { git = "https://github.com/JeanVydes/RAEP", rev = "666c7e07b2dfebaeeb3f2cefde3b19824d89a81e", version = "=0.2.0" }
 raep-server = { git = "https://github.com/JeanVydes/RAEP", rev = "666c7e07b2dfebaeeb3f2cefde3b19824d89a81e", version = "=0.2.0" }
 raep-types = { git = "https://github.com/JeanVydes/RAEP", rev = "666c7e07b2dfebaeeb3f2cefde3b19824d89a81e", version = "=0.2.0" }
@@ -27,10 +27,6 @@ thiserror = "2"
 tokio = { version = "1", features = ["macros", "rt", "signal", "time"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 url = "2"
-
-[patch."https://github.com/JeanVydes/Norte"]
-norte = { version = "=0.1.0", registry = "crates-io" }
-norte-types = { version = "=0.1.0", registry = "crates-io" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

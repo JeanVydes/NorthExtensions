@@ -9,5 +9,5 @@ See [architecture](ARCHITECTURE.md) and [contributing](CONTRIBUTING.md). Neither
 See the [first live evidence and reproduction](docs/first-vertical.md).
 
 The same loop also supports an opt-in Linux profile for [bounded local
-reading](docs/native-tools.md) through the published Norte SDK. No filesystem
+reading](docs/native-tools.md) through the Git-pinned Norte SDK. No filesystem
 tool is enabled by default.
