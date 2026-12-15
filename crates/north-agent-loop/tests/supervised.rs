@@ -1,11 +1,12 @@
 //! Real North admission with one inference slot and a deterministic SDK backend.
 
 use norte_core::{
-    CallId, ContinuityFragment, ContinuityScope, ContinuitySemantics, FinishReason, Message,
-    ModelId, ModelRef, ModelRequest, ProviderId, StreamEvent, ToolResultPart, WireFamily,
+    CallId, ContinuityFragment, ContinuityScope, ContinuitySemantics, FinishReason, FnTool,
+    Message, ModelId, ModelRef, ModelRequest, ProviderId, StreamEvent, ToolContext,
+    ToolDeclaration, ToolOutput, ToolRegistry, ToolResultPart, WireFamily,
 };
 use norte_testing::{ScriptedModel, StrictContinuity};
-use north_agent_loop::{Calculator, LoopError, run};
+use north_agent_loop::{Budget, LoopError, run};
 use north_runtime::{
     Cursor, ExecutionId, Fingerprint, Observation, Outcome, Owner, PrincipalId, RequestKey,
     ScopeId, Submission,
@@ -28,21 +29,32 @@ fn intent(key: &str) -> Check<Submission> {
     ))
 }
 
-fn tool_turn(model: &ModelRef, call_id: CallId) -> Check<Vec<StreamEvent>> {
+fn tool_turn(model: &ModelRef, call_id: CallId, name: &str) -> Check<Vec<StreamEvent>> {
+    let mut events = call_events(model, call_id, name, 0)?;
+    events.push(StreamEvent::Finish(FinishReason::ToolCalls));
+    Ok(events)
+}
+
+fn call_events(
+    model: &ModelRef,
+    call_id: CallId,
+    name: &str,
+    index: u32,
+) -> Check<Vec<StreamEvent>> {
     Ok(vec![
         StreamEvent::ToolCallStart {
-            index: 0,
+            index,
             call_id,
-            name: "multiply".into(),
+            name: name.into(),
         },
         StreamEvent::ToolCallDelta {
-            index: 0,
+            index,
             call_id,
             name: None,
             arguments: r#"{"left":12345,"right":98765}"#.into(),
         },
         StreamEvent::Continuity {
-            index: 0,
+            index,
             fragment: ContinuityFragment::new(
                 WireFamily::new("test.strict")?,
                 ContinuityScope::Exact(model.clone()),
@@ -51,12 +63,11 @@ fn tool_turn(model: &ModelRef, call_id: CallId) -> Check<Vec<StreamEvent>> {
                 vec![1, 0, 255],
             ),
         },
-        StreamEvent::ToolCallDone { index: 0 },
-        StreamEvent::Finish(FinishReason::ToolCalls),
+        StreamEvent::ToolCallDone { index },
     ])
 }
 
-fn check_follow_up(request: &ModelRequest, call_id: CallId) -> Check {
+fn check_follow_up(request: &ModelRequest, call_id: CallId, expected: &str) -> Check {
     assert_eq!(request.tools.len(), 0);
     let [task, assistant, result] = request.messages.as_slice() else {
         return Err("expected task, assistant call and tool result".into());
@@ -70,7 +81,7 @@ fn check_follow_up(request: &ModelRequest, call_id: CallId) -> Check {
     );
     assert_eq!(
         *result,
-        Message::tool(vec![ToolResultPart::text(call_id, "1219253925")])
+        Message::tool(vec![ToolResultPart::text(call_id, expected)])
     );
     Ok(())
 }
@@ -88,6 +99,7 @@ async fn revoking_the_bound_tool_does_not_cancel_the_parent() -> Check {
 #[derive(Clone, Copy)]
 enum Grant {
     Current,
+    Add,
     Revoke,
 }
 
@@ -96,17 +108,22 @@ async fn exercise(grant: Grant) -> Check {
     let model = ModelRef::new(ProviderId::new("test")?, ModelId::new("native")?);
     let adapter = Arc::new(StrictContinuity::new(model.clone()));
     let call_id = CallId::new();
+    let (name, expected) = match grant {
+        Grant::Add => ("add", "111110"),
+        _ => ("multiply", "1219253925"),
+    };
     let provider = ScriptedModel::new(model.clone())
         .with_continuity(adapter.clone())
-        .turn(tool_turn(&model, call_id)?)
-        .turn_text("1219253925");
+        .turn(tool_turn(&model, call_id, name)?)
+        .turn_text(expected);
     let stop = CancellationToken::new();
     let one = NonZeroUsize::MIN;
     let (runtime, worker) =
         Supervisor::start(Memory::new(), provider, &owner, one, one, stop.clone()).await?;
     let denied = CancellationToken::new();
     let guard = denied.clone();
-    let calculator = Calculator::new(move || !guard.is_cancelled());
+    let tools = registry(name, guard, grant)?;
+    let budget = Budget::new(2, 1).ok_or("invalid budget")?;
     // One-shot fixture keys commit to the fixed script above, not arbitrary requests.
     let mut first = Some(intent("multiply-task")?);
     let mut second = Some(intent("multiply-answer")?);
@@ -121,18 +138,27 @@ async fn exercise(grant: Grant) -> Check {
                 let [tool] = request.tools.as_slice() else {
                     return Err(SupervisionError::Binding);
                 };
-                assert_eq!(tool.name.as_str(), "multiply");
+                assert_eq!(tool.name.as_str(), name);
                 if matches!(grant, Grant::Revoke) {
                     denied.cancel();
                 }
                 return Ok(initial);
             }
-            check_follow_up(request, call_id).map_err(|_| SupervisionError::Binding)?;
+            check_follow_up(request, call_id, expected).map_err(|_| SupervisionError::Binding)?;
             second.take().ok_or(SupervisionError::Conflict)
         },
         move |_, _, mut inference| {
             Ok::<_, ()>(async move {
-                run(TASK, &model, adapter.as_ref(), &mut inference, &calculator).await
+                run(
+                    TASK,
+                    &model,
+                    adapter.as_ref(),
+                    &mut inference,
+                    &tools,
+                    &ToolContext::new(),
+                    budget,
+                )
+                .await
             })
         },
     )
@@ -147,9 +173,9 @@ async fn exercise(grant: Grant) -> Check {
         .ok_or("missing parent settlement")?;
     assert_eq!(event, Observation::Terminal(Outcome::Completed));
     match grant {
-        Grant::Current => {
+        Grant::Current | Grant::Add => {
             let answer = result?;
-            assert_eq!(answer.text, "1219253925");
+            assert_eq!(answer.text, expected);
             assert_eq!(answer.tool_calls, 1);
             assert_eq!(
                 answer.children,
@@ -160,7 +186,7 @@ async fn exercise(grant: Grant) -> Check {
             );
         }
         Grant::Revoke => {
-            assert!(matches!(result, Err(LoopError::Denied)));
+            assert!(matches!(result, Err(LoopError::Tool)));
             assert!(matches!(
                 reader
                     .next(
@@ -175,3 +201,59 @@ async fn exercise(grant: Grant) -> Check {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn replace_the_entire_tool_set() -> Check {
+    tokio::time::timeout(Duration::from_secs(5), exercise(Grant::Add)).await?
+}
+
+#[expect(
+    clippy::disallowed_macros,
+    clippy::disallowed_types,
+    clippy::disallowed_methods,
+    reason = "Schemars generates the JSON Schema internally; handwritten arguments remain typed."
+)]
+mod arguments {
+    #[derive(Debug, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    pub(super) struct Operands {
+        pub(super) left: i32,
+        pub(super) right: i32,
+    }
+    pub(super) fn with_metadata(mut output: norte_core::ToolOutput) -> norte_core::ToolOutput {
+        output.structured = Some(schemars::schema_for!(Operands).into());
+        output
+    }
+}
+
+fn registry(name: &'static str, guard: CancellationToken, grant: Grant) -> Check<ToolRegistry> {
+    let mut tools = ToolRegistry::new();
+    tools.register_tool_declaration(ToolDeclaration::new(
+        name,
+        "test operator",
+        Arc::new(FnTool::new(move |args: arguments::Operands| {
+            let revoked = guard.is_cancelled();
+            async move {
+                if revoked {
+                    return Err(norte_core::Error::Cancelled);
+                }
+                let left = i64::from(args.left);
+                let right = i64::from(args.right);
+                let value = if matches!(grant, Grant::Add) {
+                    left.checked_add(right)
+                } else {
+                    left.checked_mul(right)
+                };
+                Ok(arguments::with_metadata(ToolOutput::text(
+                    value
+                        .ok_or_else(|| norte_core::Error::InvalidInput("overflow".into()))?
+                        .to_string(),
+                )))
+            }
+        })),
+    ))?;
+    Ok(tools)
+}
+
+#[path = "supervised/rounds.rs"]
+mod rounds;

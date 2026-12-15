@@ -7,3 +7,7 @@ The first vertical combines an externally owned Rust agent loop, one integer mul
 See [architecture](ARCHITECTURE.md) and [contributing](CONTRIBUTING.md). Neither a synthetic test nor a CI run establishes live provider success; live evidence belongs to the exact tested revision.
 
 See the [first live evidence and reproduction](docs/first-vertical.md).
+
+The same loop also supports an opt-in Linux profile for [bounded local
+reading](docs/native-tools.md) through the published Norte SDK. No filesystem
+tool is enabled by default.

@@ -1,15 +1,12 @@
 //! A bounded consumer of North's supervised inference capability.
 //!
-//! One task may finish immediately or make one tool call and continue once.
+//! The host supplies the SDK tool registry and an explicit budget.
 //! The host selects the model and grants access; this crate owns only the
 //! request sequence. North owns admission, deadlines and child settlement.
 
-mod calculator;
-
-pub use calculator::Calculator;
 use norte_core::{
     Accumulated, ContinuityAdapter, FinishReason, Message, ModelRef, ModelRequest, Part,
-    ReplayDecision, Role, StreamLimits,
+    ReplayDecision, Role, StreamLimits, ToolContext, ToolRegistry, ToolResultPart,
 };
 use north_runtime::{
     ExecutionId, Store,
@@ -25,9 +22,9 @@ const MAX_ANSWER_BYTES: usize = 8192;
 pub struct Answer {
     /// Nonempty final text, at most 8192 UTF-8 bytes.
     pub text: String,
-    /// The one or two settled inference identities, in request order.
+    /// The settled inference identities, in request order.
     pub children: Vec<ExecutionId>,
-    /// Number of completed calculations (zero or one).
+    /// Number of completed tool calls.
     pub tool_calls: u8,
 }
 
@@ -37,9 +34,6 @@ pub enum LoopError<E> {
     /// Empty or oversized task.
     #[error("task must contain text and fit in 4096 bytes")]
     Task,
-    /// The SDK rejected the tool declaration.
-    #[error("invalid tool declaration")]
-    Declaration,
     /// North did not deliver a settled inference.
     #[error("supervised inference failed")]
     Inference(#[source] Box<SupervisionError<E>>),
@@ -52,66 +46,132 @@ pub enum LoopError<E> {
     /// A model requested an undeclared tool.
     #[error("unknown tool")]
     UnknownTool,
-    /// A tool argument was missing, invalid or unexpected.
-    #[error("invalid tool arguments")]
-    Arguments,
-    /// The host refused the calculation at use time.
-    #[error("tool access denied")]
-    Denied,
+    /// A bound tool refused or failed the invocation. Never echo raw tool errors.
+    #[error("tool execution failed")]
+    Tool,
+    /// The supplied execution context was cancelled.
+    #[error("tool context cancelled")]
+    Cancelled,
     /// The provider adapter refused to replay this history.
     #[error("model continuity rejected")]
     Continuity,
 }
 
-/// Run a task in an admitted behavior. Supply the adapter for the exact
-/// supervised model, not a second model handle. Only the first request
-/// advertises a tool. Neither tool execution nor inference detaches work.
+/// Per-task ceilings; every tool round must leave room for another inference.
+#[derive(Clone, Copy, Debug)]
+pub struct Budget {
+    inferences: u8,
+    calls: u8,
+}
+
+impl Budget {
+    /// Accept 1–16 inferences and 0–32 tool calls.
+    #[must_use]
+    pub fn new(inferences: u8, calls: u8) -> Option<Self> {
+        ((1..=16).contains(&inferences) && calls <= 32).then_some(Self { inferences, calls })
+    }
+
+    /// The same ceiling can bound the host's child admission keys.
+    #[must_use]
+    pub fn inferences(self) -> u8 {
+        self.inferences
+    }
+}
+
+/// Run an admitted behavior with the host's SDK tools. Each executor must
+/// check its own authority; an advertised declaration is not a grant.
+/// Only bounded text is sent back to the model; SDK-specific structured
+/// metadata on a text result is not forwarded.
 ///
 /// # Errors
-/// Rejects invalid input, incomplete responses, denied or malformed tool
-/// calls, unsafe replay, capacity limits and supervised inference failures.
-pub async fn run<S, G>(
+/// Rejects malformed or repeated calls, failed tools, invalid continuity,
+/// exhausted budgets and supervised inference failures.
+pub async fn run<S: Store + Send + Sync + 'static>(
     task: &str,
     model: &ModelRef,
     continuity: &dyn ContinuityAdapter,
     inference: &mut Inference<S>,
-    calculator: &Calculator<G>,
-) -> Result<Answer, LoopError<S::Error>>
-where
-    S: Store + Send + Sync + 'static,
-    G: Fn() -> bool + Sync,
-{
+    tools: &ToolRegistry,
+    context: &ToolContext,
+    budget: Budget,
+) -> Result<Answer, LoopError<S::Error>> {
     if task.len() > MAX_TASK_BYTES || task.trim().is_empty() {
         return Err(LoopError::Task);
     }
-    let spec = calculator::spec()?;
+    if tools.len() > 32 {
+        return Err(LoopError::Limit);
+    }
     let mut history = vec![Message::user(task)];
-    let mut first = request(model, history.clone());
-    first.tools.push(spec.clone());
-    let (id, response) = inference
-        .infer(first)
-        .await
-        .map_err(|error| LoopError::Inference(Box::new(error)))?;
-    let mut children = vec![id];
-    let (assistant, reason) = interpret(response)?;
-    let calls = assistant.tool_calls();
-    let [call] = calls.as_slice() else {
-        if !calls.is_empty() {
+    let mut children = Vec::new();
+    let mut seen = Vec::new();
+    for step in 1..=budget.inferences {
+        if context.is_cancelled() {
+            return Err(LoopError::Cancelled);
+        }
+        let mut next = request(model, replay(model, continuity, &history)?);
+        let available = usize::from(budget.calls).saturating_sub(seen.len());
+        let allowed = step < budget.inferences && available > 0;
+        if allowed {
+            next.tools = tools.specs();
+        }
+        let (id, response) = inference
+            .infer(next)
+            .await
+            .map_err(|error| LoopError::Inference(Box::new(error)))?;
+        children.push(id);
+        let (assistant, reason) = interpret(response)?;
+        let calls = assistant.tool_calls();
+        if calls.is_empty() {
+            return finish(
+                &assistant,
+                &reason,
+                children,
+                u8::try_from(seen.len()).map_err(|_| LoopError::Limit)?,
+            );
+        }
+        if reason != FinishReason::ToolCalls {
+            return Err(LoopError::Incomplete);
+        }
+        if !allowed || calls.len() > available {
             return Err(LoopError::Limit);
         }
-        return finish(&assistant, &reason, children, 0);
-    };
-    let result = calculator.calculate(&spec, call)?;
-    history.push(assistant);
-    history.push(Message::tool(vec![result]));
-    let next = replay(model, continuity, &history)?;
-    let (id, response) = inference
-        .infer(request(model, next))
-        .await
-        .map_err(|error| LoopError::Inference(Box::new(error)))?;
-    children.push(id);
-    let (assistant, reason) = interpret(response)?;
-    finish(&assistant, &reason, children, 1)
+        for call in &calls {
+            if tools.get(&call.name).is_none() {
+                return Err(LoopError::UnknownTool);
+            }
+            if seen.contains(&call.call_id) {
+                return Err(LoopError::Incomplete);
+            }
+            seen.push(call.call_id);
+        }
+        let mut results = Vec::new();
+        for call in calls {
+            if context.is_cancelled() {
+                return Err(LoopError::Cancelled);
+            }
+            let scoped = context.clone().with_call(call.call_id);
+            let output = tools
+                .execute(&scoped, &call.name, call.arguments.clone())
+                .await
+                .map_err(|_| LoopError::Tool)?;
+            if context.is_cancelled() {
+                return Err(LoopError::Cancelled);
+            }
+            let [Part::Text(text)] = output.parts.as_slice() else {
+                return Err(LoopError::Tool);
+            };
+            if output.is_error || !text.citations.is_empty() || text.continuity.is_some() {
+                return Err(LoopError::Tool);
+            }
+            if text.text.len() > 16_384 {
+                return Err(LoopError::Limit);
+            }
+            results.push(ToolResultPart::text(call.call_id, text.text.clone()));
+        }
+        history.push(assistant);
+        history.push(Message::tool(results));
+    }
+    Err(LoopError::Limit)
 }
 
 fn request(model: &ModelRef, messages: Vec<Message>) -> ModelRequest {

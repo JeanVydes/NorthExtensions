@@ -14,6 +14,7 @@ north-daemon = { git = "https://github.com/JeanVydes/North", rev = "333538df4e8e
 north-store-memory = { git = "https://github.com/JeanVydes/North", rev = "333538df4e8e1ade3e0a3ff74e65edea043b608f", version = "=0.1.0" }
 norte = { version = "=0.1.0", default-features = false, features = ["openai"] }
 norte-core = { version = "=0.1.0", default-features = false }
+norte-tools = { version = "=0.1.0", default-features = false }
 norte-testing = { version = "=0.1.0", default-features = false }
 raep-ports = { git = "https://github.com/JeanVydes/RAEP", rev = "666c7e07b2dfebaeeb3f2cefde3b19824d89a81e", version = "=0.2.0" }
 raep-server = { git = "https://github.com/JeanVydes/RAEP", rev = "666c7e07b2dfebaeeb3f2cefde3b19824d89a81e", version = "=0.2.0" }
