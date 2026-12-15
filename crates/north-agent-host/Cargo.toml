@@ -7,10 +7,7 @@ publish.workspace = true
 
 [dependencies]
 north-agent-loop = { path = "../north-agent-loop", version = "=0.1.0" }
-north-daemon.workspace = true
 north-runtime.workspace = true
-north-store-memory.workspace = true
-norte.workspace = true
 norte-core = { workspace = true, features = ["schema"] }
 norte-tools.workspace = true
 raep-ports.workspace = true
@@ -22,7 +19,6 @@ serde_json.workspace = true
 sha2.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
-url.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 async-trait = "0.1"

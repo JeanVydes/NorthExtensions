@@ -1,5 +1,5 @@
 //! Fingerprints bind exact SDK requests to an operation and child ordinal.
-use norte::ModelRequest;
+use norte_core::ModelRequest;
 use north_runtime::{
     ExecutionId, Fingerprint, RequestKey, SessionId, Submission, supervisor::SupervisionError,
 };
@@ -37,12 +37,11 @@ pub(super) fn intent(
     ))
 }
 
-pub(super) fn child_keys(
+pub(super) fn child_keys<E>(
     parent_key: [u8; 32],
     session: SessionId,
     limit: u8,
-) -> impl FnMut(&ModelRequest) -> Result<Submission, SupervisionError<std::convert::Infallible>> + Send
-{
+) -> impl FnMut(&ModelRequest) -> Result<Submission, SupervisionError<E>> + Send {
     let mut ordinal = 0_u8;
     move |request| {
         ordinal = ordinal

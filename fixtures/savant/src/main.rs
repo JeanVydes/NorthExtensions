@@ -1,47 +1,12 @@
 //! Explicit loopback composition for the first hosted agent loop.
-mod identity;
-mod operation;
 mod provider;
-#[cfg(target_os = "linux")]
-mod read_fs;
-mod tools;
-mod wire_types;
 
+use north_agent_host::{Grants, Settings};
 use north_agent_loop::Budget;
 use north_daemon::RuntimeSettings;
-use north_runtime::{Owner, PrincipalId, ScopeId};
+use north_runtime::{Owner, PrincipalId, ScopeId, supervisor::BoundModel};
 use north_store_memory::Memory;
-use std::{env, error::Error, num::NonZeroUsize};
-use tokio_util::sync::CancellationToken;
-
-#[derive(Clone, Default)]
-struct Grants {
-    invoke: CancellationToken,
-    inference: CancellationToken,
-    calculator: CancellationToken,
-    #[cfg(target_os = "linux")]
-    read: CancellationToken,
-}
-
-impl Grants {
-    fn shutdown(self) {
-        self.invoke.cancel();
-        self.inference.cancel();
-        self.calculator.cancel();
-        #[cfg(target_os = "linux")]
-        self.read.cancel();
-    }
-}
-
-struct Composition {
-    model: norte::openai::OpenAiResponses,
-    owner: Owner,
-    grants: Grants,
-    binding: [u8; 32],
-    budget: Budget,
-    instructions: Option<north_agent_loop::Instructions>,
-    tools: tools::Tools,
-}
+use std::{env, error::Error, num::NonZeroUsize, sync::Arc};
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn Error>> {
@@ -49,14 +14,15 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .map_err(|_| "NORTH_AGENT_LISTEN is required")?
         .parse()?;
     let bearer = env::var("NORTH_AGENT_BEARER").map_err(|_| "local bearer missing")?;
-    let key = env::var("NORTH_PROVIDER_SUBQ_KEY").map_err(|_| "SubQ credential missing")?;
+    let key = env::var("SUBQ_API_KEY").map_err(|_| "SubQ credential missing")?;
     let owner = Owner::new(
         PrincipalId::new("north-agent-owner")?,
         ScopeId::new("local")?,
     );
     let model = provider::open(key)?;
-    let composed = model.clone();
     let binding = provider::binding_fingerprint();
+    let continuity = provider::continuity(&model)?;
+    let composed = BoundModel::new(Arc::new(model.clone()), binding);
     let grants = Grants::default();
     let revoke = grants.clone();
     let budget = Budget::new(
@@ -64,11 +30,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
         limit("NORTH_AGENT_MAX_TOOL_CALLS", 1)?,
     )
     .ok_or("agent limits must be 1–16 inferences and 0–32 tool calls")?;
-    let tools = tools::Tools::from_operator(
-        env::var_os("NORTH_AGENT_READ_ROOT"),
-        env::var_os("NORTH_AGENT_CALCULATOR"),
-        &grants,
-    )?;
     let instructions = env::var_os("NORTH_AGENT_INSTRUCTIONS")
         .map(|value| {
             value
@@ -78,14 +39,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 .ok_or("NORTH_AGENT_INSTRUCTIONS requires nonblank UTF-8 text up to 4096 bytes")
         })
         .transpose()?;
-    let composition = Composition {
+    let composition = Settings {
         instructions,
-        model: composed,
         owner: owner.clone(),
         grants,
-        binding,
         budget,
-        tools,
+        read_root: env::var_os("NORTH_AGENT_READ_ROOT"),
+        calculator: env::var_os("NORTH_AGENT_CALCULATOR"),
     };
     let configuration = RuntimeSettings {
         listen: address,
@@ -103,7 +63,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             let _ = tokio::signal::ctrl_c().await;
             revoke.shutdown();
         },
-        move |supervisor| operation::compose(supervisor, composition),
+        move |supervisor| {
+            north_agent_host::compose(supervisor, composed, Arc::new(continuity), composition)
+        },
     )
     .await
 }

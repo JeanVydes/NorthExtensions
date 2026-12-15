@@ -7,3 +7,35 @@ Separate application decisions from lifecycle. Extension behavior chooses infere
 Use Rust 1.94 MSRV, validated newtypes and typed errors. No unsafe Rust, unbounded inputs, unchecked access, arbitrary task detachment or held locks over external awaits. No dynamic JSON in the domain; only the existing wire/SDK adapter may serialize representations required by upstream. Pin reviewed Git revisions and exact registry versions where provenance matters. Review lockfile changes and all build/dev/feature/kind edges. Keep the baseline strict lints, source bounds and cargo-deny checks. Never add a relaxed feature set or local patch to hide a failure.
 
 Use small PRs reviewed by an independent engineer. Verify checks from exact commits before integration. Compare the configured human Git identity and selected GitHub account; do not add generated Co-authored-by trailers or fabricate authors. Do not release, stabilize the API or enable the extension by default. Never put tokens, provider payloads with private data, or local secrets files into source, diagnostics, artifacts, or CI.
+
+## Provider neutrality is mandatory
+
+Every extension must run against compatible host-selected bindings without
+source changes. No concrete provider, wire, deployment, endpoint, credential
+resolution, retry policy, client construction, provider catalog or direct SDK
+inference in production extension code, dependencies or features. Use the
+public scoped inference grant from North, not an SDK client. Keep settings,
+deployment fingerprints and credential authority in trusted composition.
+API-key references follow PROVIDERNAME_API_KEY without provider allowlists
+or legacy aliases. Other authentication schemes retain native SDK contracts.
+
+Keep concrete demonstrations in separate integration workspaces, outside
+the production graph. Run scripts/verify.sh and independently review every
+authority edge, including new build dependencies, macros and feature changes.
+Do not relax the dependency gate to accommodate a fixture.
+
+## Human review and implementation ownership
+
+The repository owner must personally review and approve the exact candidate
+before any merge. A new commit requires renewed human review. Independent
+agent review and passing CI are required evidence, not substitutes for owner
+approval. Record the reviewed revision and the owner's actual decision; never
+infer approval from silence, previous automation or a green build.
+
+Keep a single source of truth. Inspect the existing Norte SDK, North and RAEP
+contracts before adding code. Reuse the upstream implementation by dependency;
+fix gaps at their owning boundary rather than copying it here. Share a single
+backend implementation per security role, not one per tool. Keep distinct
+grants, scopes and revocation checks at each effect. Production extensions
+must not contain demo behavior, sample tools, example settings or fixture
+credentials; keep demonstrations in isolated integration fixtures.

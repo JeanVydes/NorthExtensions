@@ -1,11 +1,11 @@
 //! One explicitly configured `SubQ` binding for the real provider checkpoint.
-use super::identity::digest;
 use norte::{
-    GenerationCapabilities, GenerationSupport, Modality, ModelId, ProviderId, StreamingGranularity,
-    SupportedParam, ToolKind,
+    GenerationCapabilities, GenerationSupport, Modality, Model, ModelId, ProviderId,
+    StreamingGranularity, SupportedParam, ToolKind, WireFamily,
     http::{AuthScheme, Endpoint, HttpClient, ServiceBinding, TransportPolicy, VendorProfile},
-    openai::{OpenAiResponses, WIRE_RESPONSES},
+    openai::{OpenAiContinuity, OpenAiResponses, WIRE_RESPONSES},
 };
+use sha2::{Digest, Sha256};
 use std::{error::Error, sync::Arc};
 use url::Url;
 
@@ -15,14 +15,19 @@ const URL: &str = "https://api.subq.ai/v1";
 const MODEL: &str = "subq-savant-1.4";
 
 pub(super) fn binding_fingerprint() -> [u8; 32] {
-    digest(&[
-        b"north-agent-host/deployment/no-retries/v1",
+    let mut hash = Sha256::new();
+    for field in [
+        b"north-agent-host/deployment/no-retries/v1".as_slice(),
         PROVIDER.as_bytes(),
         WIRE_RESPONSES.as_bytes(),
         URL.as_bytes(),
         ROUTE.as_bytes(),
         MODEL.as_bytes(),
-    ])
+    ] {
+        hash.update((field.len() as u128).to_be_bytes());
+        hash.update(field);
+    }
+    hash.finalize().into()
 }
 
 pub(super) fn open(key: String) -> Result<OpenAiResponses, Box<dyn Error>> {
@@ -62,4 +67,12 @@ pub(super) fn open(key: String) -> Result<OpenAiResponses, Box<dyn Error>> {
         .map_err(|_| "Norte rejected the configured capabilities")?;
     OpenAiResponses::new(binding, capabilities)
         .map_err(|_| "Norte rejected the SubQ Responses binding".into())
+}
+
+pub(super) fn continuity(model: &OpenAiResponses) -> norte::Result<OpenAiContinuity> {
+    // This fixed fixture profile uses no wire quirks.
+    Ok(OpenAiContinuity::new(
+        WireFamily::new(WIRE_RESPONSES)?,
+        model.reference().clone(),
+    ))
 }
