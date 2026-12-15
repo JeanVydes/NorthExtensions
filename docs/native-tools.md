@@ -74,6 +74,10 @@ distinct, settled child inferences and two authorized tool calls. The parent
 completed. Native continuity events were observed in both tool-requesting
 inferences.
 
+The results above are historical run evidence. The current operation returns
+typed execution IDs for correlation, not continuity counts or terminal flags.
+The offline supervised fixture exercises native continuity directly.
+
 ## Operator instructions
 
 The host can set `NORTH_AGENT_INSTRUCTIONS` at startup to supply nonblank

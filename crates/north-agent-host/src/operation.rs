@@ -1,8 +1,8 @@
 //! One explicit RAEP adapter. The extension receives no administrative handle.
-use norte_core::{StreamEvent, ToolContext};
-use north_agent_loop::{Answer, LoopError};
+use norte_core::ToolContext;
+use north_agent_loop::LoopError;
 use north_runtime::{
-    Admission, Cursor, ExecutionId, Observation, Outcome, SessionId, Store,
+    Admission, ExecutionId, SessionId, Store,
     supervisor::{Supervisor, admit_behavior},
 };
 use raep_ports::{
@@ -17,7 +17,7 @@ use raep_types::{
 use schemars::generate::SchemaSettings;
 
 use super::identity::{child_keys, digest, intent};
-use super::wire_types::{AgentReply, Lifecycle, Task};
+use super::wire_types::{AgentReply, Task};
 use std::error::Error;
 use tokio_util::sync::CancellationToken;
 
@@ -43,7 +43,7 @@ pub(super) fn compose<S: Store + Send + Sync + 'static>(
 > {
     let id = OperationContractId {
         name: ExtensionName::new(NAME)?,
-        version: ContractVersion::new("1.0.0")?,
+        version: ContractVersion::new("2.0.0")?,
     };
     let mut registry = OperationRegistry::new(1, 16_384, 16_384);
     let grant = host.grants.invoke.clone();
@@ -224,60 +224,33 @@ impl<S: Store + Send + Sync + 'static> AgentOperation<S> {
                 LoopError::Inference(error) => failure(&format!("supervised inference: {error}")),
                 other => failure(&other.to_string()),
             })?;
-        self.completed(id, answer).await
-    }
-
-    async fn completed(&self, id: ExecutionId, answer: Answer) -> Result<AgentReply, RuntimeError> {
-        let parent = self.settled(&id).await?;
-        let mut children = Vec::with_capacity(answer.children.len());
-        for child in &answer.children {
-            children.push(self.settled(child).await?);
-        }
         if self.host.grants.invoke.is_cancelled() {
             return Err(RuntimeError::Denied {
                 reason: "result disclosure no longer granted".into(),
             });
         }
-        Ok(AgentReply {
-            text: answer.text,
-            parent,
-            children,
-            tool_calls: answer.tool_calls,
-        })
+        wire_reply(&id, answer)
     }
+}
 
-    async fn settled(&self, id: &ExecutionId) -> Result<Lifecycle, RuntimeError> {
-        let reader = self.runtime.observations();
-        let mut cursor = Cursor::new(0);
-        let mut started = false;
-        let mut continuity_events = 0_u32;
-        loop {
-            let (next, event) = reader
-                .next(&self.host.owner, id, cursor)
-                .await
-                .map_err(|_| failure("lifecycle observation unavailable"))?
-                .ok_or_else(|| failure("missing terminal observation"))?;
-            match event {
-                Observation::Started => started = true,
-                Observation::Inference(event)
-                    if matches!(*event, StreamEvent::Continuity { .. }) =>
-                {
-                    continuity_events = continuity_events.saturating_add(1);
-                }
-                Observation::Terminal(Outcome::Completed) if started => {
-                    return Ok(Lifecycle {
-                        execution: id.as_str().to_owned(),
-                        started,
-                        terminal: "completed",
-                        continuity_events,
-                    });
-                }
-                Observation::Terminal(_) => return Err(failure("execution did not complete")),
-                Observation::Inference(_) => {}
-            }
-            cursor = next;
-        }
-    }
+fn wire_reply(
+    id: &ExecutionId,
+    answer: north_agent_loop::Answer,
+) -> Result<AgentReply, RuntimeError> {
+    Ok(AgentReply {
+        text: answer.text,
+        parent_execution_id: wire_execution_id(id)?,
+        child_execution_ids: answer
+            .children
+            .iter()
+            .map(wire_execution_id)
+            .collect::<Result<_, _>>()?,
+        tool_calls: answer.tool_calls,
+    })
+}
+
+fn wire_execution_id(id: &ExecutionId) -> Result<raep_types::ExecutionId, RuntimeError> {
+    raep_types::ExecutionId::new(id.as_str()).map_err(|_| RuntimeError::InvalidIdentifier)
 }
 
 fn failure(message: &str) -> RuntimeError {
@@ -286,4 +259,16 @@ fn failure(message: &str) -> RuntimeError {
         message: message.to_owned(),
         retryable: false,
     }
+}
+
+#[test]
+fn execution_id_crosses_the_wire_only_after_raep_validation() -> Result<(), Box<dyn Error>> {
+    let local = ExecutionId::new("execution")?;
+    assert_eq!(wire_execution_id(&local)?.as_str(), local.as_str());
+    let local_only = ExecutionId::new("x".repeat(129))?;
+    assert!(matches!(
+        wire_execution_id(&local_only),
+        Err(RuntimeError::InvalidIdentifier)
+    ));
+    Ok(())
 }
