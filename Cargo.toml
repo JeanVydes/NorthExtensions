@@ -9,13 +9,13 @@ rust-version = "1.94"
 publish = false
 
 [workspace.dependencies]
-north-runtime = { git = "https://github.com/JeanVydes/North", rev = "739aed26daf16d3354fd8f77c7a520786a3a5ead", version = "=0.1.0" }
-north-daemon = { git = "https://github.com/JeanVydes/North", rev = "739aed26daf16d3354fd8f77c7a520786a3a5ead", version = "=0.1.0" }
-north-store-memory = { git = "https://github.com/JeanVydes/North", rev = "739aed26daf16d3354fd8f77c7a520786a3a5ead", version = "=0.1.0" }
-norte = { git = "https://github.com/JeanVydes/Norte", rev = "22e137b20a8f12d40e56362118c8a5de349cdb1b", version = "=0.1.0", default-features = false, features = ["openai"] }
-norte-core = { git = "https://github.com/JeanVydes/Norte", rev = "22e137b20a8f12d40e56362118c8a5de349cdb1b", version = "=0.1.0", default-features = false }
-norte-tools = { git = "https://github.com/JeanVydes/Norte", rev = "22e137b20a8f12d40e56362118c8a5de349cdb1b", version = "=0.1.0", default-features = false }
-norte-testing = { git = "https://github.com/JeanVydes/Norte", rev = "22e137b20a8f12d40e56362118c8a5de349cdb1b", version = "=0.1.0", default-features = false }
+north-runtime = { git = "https://github.com/JeanVydes/North", rev = "64d1bb726e4af649f3cec201a16ed56d463f0bb9", version = "=0.1.0" }
+north-daemon = { git = "https://github.com/JeanVydes/North", rev = "64d1bb726e4af649f3cec201a16ed56d463f0bb9", version = "=0.1.0" }
+north-store-memory = { git = "https://github.com/JeanVydes/North", rev = "64d1bb726e4af649f3cec201a16ed56d463f0bb9", version = "=0.1.0" }
+norte = { git = "https://github.com/JeanVydes/Norte", rev = "7584316a65c814069133d32b1793a7ea048e1191", version = "=0.1.0", default-features = false, features = ["openai"] }
+norte-core = { git = "https://github.com/JeanVydes/Norte", rev = "7584316a65c814069133d32b1793a7ea048e1191", version = "=0.1.0", default-features = false }
+norte-tools = { git = "https://github.com/JeanVydes/Norte", rev = "7584316a65c814069133d32b1793a7ea048e1191", version = "=0.1.0", default-features = false }
+norte-testing = { git = "https://github.com/JeanVydes/Norte", rev = "7584316a65c814069133d32b1793a7ea048e1191", version = "=0.1.0", default-features = false }
 raep-ports = { git = "https://github.com/JeanVydes/RAEP", rev = "666c7e07b2dfebaeeb3f2cefde3b19824d89a81e", version = "=0.2.0" }
 raep-server = { git = "https://github.com/JeanVydes/RAEP", rev = "666c7e07b2dfebaeeb3f2cefde3b19824d89a81e", version = "=0.2.0" }
 raep-types = { git = "https://github.com/JeanVydes/RAEP", rev = "666c7e07b2dfebaeeb3f2cefde3b19824d89a81e", version = "=0.2.0" }
