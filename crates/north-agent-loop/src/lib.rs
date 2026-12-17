@@ -131,7 +131,7 @@ pub async fn run<S: Store + Send + Sync + 'static>(
             context::mask_old_text(&history, &mut projection, limit)
                 .ok_or(LoopError::ContextLimit)?;
         }
-        let mut next = request(model, projection);
+        let mut next = request(model, projection, budget);
         let available = usize::from(budget.calls).saturating_sub(seen.len());
         let allowed = step < budget.inferences && available > 0;
         if allowed {
@@ -193,9 +193,9 @@ pub async fn run<S: Store + Send + Sync + 'static>(
     Err(LoopError::Limit)
 }
 
-fn request(model: &ModelRef, messages: Vec<Message>) -> ModelRequest {
+fn request(model: &ModelRef, messages: Vec<Message>, budget: Budget) -> ModelRequest {
     let mut request = ModelRequest::new(model.clone(), messages);
-    request.params.max_output_tokens = Some(2048);
+    request.params.max_output_tokens = budget.output_tokens().map(std::num::NonZeroU64::get);
     request.limits = StreamLimits {
         max_part_bytes: 32 * 1024,
         max_total_bytes: 64 * 1024,

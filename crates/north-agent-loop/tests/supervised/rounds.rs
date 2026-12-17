@@ -102,7 +102,16 @@ async fn run_case(case: Case) -> Check {
             assert_eq!(answer.children.len(), 3);
             assert_eq!(answer.tool_calls, 2);
             assert_eq!(effects.load(Ordering::SeqCst), 2);
-            check_projection(&captured, lead, follow, matches!(case, Case::Compact))?;
+            let compact = matches!(case, Case::Compact);
+            assert!(
+                captured
+                    .requests()
+                    .iter()
+                    .all(|request| request.params.max_output_tokens
+                        == if compact { None } else { Some(73) }),
+                "every inference carries the exact chosen parameter, including omission"
+            );
+            check_projection(&captured, lead, follow, compact)?;
         }
         Case::ContextTooSmall => {
             assert!(matches!(result, Err(LoopError::ContextLimit)));
@@ -216,7 +225,12 @@ fn scenario(
             )
         }
     };
-    let budget = Budget::new(3, calls).ok_or("invalid budget")?;
+    let tokens = if matches!(case, Case::Compact) {
+        None
+    } else {
+        Some(std::num::NonZeroU64::try_from(73_u64)?)
+    };
+    let budget = Budget::new(3, calls, tokens).ok_or("invalid budget")?;
     let budget = match case {
         Case::Compact => {
             budget.with_visible_tool_text_limit(NonZeroUsize::new(110).ok_or("limit")?)

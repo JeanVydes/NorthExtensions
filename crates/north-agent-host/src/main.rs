@@ -62,6 +62,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let budget = Budget::new(
         limit("NORTH_AGENT_MAX_INFERENCES", 2)?,
         limit("NORTH_AGENT_MAX_TOOL_CALLS", 1)?,
+        Some(std::num::NonZeroU64::try_from(
+            provider::HOST_PROFILE_OUTPUT_TOKENS,
+        )?),
     )
     .ok_or("agent limits must be 1–16 inferences and 0–32 tool calls")?;
     let tools = tools::Tools::from_operator(

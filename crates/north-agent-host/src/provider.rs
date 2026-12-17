@@ -13,6 +13,9 @@ const PROVIDER: &str = "subq";
 const ROUTE: &str = "responses";
 const URL: &str = "https://api.subq.ai/v1";
 const MODEL: &str = "subq-savant-1.4";
+// This fixture host deliberately limits its declared adapter profile and its
+// own requests alike. This is not the provider's maximum or a runtime default.
+pub(super) const HOST_PROFILE_OUTPUT_TOKENS: u64 = 2048;
 
 pub(super) fn binding_fingerprint() -> [u8; 32] {
     digest(&[
@@ -57,7 +60,7 @@ pub(super) fn open(key: String) -> Result<OpenAiResponses, Box<dyn Error>> {
                 .supported(SupportedParam::MaxOutputTokens)
                 .build(),
         )
-        .max_output(2048)
+        .max_output(HOST_PROFILE_OUTPUT_TOKENS)
         .build()
         .map_err(|_| "Norte rejected the configured capabilities")?;
     OpenAiResponses::new(binding, capabilities)
