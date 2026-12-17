@@ -15,7 +15,13 @@ can transmit every part.
 
 Set `NORTH_AGENT_MAX_INFERENCES` (1–16, default 2) and
 `NORTH_AGENT_MAX_TOOL_CALLS` (0–32, default 1) to bound the run. The host also
-enforces the inference ceiling when assigning child keys. Invocation, child
+enforces the inference ceiling when assigning child keys. Embedded callers choose
+a positive native output-token ceiling per inference or deliberately omit the
+parameter; omission is not a token-cost guarantee. This host requests 2048
+on each inference, as before. The parent admission fingerprint now includes
+rounds, calls, the optional output-token ceiling, and the optional tool-text
+projection limit; this does not change RAEP receipt or disclosure semantics.
+Invocation, child
 inference, and tool grants are distinct. Revoking a tool denies future access
 and suppresses tool output if seen at a subsequent check. It does not cancel
 the parent, retract output already released to the loop, or fence a provider

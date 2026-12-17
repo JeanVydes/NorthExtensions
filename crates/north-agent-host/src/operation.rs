@@ -18,7 +18,7 @@ use raep_types::{
 };
 use schemars::generate::SchemaSettings;
 
-use super::identity::{child_keys, digest, intent};
+use super::identity::{child_keys, digest, intent, turn_fingerprint};
 use super::wire_types::{AgentReply, Lifecycle, Task};
 use std::error::Error;
 use tokio_util::sync::CancellationToken;
@@ -150,15 +150,12 @@ impl AgentOperation {
         let request = intent(
             session.clone(),
             &parent_key,
-            digest(&[
-                b"north-ext/turn-fingerprint/v2",
-                instructions
-                    .as_ref()
-                    .map_or("", north_agent_loop::Instructions::as_str)
-                    .as_bytes(),
+            turn_fingerprint(
                 &self.host.binding,
                 ctx.fingerprint().as_bytes(),
-            ]),
+                instructions.as_ref(),
+                self.host.budget,
+            ),
         )
         .map_err(|_| RuntimeError::InvalidIdentifier)?;
         let budget = self.host.budget;

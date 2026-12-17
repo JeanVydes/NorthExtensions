@@ -53,3 +53,37 @@ fn compact_request_identity_and_ordinals_survive_the_byte_boundary()
     assert!(matches!(child(&request(0)), Err(SupervisionError::Limits)));
     Ok(())
 }
+
+#[test]
+fn parent_commitment_distinguishes_each_effective_budget_field()
+-> Result<(), Box<dyn std::error::Error>> {
+    use north_agent_loop::Budget;
+    use std::num::{NonZeroU64, NonZeroUsize};
+
+    let cap = Some(NonZeroU64::try_from(73_u64)?);
+    let make = |rounds, calls, output| Budget::new(rounds, calls, output).ok_or("budget");
+    let base = make(3, 2, cap)?;
+    let key = [1; 32];
+    let session = SessionId::new("budget-session")?;
+    let parent = |budget| {
+        intent(
+            session.clone(),
+            &key,
+            turn_fingerprint(&[2; 32], b"invocation", None, budget),
+        )
+    };
+    let original = parent(base)?;
+    assert_eq!(original, parent(make(3, 2, cap)?)?);
+    for other in [
+        make(2, 2, cap)?,
+        make(3, 1, cap)?,
+        make(3, 2, None)?,
+        make(3, 2, Some(NonZeroU64::try_from(72_u64)?))?,
+        base.with_visible_tool_text_limit(NonZeroUsize::try_from(73_usize)?),
+    ] {
+        let changed = parent(other)?;
+        assert_eq!(original.key(), changed.key());
+        assert_ne!(original.fingerprint(), changed.fingerprint());
+    }
+    Ok(())
+}

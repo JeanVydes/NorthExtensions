@@ -1,23 +1,27 @@
 //! Bounded, request-only projection of already disclosed tool text.
 
 use norte_core::{Message, Part, Role};
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU64, NonZeroUsize};
 
 /// Per-task ceilings; every tool round must leave room for another inference.
 #[derive(Clone, Copy, Debug)]
 pub struct Budget {
     pub(super) inferences: u8,
     pub(super) calls: u8,
+    output_tokens: Option<NonZeroU64>,
     pub(super) visible_tool_text: Option<NonZeroUsize>,
 }
 
 impl Budget {
-    /// Accept 1–16 inferences and 0–32 tool calls.
+    /// Accept 1–16 inferences and 0–32 tool calls. The third argument is the
+    /// native output-token cap requested on each inference; `None` deliberately
+    /// omits the parameter. Omission is not a token or spend bound.
     #[must_use]
-    pub fn new(inferences: u8, calls: u8) -> Option<Self> {
+    pub fn new(inferences: u8, calls: u8, output_tokens: Option<NonZeroU64>) -> Option<Self> {
         ((1..=16).contains(&inferences) && calls <= 32).then_some(Self {
             inferences,
             calls,
+            output_tokens,
             visible_tool_text: None,
         })
     }
@@ -32,6 +36,24 @@ impl Budget {
     pub fn with_visible_tool_text_limit(mut self, limit: NonZeroUsize) -> Self {
         self.visible_tool_text = Some(limit);
         self
+    }
+
+    /// Maximum calls in the task budget. This does not grant tool authority.
+    #[must_use]
+    pub fn calls(self) -> u8 {
+        self.calls
+    }
+
+    /// Exact optional SDK output-token parameter per inference, not a turn-wide limit.
+    #[must_use]
+    pub fn output_tokens(self) -> Option<NonZeroU64> {
+        self.output_tokens
+    }
+
+    /// UTF-8 projection limit, independent of output tokens.
+    #[must_use]
+    pub fn visible_tool_text_limit(self) -> Option<NonZeroUsize> {
+        self.visible_tool_text
     }
 
     /// The same ceiling can bound the host's child admission keys.

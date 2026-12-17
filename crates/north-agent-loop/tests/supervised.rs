@@ -145,7 +145,7 @@ async fn exercise(grant: Grant) -> Check {
     let denied = CancellationToken::new();
     let guard = denied.clone();
     let tools = registry(name, guard, grant)?;
-    let budget = Budget::new(2, 1).ok_or("invalid budget")?;
+    let budget = Budget::new(2, 1, None).ok_or("invalid budget")?;
     // One-shot fixture keys commit to the fixed script above, not arbitrary requests.
     let instructions = Instructions::new(SYSTEM.into()).ok_or("instructions rejected")?;
     let mut first = Some(intent("multiply-task")?);

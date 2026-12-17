@@ -23,6 +23,34 @@ fn hex(value: &[u8; 32]) -> String {
     result
 }
 
+/// Commit configured instructions, binding, invocation and loop budget.
+/// Optional numeric budgets encode absence as zero.
+/// Both optional values are strictly positive when present. Byte lengths and
+/// integer widths are fixed across architectures. No credentials or raw results.
+pub(super) fn turn_fingerprint(
+    binding: &[u8; 32],
+    invocation: &[u8],
+    instructions: Option<&north_agent_loop::Instructions>,
+    budget: north_agent_loop::Budget,
+) -> [u8; 32] {
+    let output = budget.output_tokens().map_or(0, std::num::NonZeroU64::get);
+    let visible = budget
+        .visible_tool_text_limit()
+        .map_or(0, |n| n.get() as u128);
+    digest(&[
+        b"north-ext/turn-fingerprint/v3",
+        instructions
+            .map_or("", north_agent_loop::Instructions::as_str)
+            .as_bytes(),
+        binding,
+        invocation,
+        b"north-ext/loop-budget/v1",
+        &[budget.inferences(), budget.calls()],
+        &output.to_be_bytes(),
+        &visible.to_be_bytes(),
+    ])
+}
+
 pub(super) fn intent(
     session: SessionId,
     key: &[u8; 32],
