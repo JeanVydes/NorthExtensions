@@ -9,9 +9,9 @@ rust-version = "1.94"
 publish = false
 
 [workspace.dependencies]
-north-runtime = { git = "https://github.com/JeanVydes/North", rev = "bf21cdb2322aac973ba0d3341e11bd2377f9b1e5", version = "=0.1.0" }
-north-daemon = { git = "https://github.com/JeanVydes/North", rev = "bf21cdb2322aac973ba0d3341e11bd2377f9b1e5", version = "=0.1.0" }
-north-store-memory = { git = "https://github.com/JeanVydes/North", rev = "bf21cdb2322aac973ba0d3341e11bd2377f9b1e5", version = "=0.1.0" }
+north-runtime = { git = "https://github.com/JeanVydes/North", rev = "24bc64ea45c3683a5da1d4dfc5b2ccd5efb8052a", version = "=0.1.0" }
+north-daemon = { git = "https://github.com/JeanVydes/North", rev = "24bc64ea45c3683a5da1d4dfc5b2ccd5efb8052a", version = "=0.1.0" }
+north-store-memory = { git = "https://github.com/JeanVydes/North", rev = "24bc64ea45c3683a5da1d4dfc5b2ccd5efb8052a", version = "=0.1.0" }
 norte = { git = "https://github.com/JeanVydes/Norte", rev = "808f6ce4e3767259b031ca9200b564d20ee5d5bb", version = "=0.1.0", default-features = false, features = ["openai"] }
 norte-core = { git = "https://github.com/JeanVydes/Norte", rev = "808f6ce4e3767259b031ca9200b564d20ee5d5bb", version = "=0.1.0", default-features = false }
 norte-tools = { git = "https://github.com/JeanVydes/Norte", rev = "808f6ce4e3767259b031ca9200b564d20ee5d5bb", version = "=0.1.0", default-features = false }
