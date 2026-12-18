@@ -613,7 +613,7 @@ dependencies = [
 [[package]]
 name = "icr"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/ICR?rev=eca8dda09c21d88852cf4124520a3779930c8b5e#eca8dda09c21d88852cf4124520a3779930c8b5e"
+source = "git+https://github.com/JeanVydes/ICR?rev=df522839cd6709ad081986bb62cd38fb2140c144#df522839cd6709ad081986bb62cd38fb2140c144"
 dependencies = [
  "jiff",
  "norte",
@@ -1139,7 +1139,7 @@ dependencies = [
 [[package]]
 name = "north-daemon"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/North?rev=095d9d875a49a88297af2825296d88e74a545d0c#095d9d875a49a88297af2825296d88e74a545d0c"
+source = "git+https://github.com/JeanVydes/North?rev=e8254a442640d3e7bce0da8d7db2829408417d9d#e8254a442640d3e7bce0da8d7db2829408417d9d"
 dependencies = [
  "async-trait",
  "axum",
@@ -1167,7 +1167,7 @@ dependencies = [
 [[package]]
 name = "north-runtime"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/North?rev=095d9d875a49a88297af2825296d88e74a545d0c#095d9d875a49a88297af2825296d88e74a545d0c"
+source = "git+https://github.com/JeanVydes/North?rev=e8254a442640d3e7bce0da8d7db2829408417d9d#e8254a442640d3e7bce0da8d7db2829408417d9d"
 dependencies = [
  "futures-util",
  "norte-core",
@@ -1179,7 +1179,7 @@ dependencies = [
 [[package]]
 name = "north-selection"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/North?rev=095d9d875a49a88297af2825296d88e74a545d0c#095d9d875a49a88297af2825296d88e74a545d0c"
+source = "git+https://github.com/JeanVydes/North?rev=e8254a442640d3e7bce0da8d7db2829408417d9d#e8254a442640d3e7bce0da8d7db2829408417d9d"
 dependencies = [
  "raep-types",
  "serde",
@@ -1190,7 +1190,7 @@ dependencies = [
 [[package]]
 name = "north-store-memory"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/North?rev=095d9d875a49a88297af2825296d88e74a545d0c#095d9d875a49a88297af2825296d88e74a545d0c"
+source = "git+https://github.com/JeanVydes/North?rev=e8254a442640d3e7bce0da8d7db2829408417d9d#e8254a442640d3e7bce0da8d7db2829408417d9d"
 dependencies = [
  "norte-core",
  "north-runtime",
