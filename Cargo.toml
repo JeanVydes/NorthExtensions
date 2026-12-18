@@ -9,16 +9,16 @@ rust-version = "1.94"
 publish = false
 
 [workspace.dependencies]
-north-runtime = { git = "https://github.com/JeanVydes/North", rev = "0d21865160926000be4aa468abc61b07d5cedc73", version = "=0.1.0" }
-north-daemon = { git = "https://github.com/JeanVydes/North", rev = "0d21865160926000be4aa468abc61b07d5cedc73", version = "=0.1.0" }
-north-store-memory = { git = "https://github.com/JeanVydes/North", rev = "0d21865160926000be4aa468abc61b07d5cedc73", version = "=0.1.0" }
-norte = { git = "https://github.com/JeanVydes/Norte", rev = "583950d5aaaa16d5e31af07edf74f16118105c76", version = "=0.1.0", default-features = false, features = ["openai"] }
-norte-core = { git = "https://github.com/JeanVydes/Norte", rev = "583950d5aaaa16d5e31af07edf74f16118105c76", version = "=0.1.0", default-features = false }
-norte-tools = { git = "https://github.com/JeanVydes/Norte", rev = "583950d5aaaa16d5e31af07edf74f16118105c76", version = "=0.1.0", default-features = false }
-norte-testing = { git = "https://github.com/JeanVydes/Norte", rev = "583950d5aaaa16d5e31af07edf74f16118105c76", version = "=0.1.0", default-features = false }
-raep-ports = { git = "https://github.com/JeanVydes/RAEP", rev = "426539bdbd1349b3cefe4ffb4d97fa2a26efd6d2", version = "=0.2.0" }
-raep-server = { git = "https://github.com/JeanVydes/RAEP", rev = "426539bdbd1349b3cefe4ffb4d97fa2a26efd6d2", version = "=0.2.0" }
-raep-types = { git = "https://github.com/JeanVydes/RAEP", rev = "426539bdbd1349b3cefe4ffb4d97fa2a26efd6d2", version = "=0.2.0" }
+north-runtime = { git = "https://github.com/JeanVydes/North", rev = "7940347eb2d7fdb8930dc6bb5f87670ab20ab68e", version = "=0.1.0" }
+north-daemon = { git = "https://github.com/JeanVydes/North", rev = "7940347eb2d7fdb8930dc6bb5f87670ab20ab68e", version = "=0.1.0" }
+north-store-memory = { git = "https://github.com/JeanVydes/North", rev = "7940347eb2d7fdb8930dc6bb5f87670ab20ab68e", version = "=0.1.0" }
+norte = { git = "https://github.com/JeanVydes/Norte", rev = "808f6ce4e3767259b031ca9200b564d20ee5d5bb", version = "=0.1.0", default-features = false, features = ["openai"] }
+norte-core = { git = "https://github.com/JeanVydes/Norte", rev = "808f6ce4e3767259b031ca9200b564d20ee5d5bb", version = "=0.1.0", default-features = false }
+norte-tools = { git = "https://github.com/JeanVydes/Norte", rev = "808f6ce4e3767259b031ca9200b564d20ee5d5bb", version = "=0.1.0", default-features = false }
+norte-testing = { git = "https://github.com/JeanVydes/Norte", rev = "808f6ce4e3767259b031ca9200b564d20ee5d5bb", version = "=0.1.0", default-features = false }
+raep-ports = { git = "https://github.com/JeanVydes/RAEP", rev = "d91a7857bf7b2bbcf31fea8344ac5a474fe4b8c6", version = "=0.2.0" }
+raep-server = { git = "https://github.com/JeanVydes/RAEP", rev = "d91a7857bf7b2bbcf31fea8344ac5a474fe4b8c6", version = "=0.2.0" }
+raep-types = { git = "https://github.com/JeanVydes/RAEP", rev = "d91a7857bf7b2bbcf31fea8344ac5a474fe4b8c6", version = "=0.2.0" }
 schemars = "1.1"
 serde = "1"
 serde_json = "1"
