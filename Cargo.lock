@@ -1139,7 +1139,7 @@ dependencies = [
 [[package]]
 name = "north-daemon"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/North?rev=04950dbf7147f966adba4c590fed9b32cbb52475#04950dbf7147f966adba4c590fed9b32cbb52475"
+source = "git+https://github.com/JeanVydes/North?rev=d9732666360ae2eaf97b44c724798c328f0f96df#d9732666360ae2eaf97b44c724798c328f0f96df"
 dependencies = [
  "async-trait",
  "axum",
@@ -1166,7 +1166,7 @@ dependencies = [
 [[package]]
 name = "north-runtime"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/North?rev=04950dbf7147f966adba4c590fed9b32cbb52475#04950dbf7147f966adba4c590fed9b32cbb52475"
+source = "git+https://github.com/JeanVydes/North?rev=d9732666360ae2eaf97b44c724798c328f0f96df#d9732666360ae2eaf97b44c724798c328f0f96df"
 dependencies = [
  "futures-util",
  "norte-core",
@@ -1178,7 +1178,7 @@ dependencies = [
 [[package]]
 name = "north-store-memory"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/North?rev=04950dbf7147f966adba4c590fed9b32cbb52475#04950dbf7147f966adba4c590fed9b32cbb52475"
+source = "git+https://github.com/JeanVydes/North?rev=d9732666360ae2eaf97b44c724798c328f0f96df#d9732666360ae2eaf97b44c724798c328f0f96df"
 dependencies = [
  "norte-core",
  "north-runtime",
