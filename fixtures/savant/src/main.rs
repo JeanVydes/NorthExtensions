@@ -6,7 +6,14 @@ use north_agent_loop::Budget;
 use north_daemon::RuntimeSettings;
 use north_runtime::{Owner, PrincipalId, ScopeId, supervisor::BoundModel};
 use north_store_memory::Memory;
-use std::{env, error::Error, ffi::OsString, num::NonZeroUsize, sync::Arc};
+use std::{
+    env,
+    error::Error,
+    ffi::OsString,
+    future::Future,
+    num::{NonZeroU64, NonZeroUsize},
+    sync::Arc,
+};
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn Error>> {
@@ -27,7 +34,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let budget = Budget::new(
         limit("NORTH_AGENT_MAX_INFERENCES", 2)?,
         limit("NORTH_AGENT_MAX_TOOL_CALLS", 1)?,
-        None,
+        Some(NonZeroU64::new(2048).ok_or("agent output budget must be positive")?),
     )
     .ok_or("agent limits must be 1–16 inferences and 0–32 tool calls")?;
     let instructions = operator_value("NORTH_AGENT_INSTRUCTIONS")
@@ -54,37 +61,30 @@ async fn main() -> Result<(), Box<dyn Error>> {
         parallelism: NonZeroUsize::MIN,
         recovery_bound: NonZeroUsize::new(16).ok_or("invalid recovery bound")?,
     };
+    let shutdown = shutdown_signal()?;
     north_daemon::run(
         configuration,
         Memory::new(),
         model,
         binding,
         async move {
-            let mut terminate =
-                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
-            let mut interrupt =
-                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt()).ok();
-            tokio::select! {
-                _ = async {
-                    if let Some(signal) = terminate.as_mut() {
-                        let _ = signal.recv().await;
-                    } else {
-                        std::future::pending::<()>().await;
-                    }
-                } => {}
-                _ = async {
-                    if let Some(signal) = interrupt.as_mut() {
-                        let _ = signal.recv().await;
-                    } else {
-                        std::future::pending::<()>().await;
-                    }
-                } => {}
-            }
+            shutdown.await;
             revoke.shutdown();
         },
         move |supervisor| north_agent_host::compose(supervisor, composed, composition),
     )
     .await
+}
+
+fn shutdown_signal() -> Result<impl Future<Output = ()> + Send + 'static, std::io::Error> {
+    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
+    Ok(async move {
+        tokio::select! {
+            _ = terminate.recv() => {}
+            _ = interrupt.recv() => {}
+        }
+    })
 }
 
 fn limit(name: &'static str, default: u8) -> Result<u8, Box<dyn Error>> {

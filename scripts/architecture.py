@@ -61,7 +61,8 @@ def production(info):
         })
         if (not browser_edge and name.split("-")[0] == "norte" and name not in NEUTRAL
                 or Path(package["manifest_path"]).is_relative_to(ROOT / "fixtures")
-                or not browser_edge and name in {"north-daemon", "reqwest", "ureq", "curl"}):
+                or not browser_edge and name in {"north-daemon", "reqwest", "ureq", "curl"}
+                or name.startswith("north-store-")):
             raise SystemExit("Not an extension dependency: " + " -> ".join(chain))
         if key in seen:
             continue
