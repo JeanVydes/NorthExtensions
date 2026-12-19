@@ -12,6 +12,10 @@ North.
 
 See [architecture](ARCHITECTURE.md) and [contributing](CONTRIBUTING.md). Neither a synthetic test nor a CI run establishes live provider success; live evidence belongs to the exact tested revision.
 
+The workspace also provides [Conversations](docs/conversations.md): independent,
+transactional JSONL conversation storage behind a public trait, with snapshots,
+fork/revert, and corruption isolation. It executes no agents or inferences.
+
 See the [first live evidence and reproduction](docs/first-vertical.md).
 
 The same loop also supports an opt-in Linux profile for [bounded local
