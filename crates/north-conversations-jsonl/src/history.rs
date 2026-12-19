@@ -151,6 +151,12 @@ pub(crate) fn execute_read(
             {
                 return Ok(());
             }
+            if overflow {
+                // The page already ended: later messages are scanned only
+                // to validate stored history, never collected. This keeps
+                // every page a contiguous prefix of the eligible range.
+                return Ok(());
+            }
             let fits_count = entries.len() < limit;
             let fits_bytes = entries.is_empty()
                 || page_bytes

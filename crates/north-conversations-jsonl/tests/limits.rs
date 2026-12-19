@@ -261,3 +261,6 @@ fn fork_of_oversized_prefix_fails_without_publishing_destination() -> Check {
     assert!(store.get(destination, &wait())?.is_none());
     Ok(())
 }
+
+#[path = "limits/bytes.rs"]
+mod bytes;

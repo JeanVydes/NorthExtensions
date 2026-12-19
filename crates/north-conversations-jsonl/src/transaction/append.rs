@@ -148,6 +148,7 @@ pub(crate) fn execute_append(
         truncate_tail(&layout.segment_file(conversation, segment_id), truncate_to)?;
     }
     let mut lines: Vec<Vec<u8>> = Vec::with_capacity(request.messages.len().saturating_add(1));
+    let mut retained = 0_usize;
     let mut next_sequence = north_conversations::Sequence::new(active.record_count);
     for message in &request.messages {
         let sequence = next_sequence;
@@ -157,7 +158,16 @@ pub(crate) fn execute_append(
             sequence,
             data: ConversationItem::Message(message.message.clone()),
         };
-        lines.push(encode_checked(&record, config.max_record_bytes.get())?);
+        let encoded = encode_checked(&record, config.max_record_bytes.get())?;
+        // Incremental bound before retaining this record in memory. The
+        // complete check below also covers the commit record.
+        retained = retained
+            .checked_add(encoded.len())
+            .ok_or(StoreError::Overflow)?;
+        if retained > config.max_transaction_bytes.get() {
+            return Err(StoreError::LimitExceeded(ResourceLimit::TransactionBytes));
+        }
+        lines.push(encoded);
     }
     let revision = active.revision.incremented()?;
     let content_revision = active.content_revision.incremented()?;

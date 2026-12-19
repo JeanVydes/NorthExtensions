@@ -252,6 +252,11 @@ fn transition_retry_after_lost_predecessor_commit_completes_once() -> Check {
     // Exact retry reconciles the prepared successor and commits once.
     let retry = store.transition(&mut writer, request, &wait())?;
     assert_eq!(retry, first);
+    // The reconciled successor is durable and complete, not a bare file.
+    assert_eq!(
+        read_all(&store, conversation, seg_b)?[0].message.text(),
+        "b1"
+    );
     assert_eq!(
         store.head(conversation, &wait())?.expect("head").segment_id,
         seg_b

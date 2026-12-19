@@ -75,10 +75,18 @@ impl SegmentBuilder {
             return Err(StoreError::LimitExceeded(ResourceLimit::SegmentRecords));
         }
         let bytes = encode_checked(record, self.max_record_bytes)?;
-        self.bytes_written = self
+        // Incremental transaction bound: the accumulated encoded size is
+        // checked before this record is written into staging. The final
+        // complete check (including the commit record) still runs in
+        // `finish`, so no partial transaction is ever published.
+        let accumulated = self
             .bytes_written
             .checked_add(bytes.len())
             .ok_or(StoreError::Overflow)?;
+        if accumulated > self.max_transaction_bytes {
+            return Err(StoreError::LimitExceeded(ResourceLimit::TransactionBytes));
+        }
+        self.bytes_written = accumulated;
         self.file
             .write_all(&bytes)
             .map_err(|error| backend(north_conversations::StorageOperation::Write, error))?;

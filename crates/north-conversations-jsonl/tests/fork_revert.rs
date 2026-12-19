@@ -282,3 +282,6 @@ fn fork_from_historical_segment_after_transition() -> Check {
     assert_eq!(copied[0].message.text(), "hello from historical");
     Ok(())
 }
+
+#[path = "fork_revert/retry.rs"]
+mod retry;

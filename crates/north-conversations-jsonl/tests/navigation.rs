@@ -247,3 +247,6 @@ fn snapshot_becomes_unavailable_after_delete() -> Check {
     assert!(matches!(error, StoreError::SnapshotUnavailable));
     Ok(())
 }
+
+#[path = "navigation/contiguous.rs"]
+mod contiguous;

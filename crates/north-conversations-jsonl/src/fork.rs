@@ -144,9 +144,13 @@ fn existing_fork(
                 .copied()
                 .unwrap_or_else(|| SegmentId::root(destination));
             let receipt = receipt_from(info, destination, segment);
+            // A recovered receipt must re-establish the full durability of
+            // the published creation: segment file, its directory, and the
+            // data directory that received the rename.
             crate::transaction::append::resync(
                 &layout.segment_file(destination, SegmentId::root(destination)),
             )
+            .and_then(|()| crate::filesystem::sync_dir(&layout.data()))
             .map_err(|_| StoreError::OutcomeUnknown {
                 operation: request.operation_id,
             })?;

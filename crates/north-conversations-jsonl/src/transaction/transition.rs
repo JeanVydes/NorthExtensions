@@ -60,35 +60,14 @@ pub(crate) fn publish_transition(
     }
     let conversation_dir = layout.conversation_dir(plan.conversation);
     let destination = layout.segment_file(plan.conversation, plan.successor);
-    let (seed_digest, committed_at) = if destination.exists() {
-        // Reconcile an interrupted earlier attempt of this same transition.
-        let _ = remove_tree(&prepared.staging_dir);
-        let _ = sync_dir(&layout.staging());
-        let scan = scan_segment(&destination, plan.conversation, plan.successor, config)?;
-        let seed = scan
-            .operations
-            .first()
-            .ok_or(StoreError::InvalidInput(InvalidInput::InvalidSuccessor))?;
-        let seed_ok = seed.operation_id == plan.operation_id
-            && seed.request_digest == plan.request_digest
-            && seed.previous_revision == plan.previous_revision
-            && seed.revision == plan.revision
-            && seed.content_revision == plan.content_revision
-            && matches!(&seed.kind, CommitKind::Seed { predecessor } if *predecessor == plan.predecessor);
-        if !seed_ok {
-            return Err(StoreError::InvalidInput(InvalidInput::InvalidSuccessor));
-        }
-        let prefix = scan
-            .first_prefix_digest
-            .ok_or(StoreError::InvalidInput(InvalidInput::InvalidSuccessor))?;
-        (prefix, seed.committed_at)
-    } else {
-        rename_no_overwrite(&prepared.staging_file, &destination)?;
-        sync_dir(&conversation_dir)?;
-        let _ = remove_tree(&prepared.staging_dir);
-        sync_dir(&layout.staging())?;
-        (prepared.seed_digest, prepared.seed_commit.committed_at)
-    };
+    let (seed_digest, committed_at) = publish_successor(
+        layout,
+        config,
+        plan,
+        prepared,
+        &destination,
+        &conversation_dir,
+    )?;
 
     let predecessor_path = layout.segment_file(plan.conversation, plan.predecessor);
     if let Tail::Recoverable { truncate_to } = plan.predecessor_tail {
@@ -145,4 +124,58 @@ pub(crate) fn publish_transition(
         content_revision: plan.content_revision,
         committed_at,
     })
+}
+
+/// Makes the successor durable and returns its prefix digest and commit
+/// time. Reconciliation of an interrupted earlier attempt repairs and
+/// re-synchronizes an existing successor before the predecessor's link.
+fn publish_successor(
+    layout: &Layout,
+    config: &StorageConfig,
+    plan: &PublishPlan,
+    prepared: &PreparedSuccessor,
+    destination: &std::path::Path,
+    conversation_dir: &std::path::Path,
+) -> Result<(Digest, jiff::Timestamp), StoreError> {
+    if destination.exists() {
+        let _ = remove_tree(&prepared.staging_dir);
+        let _ = sync_dir(&layout.staging());
+        let scan = scan_segment(destination, plan.conversation, plan.successor, config)?;
+        let seed = scan
+            .operations
+            .first()
+            .ok_or(StoreError::InvalidInput(InvalidInput::InvalidSuccessor))?;
+        let seed_ok = seed.operation_id == plan.operation_id
+            && seed.request_digest == plan.request_digest
+            && seed.previous_revision == plan.previous_revision
+            && seed.revision == plan.revision
+            && seed.content_revision == plan.content_revision
+            && matches!(&seed.kind, CommitKind::Seed { predecessor } if *predecessor == plan.predecessor);
+        if !seed_ok {
+            return Err(StoreError::InvalidInput(InvalidInput::InvalidSuccessor));
+        }
+        let prefix = scan
+            .first_prefix_digest
+            .ok_or(StoreError::InvalidInput(InvalidInput::InvalidSuccessor))?;
+        // The successor already exists from an interrupted attempt: prove
+        // it and its directory are durable before the predecessor commits
+        // the link that makes it reachable.
+        crate::transaction::append::resync(destination)
+            .and_then(|()| sync_dir(conversation_dir))
+            .map_err(|_| StoreError::OutcomeUnknown {
+                operation: plan.operation_id,
+            })?;
+        return Ok((prefix, seed.committed_at));
+    }
+    rename_no_overwrite(&prepared.staging_file, destination)?;
+    // After the rename the successor may be published even if a later
+    // step fails; report the unknown outcome instead of claiming rollback.
+    sync_dir(conversation_dir).map_err(|_| StoreError::OutcomeUnknown {
+        operation: plan.operation_id,
+    })?;
+    let _ = remove_tree(&prepared.staging_dir);
+    sync_dir(&layout.staging()).map_err(|_| StoreError::OutcomeUnknown {
+        operation: plan.operation_id,
+    })?;
+    Ok((prepared.seed_digest, prepared.seed_commit.committed_at))
 }
