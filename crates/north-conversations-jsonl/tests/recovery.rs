@@ -219,3 +219,52 @@ fn repeated_reopen_is_deterministic() -> Check {
     assert_eq!(histories[1], histories[2]);
     Ok(())
 }
+
+#[test]
+fn transition_retry_after_lost_predecessor_commit_completes_once() -> Check {
+    let (dir, store) = temp_store()?;
+    let (conversation, seg_a, _item, _op) = create_one(&store, "lost-transition")?;
+    let mut writer = store
+        .acquire_writer(conversation, &wait())?
+        .expect("writer");
+    let seg_b = SegmentId::generate();
+    let request = TransitionConversation {
+        operation_id: OperationId::generate(),
+        expected: ContentRevision::new(1),
+        successor: seg_b,
+        messages: vec![user("b1")],
+    };
+    let first = store.transition(&mut writer, request.clone(), &wait())?;
+
+    // Simulate a crash after the successor was published but before the
+    // predecessor transition commit became durable: rewind A by its last
+    // two lines (transition metadata + commit), leaving B unreachable.
+    let file_a = segment_file(dir.path(), conversation, seg_a);
+    let text = std::fs::read_to_string(&file_a)?;
+    let lines: Vec<&str> = text.lines().collect();
+    let kept = &lines[..lines.len().saturating_sub(2)];
+    std::fs::write(&file_a, format!("{}\n", kept.join("\n")))?;
+    assert_eq!(
+        store.head(conversation, &wait())?.expect("head").segment_id,
+        seg_a
+    );
+
+    // Exact retry reconciles the prepared successor and commits once.
+    let retry = store.transition(&mut writer, request, &wait())?;
+    assert_eq!(retry, first);
+    assert_eq!(
+        store.head(conversation, &wait())?.expect("head").segment_id,
+        seg_b
+    );
+    assert_eq!(read_all(&store, conversation, seg_b)?.len(), 1);
+    let conv_dir = dir
+        .path()
+        .join("plugin/data")
+        .join(conversation.to_string());
+    let files: Vec<_> = std::fs::read_dir(&conv_dir)?
+        .filter_map(std::result::Result::ok)
+        .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "jsonl"))
+        .collect();
+    assert_eq!(files.len(), 2, "exactly one successor file must exist");
+    Ok(())
+}

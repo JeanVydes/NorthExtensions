@@ -3,7 +3,7 @@
 use crate::config::StorageConfig;
 use crate::filesystem::{ensure_dir, ensure_plain_dir};
 use crate::layout::Layout;
-use crate::locking::{JsonlWriter, StoreToken, acquire};
+use crate::locking::{CommitGuard, JsonlWriter, StoreToken, acquire, acquire_commit};
 use north_conversations::{
     AppendMessages, CommitReceipt, ConversationId, ConversationInfo, ConversationPage,
     ConversationQuery, ConversationSnapshot, ConversationStore, CreateConversation,
@@ -50,6 +50,20 @@ impl JsonlStore {
         })
     }
 
+    /// Acquires the commit lock protecting one consistent read, or
+    /// `None` when the conversation is retired or absent before locking.
+    /// The caller re-checks through the load path under the lock.
+    fn read_guard(
+        &self,
+        id: ConversationId,
+        wait: &Wait,
+    ) -> Result<Option<CommitGuard>, StoreError> {
+        if self.layout.retired_marker(id).exists() || !self.layout.conversation_dir(id).exists() {
+            return Ok(None);
+        }
+        Ok(Some(acquire_commit(&self.layout.commit_lock(id), wait)?))
+    }
+
     fn validate_writer(
         &self,
         writer: &JsonlWriter,
@@ -79,12 +93,13 @@ impl ConversationStore for JsonlStore {
     }
 
     fn list(&self, query: ConversationQuery, wait: &Wait) -> Result<ConversationPage, StoreError> {
-        let _ = wait;
-        crate::listing::execute_list(&self.layout, &self.config, &query)
+        crate::listing::execute_list(&self.layout, &self.config, &query, wait)
     }
 
     fn get(&self, id: ConversationId, wait: &Wait) -> Result<Option<ConversationInfo>, StoreError> {
-        let _ = wait;
+        let Some(_guard) = self.read_guard(id, wait)? else {
+            return Ok(None);
+        };
         crate::history::execute_get(&self.layout, &self.config, id)
     }
 
@@ -93,7 +108,9 @@ impl ConversationStore for JsonlStore {
         id: ConversationId,
         wait: &Wait,
     ) -> Result<Option<ConversationSnapshot>, StoreError> {
-        let _ = wait;
+        let Some(_guard) = self.read_guard(id, wait)? else {
+            return Ok(None);
+        };
         crate::history::execute_head(&self.layout, &self.config, id)
     }
 
@@ -103,12 +120,16 @@ impl ConversationStore for JsonlStore {
         segment: SegmentId,
         wait: &Wait,
     ) -> Result<Option<ConversationSnapshot>, StoreError> {
-        let _ = wait;
+        let Some(_guard) = self.read_guard(id, wait)? else {
+            return Ok(None);
+        };
         crate::history::execute_snapshot(&self.layout, &self.config, id, segment)
     }
 
     fn read(&self, request: ReadRequest, wait: &Wait) -> Result<MessagePage, StoreError> {
-        let _ = wait;
+        let Some(_guard) = self.read_guard(request.snapshot.conversation_id, wait)? else {
+            return Err(StoreError::SnapshotUnavailable);
+        };
         crate::history::execute_read(&self.layout, &self.config, &request)
     }
 
@@ -117,7 +138,9 @@ impl ConversationStore for JsonlStore {
         reference: MessageRef,
         wait: &Wait,
     ) -> Result<Option<MessageEntry>, StoreError> {
-        let _ = wait;
+        let Some(_guard) = self.read_guard(reference.conversation_id, wait)? else {
+            return Ok(None);
+        };
         crate::history::execute_resolve(&self.layout, &self.config, reference)
     }
 
@@ -133,6 +156,11 @@ impl ConversationStore for JsonlStore {
             return Ok(None);
         }
         let lock = acquire(&self.layout.writer_lock(id), wait)?;
+        // The holder ahead of us may have deleted the conversation while
+        // we waited; re-validate under the acquired writer lock.
+        if self.layout.retired_marker(id).exists() || !self.layout.conversation_dir(id).exists() {
+            return Ok(None);
+        }
         Ok(Some(JsonlWriter::new(self.token.clone(), id, lock)))
     }
 
@@ -165,7 +193,7 @@ impl ConversationStore for JsonlStore {
         wait: &Wait,
     ) -> Result<CommitReceipt, StoreError> {
         let _ = InvalidInput::InvalidName;
-        crate::transaction::append::execute_rename(&self.layout, &self.config, id, &request, wait)
+        crate::transaction::rename::execute_rename(&self.layout, &self.config, id, &request, wait)
     }
 
     fn transition(

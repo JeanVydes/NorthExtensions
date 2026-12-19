@@ -15,6 +15,7 @@ mod layout;
 mod listing;
 mod locking;
 mod navigation;
+mod prefix;
 mod recovery;
 mod revert;
 mod store;

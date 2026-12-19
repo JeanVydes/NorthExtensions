@@ -2,18 +2,27 @@
 
 use crate::config::StorageConfig;
 use crate::layout::Layout;
-use crate::navigation::load_chain;
-use crate::recovery::scan::{CommitInfo, SegmentScan, scan_segment};
+use crate::navigation::{load_chain, require_active};
+use crate::recovery::scan::{CommitInfo, SegmentScan};
 use north_conversations::{
     ConversationId, ConversationInfo, ConversationSnapshot, ConversationVersion, InvalidInput,
     MessageEntry, MessagePage, MessageRef, ReadRequest, SegmentId, StoreError,
 };
 
+fn missing_commit(scan: &SegmentScan) -> StoreError {
+    StoreError::Corrupt(north_conversations::ConversationIssue {
+        conversation: scan.first_metadata.conversation_id,
+        segment: Some(scan.first_metadata.segment_id),
+        sequence: None,
+        reason: north_conversations::CorruptionReason::MissingCommit,
+    })
+}
+
 fn info_of(scan: &SegmentScan) -> Result<ConversationInfo, StoreError> {
     let last = scan
         .last_commit
         .as_ref()
-        .ok_or(StoreError::InvalidInput(InvalidInput::InvalidRevision))?;
+        .ok_or_else(|| missing_commit(scan))?;
     Ok(ConversationInfo {
         metadata: scan.effective_metadata.clone(),
         version: ConversationVersion {
@@ -31,7 +40,7 @@ fn snapshot_of(
     let last = scan
         .last_commit
         .as_ref()
-        .ok_or(StoreError::InvalidInput(InvalidInput::InvalidRevision))?;
+        .ok_or_else(|| missing_commit(scan))?;
     Ok(ConversationSnapshot {
         conversation_id: conversation,
         segment_id: scan.first_metadata.segment_id,
@@ -51,11 +60,8 @@ pub(crate) fn execute_get(
     id: ConversationId,
 ) -> Result<Option<ConversationInfo>, StoreError> {
     match load_chain(layout, config, id) {
-        Ok(chain) => match chain.active() {
-            Some(active) => Ok(Some(info_of(active)?)),
-            None => Ok(None),
-        },
-        Err(StoreError::NotFound { .. }) => Ok(None),
+        Ok(chain) => Ok(Some(info_of(require_active(&chain, id)?)?)),
+        Err(StoreError::NotFound { .. } | StoreError::RetiredConversation { .. }) => Ok(None),
         Err(error) => Err(error),
     }
 }
@@ -67,11 +73,8 @@ pub(crate) fn execute_head(
     id: ConversationId,
 ) -> Result<Option<ConversationSnapshot>, StoreError> {
     match load_chain(layout, config, id) {
-        Ok(chain) => match chain.active() {
-            Some(active) => Ok(Some(snapshot_of(id, active)?)),
-            None => Ok(None),
-        },
-        Err(StoreError::NotFound { .. }) => Ok(None),
+        Ok(chain) => Ok(Some(snapshot_of(id, require_active(&chain, id)?)?)),
+        Err(StoreError::NotFound { .. } | StoreError::RetiredConversation { .. }) => Ok(None),
         Err(error) => Err(error),
     }
 }
@@ -91,7 +94,7 @@ pub(crate) fn execute_snapshot(
             },
             None => Ok(None),
         },
-        Err(StoreError::NotFound { .. }) => Ok(None),
+        Err(StoreError::NotFound { .. } | StoreError::RetiredConversation { .. }) => Ok(None),
         Err(error) => Err(error),
     }
 }
@@ -106,6 +109,10 @@ fn find_commit<'a>(
 }
 
 /// Reads one bounded page through a snapshot.
+///
+/// The segment is validated in one incremental pass, but only the
+/// requested page is retained: messages outside the snapshot range,
+/// before the resume point, or beyond the page bounds are streamed past.
 pub(crate) fn execute_read(
     layout: &Layout,
     config: &StorageConfig,
@@ -113,7 +120,9 @@ pub(crate) fn execute_read(
 ) -> Result<MessagePage, StoreError> {
     let chain = match load_chain(layout, config, request.snapshot.conversation_id) {
         Ok(chain) => chain,
-        Err(StoreError::NotFound { .. }) => return Err(StoreError::SnapshotUnavailable),
+        Err(StoreError::NotFound { .. } | StoreError::RetiredConversation { .. }) => {
+            return Err(StoreError::SnapshotUnavailable);
+        }
         Err(error) => return Err(error),
     };
     if chain.index_of(request.snapshot.segment_id).is_none() {
@@ -123,14 +132,54 @@ pub(crate) fn execute_read(
         request.snapshot.conversation_id,
         request.snapshot.segment_id,
     );
-    let scan = scan_segment(
-        &path,
-        request.snapshot.conversation_id,
-        request.snapshot.segment_id,
-        config.max_record_bytes.get(),
-        config.max_transaction_bytes.get(),
-        crate::recovery::scan::ScanMode::Collect,
-    )?;
+    let through = request.snapshot.through;
+    let after = request.after;
+    let limit = request.limit.get();
+    let budget = config.max_transaction_bytes.get();
+    let conversation = request.snapshot.conversation_id;
+    let segment = request.snapshot.segment_id;
+    let mut entries: Vec<MessageEntry> = Vec::new();
+    let mut page_bytes = 0_usize;
+    let mut overflow = false;
+    let scan = {
+        let mut on_entry = |entry: crate::recovery::scan::ScannedEntry| -> Result<(), StoreError> {
+            if entry.sequence > through {
+                return Ok(());
+            }
+            if let Some(after_seq) = after
+                && entry.sequence <= after_seq
+            {
+                return Ok(());
+            }
+            let fits_count = entries.len() < limit;
+            let fits_bytes = entries.is_empty()
+                || page_bytes
+                    .checked_add(entry.byte_len)
+                    .is_some_and(|total| total <= budget);
+            if fits_count && fits_bytes {
+                page_bytes = page_bytes.saturating_add(entry.byte_len);
+                entries.push(MessageEntry {
+                    reference: MessageRef {
+                        conversation_id: conversation,
+                        segment_id: segment,
+                        item_id: entry.item_id,
+                    },
+                    sequence: entry.sequence,
+                    message: entry.message,
+                });
+            } else {
+                overflow = true;
+            }
+            Ok(())
+        };
+        crate::recovery::scan::scan_segment_each(
+            &path,
+            conversation,
+            segment,
+            config,
+            Some(&mut on_entry),
+        )?
+    };
     let Some(commit) = find_commit(&scan, &request.snapshot) else {
         return Err(StoreError::InvalidInput(InvalidInput::InconsistentSnapshot));
     };
@@ -139,47 +188,7 @@ pub(crate) fn execute_read(
     if !version_ok {
         return Err(StoreError::InvalidInput(InvalidInput::InconsistentSnapshot));
     }
-    let through = request.snapshot.through;
-    let after = request.after;
-    let mut candidates: Vec<(MessageEntry, usize)> = Vec::new();
-    for entry in &scan.entries {
-        if entry.sequence > through {
-            break;
-        }
-        if let Some(after_seq) = after
-            && entry.sequence <= after_seq
-        {
-            continue;
-        }
-        candidates.push((
-            MessageEntry {
-                reference: MessageRef {
-                    conversation_id: request.snapshot.conversation_id,
-                    segment_id: request.snapshot.segment_id,
-                    item_id: entry.item_id,
-                },
-                sequence: entry.sequence,
-                message: entry.message.clone(),
-            },
-            entry.byte_len,
-        ));
-    }
-    let mut entries: Vec<MessageEntry> = Vec::new();
-    let mut page_bytes = 0_usize;
-    let mut taken = 0_usize;
-    for (entry, byte_len) in &candidates {
-        let would_exceed = page_bytes
-            .checked_add(*byte_len)
-            .is_none_or(|total| total > config.max_transaction_bytes.get());
-        if entries.len() >= request.limit.get() || (would_exceed && !entries.is_empty()) {
-            break;
-        }
-        page_bytes = page_bytes.saturating_add(*byte_len);
-        entries.push(entry.clone());
-        taken = taken.saturating_add(1);
-    }
-    let more = taken < candidates.len();
-    let next = if more {
+    let next = if overflow {
         entries.last().map(|entry| entry.sequence)
     } else {
         None
@@ -187,7 +196,8 @@ pub(crate) fn execute_read(
     Ok(MessagePage { entries, next })
 }
 
-/// Resolves one historical message reference.
+/// Resolves one historical message reference without retaining
+/// unrelated message payloads; the segment is still fully validated.
 pub(crate) fn execute_resolve(
     layout: &Layout,
     config: &StorageConfig,
@@ -195,28 +205,34 @@ pub(crate) fn execute_resolve(
 ) -> Result<Option<MessageEntry>, StoreError> {
     let chain = match load_chain(layout, config, reference.conversation_id) {
         Ok(chain) => chain,
-        Err(StoreError::NotFound { .. }) => return Ok(None),
+        Err(StoreError::NotFound { .. } | StoreError::RetiredConversation { .. }) => {
+            return Ok(None);
+        }
         Err(error) => return Err(error),
     };
     if chain.index_of(reference.segment_id).is_none() {
         return Ok(None);
     }
     let path = layout.segment_file(reference.conversation_id, reference.segment_id);
-    let scan = scan_segment(
-        &path,
-        reference.conversation_id,
-        reference.segment_id,
-        config.max_record_bytes.get(),
-        config.max_transaction_bytes.get(),
-        crate::recovery::scan::ScanMode::Collect,
-    )?;
-    Ok(scan
-        .entries
-        .into_iter()
-        .find(|entry| entry.item_id == reference.item_id)
-        .map(|entry| MessageEntry {
-            reference,
-            sequence: entry.sequence,
-            message: entry.message,
-        }))
+    let mut found: Option<MessageEntry> = None;
+    {
+        let mut on_entry = |entry: crate::recovery::scan::ScannedEntry| -> Result<(), StoreError> {
+            if found.is_none() && entry.item_id == reference.item_id {
+                found = Some(MessageEntry {
+                    reference,
+                    sequence: entry.sequence,
+                    message: entry.message,
+                });
+            }
+            Ok(())
+        };
+        crate::recovery::scan::scan_segment_each(
+            &path,
+            reference.conversation_id,
+            reference.segment_id,
+            config,
+            Some(&mut on_entry),
+        )?;
+    }
+    Ok(found)
 }

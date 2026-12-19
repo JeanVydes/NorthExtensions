@@ -132,3 +132,6 @@ fn independent_conversations_progress_independently() -> Check {
     assert_eq!(read_all(&store, second, second_segment)?.len(), 2);
     Ok(())
 }
+
+#[path = "concurrency/reads.rs"]
+mod reads;

@@ -1,36 +1,22 @@
 //! Fork: publishing a copied prefix as an independent conversation.
+//!
+//! The source segment is scanned once incrementally; copied messages are
+//! written straight into the staged destination as they are committed,
+//! without accumulating the source history in memory.
 
 use crate::config::StorageConfig;
-use crate::create::{begin_staged, build_and_publish, discard_staged, receipt_from, root_metadata};
+use crate::create::{
+    begin_staged, discard_staged, finish_and_publish_root, receipt_from, root_metadata,
+};
 use crate::layout::Layout;
 use crate::locking::acquire_commit_pair;
 use crate::navigation::load_chain;
-use crate::recovery::scan::scan_segment;
+use crate::prefix::{PrefixCopy, copy_prefix};
+use crate::transaction::SegmentBuilder;
 use north_conversations::{
-    CommitReceipt, ForkConversation, InvalidInput, ItemId, MessageBoundary, SegmentId, StoreError,
-    Wait,
+    CommitReceipt, ConversationItem, ConversationRecord, ForkConversation, ItemId, SegmentId,
+    StoreError, Wait,
 };
-
-/// Copies the prefix ending at `item` (per boundary) with fresh identities.
-pub(crate) fn copied_prefix(
-    entries: &[crate::recovery::scan::ScannedEntry],
-    item: ItemId,
-    boundary: MessageBoundary,
-) -> Option<Vec<(ItemId, norte_core::Message)>> {
-    let selected = entries.iter().find(|entry| entry.item_id == item)?;
-    let selected_sequence = selected.sequence;
-    let mut copied = Vec::new();
-    for entry in entries {
-        let include = match boundary {
-            MessageBoundary::Through => entry.sequence <= selected_sequence,
-            MessageBoundary::Before => entry.sequence < selected_sequence,
-        };
-        if include {
-            copied.push((ItemId::generate(), entry.message.clone()));
-        }
-    }
-    Some(copied)
-}
 
 /// Executes the fork operation.
 pub(crate) fn execute_fork(
@@ -59,74 +45,118 @@ pub(crate) fn execute_fork(
         request.boundary,
         destination,
         &request.name,
-    );
+    )?;
     if layout.conversation_dir(destination).exists() {
-        let chain = load_chain(layout, config, destination)?;
-        if let Some((index, info)) = chain.find_operation(request.operation_id) {
-            if info.request_digest == request_digest {
-                let segment = chain
-                    .segment_ids()
-                    .get(index)
-                    .copied()
-                    .unwrap_or_else(|| SegmentId::root(destination));
-                return Ok(Some(receipt_from(info, destination, segment)));
-            }
-            return Err(StoreError::OperationConflict {
-                operation: request.operation_id,
-            });
-        }
-        return Err(StoreError::AlreadyExists {
-            conversation: destination,
-        });
+        return existing_fork(layout, config, request, request_digest).map(Some);
     }
     let source_chain = match load_chain(layout, config, source_conversation) {
         Ok(chain) => chain,
-        Err(StoreError::NotFound { .. }) => return Ok(None),
+        Err(StoreError::NotFound { .. } | StoreError::RetiredConversation { .. }) => {
+            return Ok(None);
+        }
         Err(error) => return Err(error),
     };
     if source_chain.index_of(request.source.segment_id).is_none() {
         return Ok(None);
     }
-    let source_path = layout.segment_file(source_conversation, request.source.segment_id);
-    let scan = scan_segment(
-        &source_path,
-        source_conversation,
-        request.source.segment_id,
-        config.max_record_bytes.get(),
-        config.max_transaction_bytes.get(),
-        crate::recovery::scan::ScanMode::Collect,
-    )?;
-    let Some(messages) = copied_prefix(&scan.entries, request.source.item_id, request.boundary)
-    else {
-        return Ok(None);
-    };
+
     let now = jiff::Timestamp::now();
     let (staged, file) = begin_staged(layout, destination)?;
-    let result = build_and_publish(
-        layout,
-        config,
-        destination,
-        &staged,
+    let finish = |builder: SegmentBuilder| {
+        finish_and_publish_root(
+            layout,
+            destination,
+            &staged,
+            builder,
+            request.operation_id,
+            request_digest,
+            now,
+        )
+    };
+    let mut builder = SegmentBuilder::new(
+        &staged.file,
         file,
-        request.operation_id,
-        request_digest,
-        &root_metadata(
+        destination,
+        SegmentId::root(destination),
+        config.max_record_bytes.get(),
+        config.max_transaction_bytes.get(),
+        config.max_segment_records.get(),
+    );
+    let metadata_record = ConversationRecord {
+        id: ItemId::generate(),
+        sequence: builder.next_sequence(),
+        data: ConversationItem::Metadata(root_metadata(
             destination,
             request.name.clone(),
             now,
             north_conversations::SegmentOrigin::Fork {
                 source: request.source,
             },
-        ),
-        messages.into_iter(),
-        now,
-    );
-    match result {
+        )),
+    };
+    if let Err(error) = builder.push(&metadata_record) {
+        discard_staged(layout, &staged);
+        return Err(error);
+    }
+    let source_path = layout.segment_file(source_conversation, request.source.segment_id);
+    let copy = PrefixCopy {
+        path: &source_path,
+        conversation: source_conversation,
+        segment: request.source.segment_id,
+        item: request.source.item_id,
+        boundary: request.boundary,
+        config,
+    };
+    match copy_prefix(&mut builder, &copy) {
+        Ok(true) => {}
+        Ok(false) => {
+            discard_staged(layout, &staged);
+            return Ok(None);
+        }
+        Err(error) => {
+            discard_staged(layout, &staged);
+            return Err(error);
+        }
+    }
+    match finish(builder) {
         Ok(receipt) => Ok(Some(receipt)),
         Err(error) => {
             discard_staged(layout, &staged);
-            let _ = InvalidInput::InvalidSource;
             Err(error)
         }
     }
+}
+
+/// Resumes or rejects a fork whose destination already exists.
+fn existing_fork(
+    layout: &Layout,
+    config: &StorageConfig,
+    request: &ForkConversation,
+    request_digest: norte_core::Digest,
+) -> Result<CommitReceipt, StoreError> {
+    let destination = request.destination;
+    let chain = load_chain(layout, config, destination)?;
+    if let Some((index, info)) = chain.find_operation(request.operation_id) {
+        if info.request_digest == request_digest {
+            let segment = chain
+                .segment_ids()
+                .get(index)
+                .copied()
+                .unwrap_or_else(|| SegmentId::root(destination));
+            let receipt = receipt_from(info, destination, segment);
+            crate::transaction::append::resync(
+                &layout.segment_file(destination, SegmentId::root(destination)),
+            )
+            .map_err(|_| StoreError::OutcomeUnknown {
+                operation: request.operation_id,
+            })?;
+            return Ok(receipt);
+        }
+        return Err(StoreError::OperationConflict {
+            operation: request.operation_id,
+        });
+    }
+    Err(StoreError::AlreadyExists {
+        conversation: destination,
+    })
 }

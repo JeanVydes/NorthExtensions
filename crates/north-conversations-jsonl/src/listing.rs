@@ -15,6 +15,7 @@ pub(crate) fn execute_list(
     layout: &Layout,
     config: &StorageConfig,
     query: &ConversationQuery,
+    wait: &north_conversations::Wait,
 ) -> Result<ConversationPage, StoreError> {
     let data_dir = layout.data();
     let mut ids: BTreeSet<ConversationId> = BTreeSet::new();
@@ -37,6 +38,9 @@ pub(crate) fn execute_list(
             next = entries.last().map(listing_id);
             break;
         }
+        // One commit lock at a time, per conversation: listing never
+        // blocks on the logical writer and never holds two locks.
+        let _guard = crate::locking::acquire_commit(&layout.commit_lock(id), wait)?;
         match execute_get(layout, config, id) {
             Ok(Some(info)) => entries.push(ConversationListing::Available(info)),
             Ok(None) => {

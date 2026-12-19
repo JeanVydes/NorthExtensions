@@ -76,6 +76,15 @@ impl Layout {
         self.locks().join(format!("{id}.commit.lock"))
     }
 
+    /// Deterministic staging directory for deleting one conversation.
+    ///
+    /// Recovery derives this path from the typed identity alone, so an
+    /// interrupted deletion is locatable after a crash at any point.
+    #[must_use]
+    pub fn delete_staging(&self, id: ConversationId) -> PathBuf {
+        self.staging().join(format!("delete-{id}"))
+    }
+
     /// Retired marker of a conversation identity.
     #[must_use]
     pub fn retired_marker(&self, id: ConversationId) -> PathBuf {

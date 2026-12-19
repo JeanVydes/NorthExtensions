@@ -45,7 +45,12 @@ pub(crate) fn frame_u64(hasher: &mut Sha256, value: u64) {
 }
 
 /// Turns a finished hasher into the native `Digest` via its hex spelling.
-pub(crate) fn digest_of(hasher: Sha256) -> Digest {
+///
+/// # Errors
+///
+/// Returns a backend error if the hexadecimal spelling cannot be parsed
+/// back, which would indicate an internal representation failure.
+pub(crate) fn digest_of(hasher: Sha256) -> Result<Digest, north_conversations::StoreError> {
     let bytes = hasher.finalize();
     let mut hex = String::with_capacity(64);
     for byte in bytes {
@@ -55,12 +60,63 @@ pub(crate) fn digest_of(hasher: Sha256) -> Digest {
             }
         }
     }
-    Digest::from_str(&hex).unwrap_or_else(|_| Digest::of(&[]))
+    Digest::from_str(&hex).map_err(|error| {
+        north_conversations::StoreError::Backend(north_conversations::BackendFailure {
+            operation: north_conversations::StorageOperation::Write,
+            source: Box::new(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                error.to_string(),
+            )),
+        })
+    })
 }
 
 /// Canonical bytes of a commit kind, for digest framing.
-pub(crate) fn kind_bytes(kind: &north_conversations::CommitKind) -> Vec<u8> {
-    serde_json::to_vec(&commit::KindWire::from_kind(kind)).unwrap_or_default()
+pub(crate) fn kind_bytes(
+    kind: &north_conversations::CommitKind,
+) -> Result<Vec<u8>, north_conversations::StoreError> {
+    serde_json::to_vec(&commit::KindWire::from_kind(kind)).map_err(|error| {
+        north_conversations::StoreError::Backend(north_conversations::BackendFailure {
+            operation: north_conversations::StorageOperation::Write,
+            source: Box::new(error),
+        })
+    })
+}
+
+/// Header hasher for a commit digest: domain separation plus framed fields.
+///
+/// The commit's own `digest` field is not covered, by construction.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "digest framing needs every header field explicitly"
+)]
+pub(crate) fn commit_hasher(
+    conversation: ConversationId,
+    segment: SegmentId,
+    commit_id: ItemId,
+    commit_sequence: Sequence,
+    commit: &Commit,
+) -> Result<Sha256, north_conversations::StoreError> {
+    let mut hasher = Sha256::new();
+    hasher.update(b"north-conversations/commit/v1");
+    frame(&mut hasher, conversation.as_uuid().as_bytes());
+    frame(&mut hasher, segment.as_uuid().as_bytes());
+    frame(&mut hasher, commit_id.as_uuid().as_bytes());
+    frame_u64(&mut hasher, commit_sequence.get());
+    frame(&mut hasher, commit.operation_id.as_uuid().as_bytes());
+    frame_u64(&mut hasher, commit.previous_revision.get());
+    frame_u64(&mut hasher, commit.revision.get());
+    frame_u64(&mut hasher, commit.content_revision.get());
+    frame(&mut hasher, commit.committed_at.to_string().as_bytes());
+    frame_u64(&mut hasher, commit.record_count.get());
+    frame(&mut hasher, &kind_bytes(&commit.kind)?);
+    frame(&mut hasher, commit.request_digest.to_string().as_bytes());
+    Ok(hasher)
+}
+
+/// Frames one committed record line into a commit hasher.
+pub(crate) fn frame_commit_line(hasher: &mut Sha256, line: &[u8]) {
+    frame(hasher, line);
 }
 
 /// Digest committing the transaction records and the commit header.
@@ -77,23 +133,10 @@ pub(crate) fn commit_digest(
     commit_sequence: Sequence,
     commit: &Commit,
     group_lines: &[Vec<u8>],
-) -> Digest {
-    let mut hasher = Sha256::new();
-    hasher.update(b"north-conversations/commit/v1");
-    frame(&mut hasher, conversation.as_uuid().as_bytes());
-    frame(&mut hasher, segment.as_uuid().as_bytes());
-    frame(&mut hasher, commit_id.as_uuid().as_bytes());
-    frame_u64(&mut hasher, commit_sequence.get());
-    frame(&mut hasher, commit.operation_id.as_uuid().as_bytes());
-    frame_u64(&mut hasher, commit.previous_revision.get());
-    frame_u64(&mut hasher, commit.revision.get());
-    frame_u64(&mut hasher, commit.content_revision.get());
-    frame(&mut hasher, commit.committed_at.to_string().as_bytes());
-    frame_u64(&mut hasher, commit.record_count.get());
-    frame(&mut hasher, &kind_bytes(&commit.kind));
-    frame(&mut hasher, commit.request_digest.to_string().as_bytes());
+) -> Result<Digest, north_conversations::StoreError> {
+    let mut hasher = commit_hasher(conversation, segment, commit_id, commit_sequence, commit)?;
     for line in group_lines {
-        frame(&mut hasher, line);
+        frame_commit_line(&mut hasher, line);
     }
     digest_of(hasher)
 }

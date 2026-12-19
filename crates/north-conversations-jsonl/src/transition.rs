@@ -8,13 +8,14 @@ use crate::layout::Layout;
 use crate::locking::acquire_commit;
 use crate::navigation::load_chain;
 use crate::transaction::transition::{PreparedSuccessor, PublishPlan, publish_transition};
-use crate::transaction::{SegmentBuilder, digest_transition, encode_checked, validate_unique};
+use crate::transaction::{SegmentBuilder, digest_transition, validate_unique};
 use norte_core::Digest;
 use north_conversations::{
     Commit, CommitKind, CommitReceipt, ConversationId, ConversationItem, ConversationMetadata,
-    ConversationName, ConversationRecord, InvalidInput, ItemId, NewMessage, OperationId,
-    ResourceLimit, Revision, SCHEMA_VERSION, SegmentId, StoreError, TransitionConversation, Wait,
+    ConversationName, ConversationRecord, InvalidInput, ItemId, NewMessage, OperationId, Revision,
+    SCHEMA_VERSION, SegmentId, StoreError, TransitionConversation, Wait,
 };
+use std::path::PathBuf;
 
 /// Inputs for preparing a successor segment in staging.
 pub(crate) struct SuccessorRequest {
@@ -32,14 +33,13 @@ pub(crate) struct SuccessorRequest {
     pub committed_at: jiff::Timestamp,
 }
 
-/// Writes metadata and messages of a successor into staging and commits
-/// its seed; the file is synchronized but not yet published.
-pub(crate) fn prepare_successor(
+/// Begins a successor segment in staging: creates its file and writes
+/// the initial metadata record. The caller pushes message records.
+pub(crate) fn begin_successor(
     layout: &Layout,
     config: &StorageConfig,
     request: &SuccessorRequest,
-    messages: Vec<(ItemId, norte_core::Message)>,
-) -> Result<PreparedSuccessor, StoreError> {
+) -> Result<(PathBuf, PathBuf, SegmentBuilder), StoreError> {
     let staging_dir = layout
         .staging()
         .join(format!("successor-{}", ItemId::generate()));
@@ -53,6 +53,8 @@ pub(crate) fn prepare_successor(
             request.conversation,
             request.successor,
             config.max_record_bytes.get(),
+            config.max_transaction_bytes.get(),
+            config.max_segment_records.get(),
         );
         let metadata = ConversationMetadata {
             schema_version: SCHEMA_VERSION,
@@ -65,53 +67,16 @@ pub(crate) fn prepare_successor(
             next: None,
             origin: request.origin.clone(),
         };
-        let mut sequence = north_conversations::Sequence::ZERO;
-        let mut estimated = 0_usize;
         let metadata_record = ConversationRecord {
             id: ItemId::generate(),
-            sequence,
+            sequence: builder.next_sequence(),
             data: ConversationItem::Metadata(metadata),
         };
-        estimated = add_estimate(estimated, &metadata_record, config)?;
         builder.push(&metadata_record)?;
-        sequence = sequence.incremented()?;
-        for (id, message) in messages {
-            let record = ConversationRecord {
-                id,
-                sequence,
-                data: ConversationItem::Message(message),
-            };
-            estimated = add_estimate(estimated, &record, config)?;
-            if estimated > config.max_transaction_bytes.get() {
-                return Err(StoreError::LimitExceeded(ResourceLimit::TransactionBytes));
-            }
-            builder.push(&record)?;
-            sequence = sequence.incremented()?;
-        }
-        let seed = Commit {
-            operation_id: request.operation_id,
-            previous_revision: request.previous_revision,
-            revision: request.revision,
-            content_revision: request.content_revision,
-            committed_at: request.committed_at,
-            record_count: std::num::NonZeroU64::MIN,
-            kind: CommitKind::Seed {
-                predecessor: request.predecessor,
-            },
-            request_digest: request.request_digest,
-            digest: Digest::of(&[]),
-        };
-        let (seed_commit, seed_digest) = builder.finish(seed, ItemId::generate())?;
-        sync_dir(&staging_dir)?;
-        Ok(PreparedSuccessor {
-            staging_dir: staging_dir.clone(),
-            staging_file,
-            seed_commit,
-            seed_digest,
-        })
+        Ok((staging_dir.clone(), staging_file.clone(), builder))
     })();
     match result {
-        Ok(prepared) => Ok(prepared),
+        Ok(parts) => Ok(parts),
         Err(error) => {
             let _ = remove_tree(&staging_dir);
             let _ = sync_dir(&layout.staging());
@@ -120,14 +85,77 @@ pub(crate) fn prepare_successor(
     }
 }
 
-fn add_estimate(
-    current: usize,
-    record: &ConversationRecord,
+/// Writes the seed commit, synchronizes the staging directory, and
+/// returns the prepared successor ready for publication.
+pub(crate) fn finish_successor(
+    layout: &Layout,
+    staging_dir: PathBuf,
+    staging_file: PathBuf,
+    builder: SegmentBuilder,
+    request: &SuccessorRequest,
+) -> Result<PreparedSuccessor, StoreError> {
+    let seed = Commit {
+        operation_id: request.operation_id,
+        previous_revision: request.previous_revision,
+        revision: request.revision,
+        content_revision: request.content_revision,
+        committed_at: request.committed_at,
+        record_count: std::num::NonZeroU64::MIN,
+        kind: CommitKind::Seed {
+            predecessor: request.predecessor,
+        },
+        request_digest: request.request_digest,
+        digest: Digest::of(&[]),
+    };
+    let result = builder.finish(seed, ItemId::generate());
+    let (seed_commit, seed_digest) = match result {
+        Ok(parts) => parts,
+        Err(error) => {
+            let _ = remove_tree(&staging_dir);
+            let _ = sync_dir(&layout.staging());
+            return Err(error);
+        }
+    };
+    if let Err(error) = sync_dir(&staging_dir) {
+        let _ = remove_tree(&staging_dir);
+        let _ = sync_dir(&layout.staging());
+        return Err(error);
+    }
+    let _ = layout;
+    Ok(PreparedSuccessor {
+        staging_dir,
+        staging_file,
+        seed_commit,
+        seed_digest,
+    })
+}
+
+/// Writes metadata and messages of a successor into staging and commits
+/// its seed; the file is synchronized but not yet published.
+pub(crate) fn prepare_successor(
+    layout: &Layout,
     config: &StorageConfig,
-) -> Result<usize, StoreError> {
-    current
-        .checked_add(encode_checked(record, config.max_record_bytes.get())?.len())
-        .ok_or(StoreError::Overflow)
+    request: &SuccessorRequest,
+    messages: Vec<(ItemId, norte_core::Message)>,
+) -> Result<PreparedSuccessor, StoreError> {
+    let (staging_dir, staging_file, mut builder) = begin_successor(layout, config, request)?;
+    let result = (|| {
+        for (id, message) in messages {
+            let record = ConversationRecord {
+                id,
+                sequence: builder.next_sequence(),
+                data: ConversationItem::Message(message),
+            };
+            builder.push(&record)?;
+        }
+        Ok(())
+    })();
+    if let Err(error) = result {
+        let _ = remove_tree(&staging_dir);
+        let _ = sync_dir(&layout.staging());
+        return Err(error);
+    }
+    finish_successor(layout, staging_dir, staging_file, builder, request)
 }
 
 /// Validates a successor identity against the published chain.
@@ -163,7 +191,7 @@ pub(crate) fn execute_transition(
         request.expected,
         request.successor,
         &request.messages,
-    );
+    )?;
     if let Some((index, info)) = chain.find_operation(request.operation_id) {
         if info.request_digest == request_digest {
             let segment = chain
@@ -171,15 +199,23 @@ pub(crate) fn execute_transition(
                 .get(index)
                 .copied()
                 .unwrap_or_else(|| SegmentId::root(conversation));
-            return Ok(receipt_from(info, conversation, segment));
+            let receipt = receipt_from(info, conversation, segment);
+            crate::transaction::append::resync(&layout.segment_file(conversation, segment))
+                .and_then(|()| {
+                    crate::transaction::append::resync(
+                        &layout.segment_file(conversation, receipt.segment_id),
+                    )
+                })
+                .map_err(|_| StoreError::OutcomeUnknown {
+                    operation: request.operation_id,
+                })?;
+            return Ok(receipt);
         }
         return Err(StoreError::OperationConflict {
             operation: request.operation_id,
         });
     }
-    let active = chain
-        .active()
-        .ok_or_else(|| StoreError::InvalidInput(InvalidInput::InvalidRevision))?;
+    let active = crate::navigation::require_active(&chain, conversation)?;
     if active.content_revision != request.expected {
         return Err(StoreError::RevisionConflict {
             expected: request.expected,

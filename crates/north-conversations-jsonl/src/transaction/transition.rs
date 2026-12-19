@@ -64,14 +64,7 @@ pub(crate) fn publish_transition(
         // Reconcile an interrupted earlier attempt of this same transition.
         let _ = remove_tree(&prepared.staging_dir);
         let _ = sync_dir(&layout.staging());
-        let scan = scan_segment(
-            &destination,
-            plan.conversation,
-            plan.successor,
-            config.max_record_bytes.get(),
-            config.max_transaction_bytes.get(),
-            crate::recovery::scan::ScanMode::Summary,
-        )?;
+        let scan = scan_segment(&destination, plan.conversation, plan.successor, config)?;
         let seed = scan
             .operations
             .first()
@@ -134,7 +127,7 @@ pub(crate) fn publish_transition(
         commit_sequence,
         &commit,
         std::slice::from_ref(&metadata_line),
-    );
+    )?;
     let commit_record = ConversationRecord {
         id: commit_id,
         sequence: commit_sequence,

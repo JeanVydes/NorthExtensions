@@ -4,7 +4,7 @@ use crate::config::StorageConfig;
 use crate::filesystem::{create_exclusive, remove_tree, sync_dir, sync_file};
 use crate::layout::Layout;
 use crate::locking::acquire_commit;
-use north_conversations::{ConversationId, ItemId, StoreError, Wait};
+use north_conversations::{ConversationId, StoreError, Wait};
 use std::io::Write;
 
 /// Executes deletion of one conversation whose writer was just consumed.
@@ -20,9 +20,10 @@ pub(crate) fn execute_delete(
     if !source.exists() {
         return Ok(());
     }
-    let staging_target = layout
-        .staging()
-        .join(format!("delete-{}", ItemId::generate()));
+    let staging_target = layout.delete_staging(conversation);
+    if staging_target.exists() && remove_tree(&staging_target).is_err() {
+        return Err(StoreError::DeleteIncomplete { conversation });
+    }
     if std::fs::rename(&source, &staging_target).is_err() {
         return Err(StoreError::DeleteIncomplete { conversation });
     }

@@ -1,6 +1,6 @@
 //! Cross-record validation of one transaction group against segment state.
 
-use super::scan::{CommitInfo, ScanMode, ScannedEntry, Tail};
+use super::scan::{CommitInfo, ScannedEntry, Tail};
 use super::{MetadataDiff, first_metadata_valid, kind_shape_valid, metadata_diff};
 use crate::codec::commit_digest;
 use north_conversations::{
@@ -20,7 +20,6 @@ pub(crate) struct Buffered {
 pub(crate) struct Partial {
     pub first: Option<ConversationMetadata>,
     pub effective: Option<ConversationMetadata>,
-    pub entries: Vec<ScannedEntry>,
     pub ids: HashSet<ItemId>,
     pub operations: Vec<CommitInfo>,
     pub revision: Revision,
@@ -83,27 +82,38 @@ pub(crate) fn apply_commit(
     conversation: ConversationId,
     segment: SegmentId,
     closed: &mut bool,
-    group: &mut Vec<Buffered>,
-    group_ids: &mut HashSet<ItemId>,
+    group: &mut crate::recovery::GroupState,
     operation_ids: &mut HashSet<OperationId>,
     commit_record: &ConversationRecord,
     commit: &Commit,
     offset: u64,
-    mode: ScanMode,
+    max_segment_records: u64,
+    handler: &mut Option<&mut dyn FnMut(ScannedEntry) -> Result<(), StoreError>>,
 ) -> Result<(), StoreError> {
     let sequence = commit_record.sequence;
     let bad = |reason: CorruptionReason| corrupt(conversation, segment, Some(sequence), reason);
-    if commit.record_count.get() != u64::try_from(group.len()).unwrap_or(u64::MAX) {
+    if commit.record_count.get() != u64::try_from(group.records.len()).unwrap_or(u64::MAX) {
+        return Err(bad(CorruptionReason::InvalidRecordCount));
+    }
+    let prospective_records = state
+        .record_count
+        .checked_add(u64::try_from(group.records.len()).unwrap_or(u64::MAX))
+        .and_then(|count| count.checked_add(1));
+    if prospective_records.is_none_or(|total| total > max_segment_records) {
         return Err(bad(CorruptionReason::InvalidRecordCount));
     }
     if operation_ids.contains(&commit.operation_id) {
         return Err(bad(CorruptionReason::DuplicateIdentity));
     }
-    let items: Vec<ConversationItem> = group.iter().map(|b| b.record.data.clone()).collect();
+    let items: Vec<ConversationItem> = group
+        .records
+        .iter()
+        .map(|b| b.record.data.clone())
+        .collect();
     kind_shape_valid(&commit.kind, &items).map_err(bad)?;
     let is_first = state.operations.is_empty();
-    validate_revisions(state, commit, is_first).map_err(bad)?;
-    let group_lines: Vec<Vec<u8>> = group.iter().map(|b| b.line.clone()).collect();
+    super::validate_revisions(state, commit, is_first).map_err(bad)?;
+    let group_lines: Vec<Vec<u8>> = group.records.iter().map(|b| b.line.clone()).collect();
     let expected_digest = commit_digest(
         conversation,
         segment,
@@ -111,7 +121,7 @@ pub(crate) fn apply_commit(
         sequence,
         commit,
         &group_lines,
-    );
+    )?;
     if expected_digest != commit.digest {
         return Err(bad(CorruptionReason::DigestMismatch));
     }
@@ -122,7 +132,7 @@ pub(crate) fn apply_commit(
             if !is_first {
                 return Err(bad(CorruptionReason::InvalidTransition));
             }
-            let metadata = group_first_metadata(group)
+            let metadata = crate::recovery::group_first_metadata(&group.records)
                 .ok_or_else(|| bad(CorruptionReason::MissingMetadata))?;
             first_metadata_valid(metadata, conversation, segment).map_err(bad)?;
             if let CommitKind::Seed { predecessor } = commit.kind {
@@ -149,7 +159,7 @@ pub(crate) fn apply_commit(
             if is_first {
                 return Err(bad(CorruptionReason::InvalidTransition));
             }
-            let metadata = group_first_metadata(group)
+            let metadata = crate::recovery::group_first_metadata(&group.records)
                 .ok_or_else(|| bad(CorruptionReason::InvalidMetadata))?;
             let effective = state
                 .effective
@@ -164,7 +174,7 @@ pub(crate) fn apply_commit(
             if is_first {
                 return Err(bad(CorruptionReason::InvalidTransition));
             }
-            let metadata = group_first_metadata(group)
+            let metadata = crate::recovery::group_first_metadata(&group.records)
                 .ok_or_else(|| bad(CorruptionReason::InvalidMetadata))?;
             let effective = state
                 .effective
@@ -185,20 +195,21 @@ pub(crate) fn apply_commit(
     if let Some(metadata) = new_effective {
         state.effective = Some(metadata);
     }
-    for buffered in group.drain(..) {
+    for buffered in group.records.drain(..) {
         state.ids.insert(buffered.record.id);
-        if mode == ScanMode::Collect
-            && let ConversationItem::Message(message) = buffered.record.data.clone()
-        {
-            state.entries.push(ScannedEntry {
+        if let ConversationItem::Message(message) = buffered.record.data.clone() {
+            let entry = ScannedEntry {
                 item_id: buffered.record.id,
                 sequence: buffered.record.sequence,
                 message,
                 byte_len: buffered.line.len(),
-            });
+            };
+            if let Some(on_message) = handler.as_deref_mut() {
+                on_message(entry)?;
+            }
         }
     }
-    group_ids.clear();
+    group.ids.clear();
     state.ids.insert(commit_record.id);
     operation_ids.insert(commit.operation_id);
     let info = CommitInfo {
@@ -223,72 +234,4 @@ pub(crate) fn apply_commit(
     state.last_commit = Some(info.clone());
     state.operations.push(info);
     Ok(())
-}
-
-fn group_first_metadata(group: &[Buffered]) -> Option<&ConversationMetadata> {
-    match group.first() {
-        Some(Buffered {
-            record:
-                ConversationRecord {
-                    data: ConversationItem::Metadata(metadata),
-                    ..
-                },
-            ..
-        }) => Some(metadata),
-        _ => None,
-    }
-}
-
-fn validate_revisions(
-    state: &Partial,
-    commit: &Commit,
-    is_first: bool,
-) -> Result<(), CorruptionReason> {
-    use CorruptionReason::{InvalidRevision, InvalidTransition};
-    let next_revision = commit
-        .previous_revision
-        .incremented()
-        .map_err(|_| InvalidRevision)?;
-    if next_revision != commit.revision {
-        return Err(InvalidRevision);
-    }
-    match &commit.kind {
-        CommitKind::Create => {
-            if !is_first
-                || commit.previous_revision != Revision::ZERO
-                || commit.content_revision != ContentRevision::new(1)
-            {
-                return Err(InvalidTransition);
-            }
-            Ok(())
-        }
-        CommitKind::Seed { .. } => {
-            if !is_first {
-                return Err(InvalidTransition);
-            }
-            Ok(())
-        }
-        CommitKind::Append | CommitKind::Transition { .. } => {
-            if is_first || commit.previous_revision != state.revision {
-                return Err(InvalidRevision);
-            }
-            let expected = state
-                .content_revision
-                .incremented()
-                .map_err(|_| InvalidRevision)?;
-            if commit.content_revision != expected {
-                return Err(InvalidRevision);
-            }
-            Ok(())
-        }
-        CommitKind::Rename => {
-            if is_first
-                || commit.previous_revision != state.revision
-                || commit.content_revision != state.content_revision
-            {
-                return Err(InvalidRevision);
-            }
-            Ok(())
-        }
-    }
 }

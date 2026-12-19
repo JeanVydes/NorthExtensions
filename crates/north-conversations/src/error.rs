@@ -222,6 +222,9 @@ pub enum StoreError {
         /// Conversation being deleted.
         conversation: ConversationId,
     },
+    /// Stored configuration values are invalid or inconsistent.
+    #[error("invalid storage configuration")]
+    InvalidConfig,
     /// An underlying backend failure.
     #[error("storage backend failure")]
     Backend(BackendFailure),

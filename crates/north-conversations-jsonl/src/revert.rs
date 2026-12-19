@@ -1,14 +1,17 @@
 //! Revert: republishing a copied prefix as a successor segment.
+//!
+//! The source segment is scanned once incrementally and copied messages
+//! are written straight into the staged successor as they are committed.
 
 use crate::config::StorageConfig;
 use crate::create::receipt_from;
-use crate::fork::copied_prefix;
+use crate::filesystem::{remove_tree, sync_dir};
 use crate::layout::Layout;
 use crate::locking::acquire_commit;
-use crate::navigation::load_chain;
-use crate::recovery::scan::scan_segment;
+use crate::navigation::{load_chain, require_active};
+use crate::prefix::{PrefixCopy, copy_prefix};
 use crate::transaction::transition::{PublishPlan, publish_transition};
-use crate::transition::{SuccessorRequest, prepare_successor, validate_successor};
+use crate::transition::{SuccessorRequest, begin_successor, finish_successor, validate_successor};
 use north_conversations::{
     CommitReceipt, InvalidInput, RevertConversation, SegmentId, StoreError, Wait,
 };
@@ -32,23 +35,11 @@ pub(crate) fn execute_revert(
         &request.source,
         request.boundary,
         request.successor,
-    );
-    if let Some((index, info)) = chain.find_operation(request.operation_id) {
-        if info.request_digest == request_digest {
-            let segment = chain
-                .segment_ids()
-                .get(index)
-                .copied()
-                .unwrap_or_else(|| SegmentId::root(conversation));
-            return Ok(Some(receipt_from(info, conversation, segment)));
-        }
-        return Err(StoreError::OperationConflict {
-            operation: request.operation_id,
-        });
+    )?;
+    if chain.find_operation(request.operation_id).is_some() {
+        return resumed_revert(layout, &chain, conversation, request, request_digest).map(Some);
     }
-    let active = chain
-        .active()
-        .ok_or_else(|| StoreError::InvalidInput(InvalidInput::InvalidRevision))?;
+    let active = require_active(&chain, conversation)?;
     if active.content_revision != request.expected {
         return Err(StoreError::RevisionConflict {
             expected: request.expected,
@@ -58,26 +49,13 @@ pub(crate) fn execute_revert(
     if chain.index_of(request.source.segment_id).is_none() {
         return Ok(None);
     }
+    let predecessor = active.first_metadata.segment_id;
     validate_successor(
         conversation,
-        active.first_metadata.segment_id,
+        predecessor,
         &chain.segment_ids(),
         request.successor,
     )?;
-    let source_path = layout.segment_file(conversation, request.source.segment_id);
-    let scan = scan_segment(
-        &source_path,
-        conversation,
-        request.source.segment_id,
-        config.max_record_bytes.get(),
-        config.max_transaction_bytes.get(),
-        crate::recovery::scan::ScanMode::Collect,
-    )?;
-    let Some(messages) = copied_prefix(&scan.entries, request.source.item_id, request.boundary)
-    else {
-        return Ok(None);
-    };
-    let predecessor = active.first_metadata.segment_id;
     let revision = active.revision.incremented()?;
     let content_revision = active.content_revision.incremented()?;
     let now = jiff::Timestamp::now();
@@ -97,7 +75,37 @@ pub(crate) fn execute_revert(
         content_revision,
         committed_at: now,
     };
-    let prepared = prepare_successor(layout, config, &successor_request, messages)?;
+    let (staging_dir, staging_file, mut builder) =
+        begin_successor(layout, config, &successor_request)?;
+    let source_path = layout.segment_file(conversation, request.source.segment_id);
+    let copy = PrefixCopy {
+        path: &source_path,
+        conversation,
+        segment: request.source.segment_id,
+        item: request.source.item_id,
+        boundary: request.boundary,
+        config,
+    };
+    match copy_prefix(&mut builder, &copy) {
+        Ok(true) => {}
+        Ok(false) => {
+            let _ = remove_tree(&staging_dir);
+            let _ = sync_dir(&layout.staging());
+            return Ok(None);
+        }
+        Err(error) => {
+            let _ = remove_tree(&staging_dir);
+            let _ = sync_dir(&layout.staging());
+            return Err(error);
+        }
+    }
+    let prepared = finish_successor(
+        layout,
+        staging_dir,
+        staging_file,
+        builder,
+        &successor_request,
+    )?;
     let plan = PublishPlan {
         conversation,
         predecessor,
@@ -112,4 +120,38 @@ pub(crate) fn execute_revert(
         predecessor_tail: active.tail,
     };
     Ok(Some(publish_transition(layout, config, &plan, &prepared)?))
+}
+
+/// Resumes or rejects a revert whose operation already committed.
+fn resumed_revert(
+    layout: &Layout,
+    chain: &crate::navigation::Chain,
+    conversation: north_conversations::ConversationId,
+    request: &RevertConversation,
+    request_digest: norte_core::Digest,
+) -> Result<CommitReceipt, StoreError> {
+    let Some((index, info)) = chain.find_operation(request.operation_id) else {
+        return Err(StoreError::OperationConflict {
+            operation: request.operation_id,
+        });
+    };
+    if info.request_digest != request_digest {
+        return Err(StoreError::OperationConflict {
+            operation: request.operation_id,
+        });
+    }
+    let segment = chain
+        .segment_ids()
+        .get(index)
+        .copied()
+        .unwrap_or_else(|| SegmentId::root(conversation));
+    let receipt = receipt_from(info, conversation, segment);
+    crate::transaction::append::resync(&layout.segment_file(conversation, receipt.segment_id))
+        .and_then(|()| {
+            crate::transaction::append::resync(&layout.segment_file(conversation, segment))
+        })
+        .map_err(|_| StoreError::OutcomeUnknown {
+            operation: request.operation_id,
+        })?;
+    Ok(receipt)
 }

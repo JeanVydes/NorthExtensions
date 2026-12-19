@@ -52,6 +52,20 @@ impl Chain {
     }
 }
 
+/// The active scan of a validated chain, which always contains its root.
+pub(crate) fn require_active(
+    chain: &Chain,
+    conversation: ConversationId,
+) -> Result<&SegmentScan, StoreError> {
+    chain.active().ok_or_else(|| {
+        corrupt(
+            conversation,
+            Some(SegmentId::root(conversation)),
+            CorruptionReason::MissingMetadata,
+        )
+    })
+}
+
 fn corrupt(
     conversation: ConversationId,
     segment: Option<SegmentId>,
@@ -73,6 +87,9 @@ pub(crate) fn load_chain(
     config: &StorageConfig,
     conversation: ConversationId,
 ) -> Result<Chain, StoreError> {
+    if layout.retired_marker(conversation).exists() {
+        return Err(StoreError::RetiredConversation { conversation });
+    }
     let dir = layout.conversation_dir(conversation);
     if !dir.exists() {
         return Err(StoreError::NotFound { conversation });
@@ -103,14 +120,7 @@ pub(crate) fn load_chain(
             };
             return Err(corrupt(conversation, Some(current), reason));
         }
-        let scan = scan_segment(
-            &path,
-            conversation,
-            current,
-            config.max_record_bytes.get(),
-            config.max_transaction_bytes.get(),
-            crate::recovery::scan::ScanMode::Summary,
-        )?;
+        let scan = scan_segment(&path, conversation, current, config)?;
         validate_link(
             conversation,
             current,

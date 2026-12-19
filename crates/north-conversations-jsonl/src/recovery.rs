@@ -3,6 +3,7 @@
 //! Scanning distinguishes committed state, a recoverable uncommitted tail,
 //! and corruption. Directory recovery only completes recorded deletions.
 
+pub(crate) mod rules;
 pub(crate) mod scan;
 pub(crate) mod validate;
 
@@ -158,7 +159,6 @@ pub(crate) enum Tail {
 pub(crate) struct SegmentScan {
     pub first_metadata: ConversationMetadata,
     pub effective_metadata: ConversationMetadata,
-    pub entries: Vec<ScannedEntry>,
     pub ids: HashSet<ItemId>,
     pub operations: Vec<CommitInfo>,
     pub revision: Revision,
@@ -167,6 +167,27 @@ pub(crate) struct SegmentScan {
     pub tail: Tail,
     pub first_prefix_digest: Option<Digest>,
     pub last_commit: Option<CommitInfo>,
+}
+
+/// Current uncommitted transaction group during a scan.
+pub(crate) struct GroupState {
+    /// Buffered records with their exact lines.
+    pub records: Vec<crate::recovery::validate::Buffered>,
+    /// Identities already buffered in this group.
+    pub ids: std::collections::HashSet<ItemId>,
+    /// Total serialized bytes buffered in this group.
+    pub bytes: usize,
+}
+
+impl GroupState {
+    /// An empty group.
+    pub(crate) fn new() -> Self {
+        Self {
+            records: Vec::new(),
+            ids: std::collections::HashSet::new(),
+            bytes: 0,
+        }
+    }
 }
 
 /// Completes deletions recorded by retired markers, best effort per
@@ -184,18 +205,24 @@ pub(crate) fn complete_retired(layout: &crate::layout::Layout) {
         let Ok(id) = north_conversations::ConversationId::from_str(stem) else {
             continue;
         };
+        let staging_target = layout.delete_staging(id);
         let source = layout.conversation_dir(id);
-        if !source.exists() {
+        if !source.exists() && !staging_target.exists() {
             continue;
         }
         let wait = north_conversations::Wait::new(std::time::Duration::ZERO);
         let Ok(_guard) = crate::locking::acquire_commit(&layout.commit_lock(id), &wait) else {
             continue;
         };
-        let staging_target = layout.staging().join(format!(
-            "delete-{}",
-            north_conversations::ItemId::generate()
-        ));
+        // Interrupted after the rename: only the deterministic staging
+        // directory remains to remove.
+        if staging_target.exists() {
+            if crate::filesystem::remove_tree(&staging_target).is_ok() {
+                let _ = crate::filesystem::sync_dir(&layout.staging());
+            }
+            continue;
+        }
+        // Interrupted before the rename: move, sync, then remove.
         if std::fs::rename(&source, &staging_target).is_err() {
             continue;
         }
@@ -208,3 +235,5 @@ pub(crate) fn complete_retired(layout: &crate::layout::Layout) {
 }
 
 use std::str::FromStr;
+
+pub(crate) use rules::{group_first_metadata, validate_revisions};

@@ -4,6 +4,7 @@
 mod common;
 
 use common::Check;
+use north_conversations::StoreError;
 
 #[test]
 fn config_initialize_read_and_validation() -> Check {
@@ -25,20 +26,29 @@ fn config_initialize_read_and_validation() -> Check {
         plugin.join("config.toml"),
         "[storage]\nbackend = \"sqlite\"\nmax_record_bytes = 67108864\nmax_transaction_bytes = 134217728\nmax_segment_records = 1000000\n",
     )?;
-    assert!(north_conversations_jsonl::read_config(&plugin).is_err());
+    assert!(matches!(
+        north_conversations_jsonl::read_config(&plugin),
+        Err(StoreError::InvalidConfig)
+    ));
 
     std::fs::write(
         plugin.join("config.toml"),
         "[storage]\nbackend = \"jsonl\"\nmax_record_bytes = 67108864\nmax_transaction_bytes = 134217728\nmax_segment_records = 1000000\nunknown = true\n",
     )?;
-    assert!(north_conversations_jsonl::read_config(&plugin).is_err());
+    assert!(matches!(
+        north_conversations_jsonl::read_config(&plugin),
+        Err(StoreError::InvalidConfig)
+    ));
 
     std::fs::write(
         plugin.join("config.toml"),
         "[storage]\nbackend = \"jsonl\"\nmax_record_bytes = 1024\nmax_transaction_bytes = 134217728\nmax_segment_records = 1000000\n",
     )?;
     assert!(
-        north_conversations_jsonl::read_config(&plugin).is_err(),
+        matches!(
+            north_conversations_jsonl::read_config(&plugin),
+            Err(StoreError::InvalidConfig)
+        ),
         "below-minimum record bound rejected"
     );
     Ok(())

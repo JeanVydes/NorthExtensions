@@ -1,15 +1,11 @@
 //! Atomic creation of a conversation (also the fork publication path).
 
 use crate::config::StorageConfig;
-use crate::filesystem::{
-    create_exclusive, ensure_dir, reject_existing, remove_tree, sync_dir, sync_file,
-};
+use crate::filesystem::{create_exclusive, ensure_dir, reject_existing, remove_tree, sync_dir};
 use crate::layout::Layout;
 use crate::locking::acquire_commit;
 use crate::navigation::load_chain;
-use crate::transaction::{
-    SegmentBuilder, check_transaction, digest_create, encode_checked, validate_unique,
-};
+use crate::transaction::{SegmentBuilder, digest_create, validate_unique};
 use norte_core::Digest;
 use north_conversations::{
     Commit, CommitKind, CommitReceipt, ContentRevision, ConversationId, ConversationItem,
@@ -125,7 +121,7 @@ pub(crate) fn execute_create(
         conversation,
         &request.name,
         &request.messages,
-    );
+    )?;
     if layout.conversation_dir(conversation).exists() {
         let chain = load_chain(layout, config, conversation)?;
         if let Some((index, info)) = chain.find_operation(request.operation_id) {
@@ -135,7 +131,15 @@ pub(crate) fn execute_create(
                     .get(index)
                     .copied()
                     .unwrap_or_else(|| SegmentId::root(conversation));
-                return Ok(receipt_from(info, conversation, segment));
+                let receipt = receipt_from(info, conversation, segment);
+                crate::transaction::append::resync(
+                    &layout.segment_file(conversation, SegmentId::root(conversation)),
+                )
+                .and_then(|()| sync_dir(&layout.data()))
+                .map_err(|_| StoreError::OutcomeUnknown {
+                    operation: request.operation_id,
+                })?;
+                return Ok(receipt);
             }
             return Err(StoreError::OperationConflict {
                 operation: request.operation_id,
@@ -162,7 +166,8 @@ pub(crate) fn execute_create(
         request
             .messages
             .iter()
-            .map(|message| (message.id, message.message.clone())),
+            .map(|message| (message.id, message.message.clone()))
+            .collect(),
         now,
     );
     match result {
@@ -188,7 +193,7 @@ pub(crate) fn build_and_publish(
     operation: OperationId,
     request_digest: Digest,
     metadata: &ConversationMetadata,
-    messages: impl Iterator<Item = (ItemId, norte_core::Message)>,
+    messages: Vec<(ItemId, norte_core::Message)>,
     now: jiff::Timestamp,
 ) -> Result<CommitReceipt, StoreError> {
     let segment = SegmentId::root(conversation);
@@ -198,17 +203,15 @@ pub(crate) fn build_and_publish(
         conversation,
         segment,
         config.max_record_bytes.get(),
+        config.max_transaction_bytes.get(),
+        config.max_segment_records.get(),
     );
     let mut sequence = north_conversations::Sequence::ZERO;
-    let mut lines_estimate = 0_usize;
     let metadata_record = ConversationRecord {
         id: ItemId::generate(),
         sequence,
         data: ConversationItem::Metadata(metadata.clone()),
     };
-    lines_estimate = lines_estimate
-        .checked_add(encode_checked(&metadata_record, config.max_record_bytes.get())?.len())
-        .ok_or(StoreError::Overflow)?;
     builder.push(&metadata_record)?;
     sequence = sequence.incremented()?;
     for (id, message) in messages {
@@ -217,18 +220,35 @@ pub(crate) fn build_and_publish(
             sequence,
             data: ConversationItem::Message(message),
         };
-        lines_estimate = lines_estimate
-            .checked_add(encode_checked(&record, config.max_record_bytes.get())?.len())
-            .ok_or(StoreError::Overflow)?;
-        if lines_estimate > config.max_transaction_bytes.get() {
-            return Err(StoreError::LimitExceeded(
-                north_conversations::ResourceLimit::TransactionBytes,
-            ));
-        }
         builder.push(&record)?;
         sequence = sequence.incremented()?;
     }
-    check_transaction(&[], config.max_transaction_bytes.get())?;
+    finish_and_publish_root(
+        layout,
+        conversation,
+        staged,
+        builder,
+        operation,
+        request_digest,
+        now,
+    )
+}
+
+/// Writes the create commit into a prepared root segment and publishes it.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "publication needs the full commit context in one call"
+)]
+pub(crate) fn finish_and_publish_root(
+    layout: &Layout,
+    conversation: ConversationId,
+    staged: &StagedConversation,
+    builder: SegmentBuilder,
+    operation: OperationId,
+    request_digest: Digest,
+    now: jiff::Timestamp,
+) -> Result<CommitReceipt, StoreError> {
+    let segment = SegmentId::root(conversation);
     let commit = Commit {
         operation_id: operation,
         previous_revision: Revision::ZERO,
@@ -241,7 +261,6 @@ pub(crate) fn build_and_publish(
         digest: Digest::of(&[]),
     };
     let (filled, _prefix) = builder.finish(commit, ItemId::generate())?;
-    let _ = sync_file;
     publish_staged(layout, conversation, staged)?;
     let _ = Path::new("");
     Ok(CommitReceipt {

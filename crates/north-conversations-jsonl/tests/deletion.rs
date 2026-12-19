@@ -149,3 +149,122 @@ fn corrupt_conversation_can_be_deleted() -> Check {
     assert!(!segment_file.exists());
     Ok(())
 }
+
+#[test]
+fn interrupted_delete_after_rename_is_completed_on_open() -> Check {
+    let (dir, store) = temp_store()?;
+    let (conversation, _segment, _item, _op) = create_one(&store, "after-rename")?;
+    let folder = dir
+        .path()
+        .join("plugin/data")
+        .join(conversation.to_string());
+    let staging = dir
+        .path()
+        .join("plugin/staging")
+        .join(format!("delete-{conversation}"));
+    std::fs::write(
+        dir.path()
+            .join("plugin/retired")
+            .join(format!("{conversation}.retired")),
+        conversation.to_string(),
+    )?;
+    std::fs::rename(&folder, &staging)?;
+    assert!(!folder.exists() && staging.exists());
+    drop(store);
+
+    let reopened = store_at(&dir.path().join("plugin"))?;
+    assert!(!staging.exists());
+    assert!(reopened.get(conversation, &wait())?.is_none());
+    Ok(())
+}
+
+#[test]
+fn interrupted_delete_during_cleanup_is_completed_on_open() -> Check {
+    let (dir, store) = temp_store()?;
+    let (conversation, segment, _item, _op) = create_one(&store, "during-cleanup")?;
+    let folder = dir
+        .path()
+        .join("plugin/data")
+        .join(conversation.to_string());
+    let staging = dir
+        .path()
+        .join("plugin/staging")
+        .join(format!("delete-{conversation}"));
+    std::fs::write(
+        dir.path()
+            .join("plugin/retired")
+            .join(format!("{conversation}.retired")),
+        conversation.to_string(),
+    )?;
+    std::fs::rename(&folder, &staging)?;
+    // Partial cleanup: remove one file, leave the rest behind.
+    std::fs::remove_file(staging.join(format!("{segment}.jsonl")))?;
+    std::fs::write(staging.join("leftover.tmp"), "partial")?;
+    drop(store);
+
+    let reopened = store_at(&dir.path().join("plugin"))?;
+    assert!(!staging.exists());
+    assert!(reopened.get(conversation, &wait())?.is_none());
+    Ok(())
+}
+
+#[test]
+fn retired_marker_blocks_live_instance_reads() -> Check {
+    let (dir, store) = temp_store()?;
+    let (conversation, segment, first, _op) = create_one(&store, "retired-live")?;
+    let (other, _oseg, _oitem, _oop) = create_one(&store, "still-live")?;
+    // Simulate a crashed delete decision on this still-open instance.
+    std::fs::write(
+        dir.path()
+            .join("plugin/retired")
+            .join(format!("{conversation}.retired")),
+        conversation.to_string(),
+    )?;
+    assert!(store.get(conversation, &wait())?.is_none());
+    assert!(store.head(conversation, &wait())?.is_none());
+    assert!(store.snapshot(conversation, segment, &wait())?.is_none());
+    let resolved = store.resolve(
+        MessageRef {
+            conversation_id: conversation,
+            segment_id: segment,
+            item_id: first,
+        },
+        &wait(),
+    )?;
+    assert!(resolved.is_none());
+    assert!(store.acquire_writer(conversation, &wait())?.is_none());
+    let forked = store.fork(
+        ForkConversation {
+            operation_id: OperationId::generate(),
+            source: MessageRef {
+                conversation_id: conversation,
+                segment_id: segment,
+                item_id: first,
+            },
+            boundary: MessageBoundary::Through,
+            destination: ConversationId::generate(),
+            name: name("branch")?,
+        },
+        &wait(),
+    )?;
+    assert!(forked.is_none());
+    let page = store.list(
+        north_conversations::ConversationQuery {
+            after: None,
+            limit: common::page(10)?,
+        },
+        &wait(),
+    )?;
+    let listed: Vec<ConversationId> = page
+        .entries
+        .iter()
+        .map(|listing| match listing {
+            north_conversations::ConversationListing::Available(info) => {
+                info.metadata.conversation_id
+            }
+            north_conversations::ConversationListing::Unavailable { id, .. } => *id,
+        })
+        .collect();
+    assert_eq!(listed, vec![other]);
+    Ok(())
+}

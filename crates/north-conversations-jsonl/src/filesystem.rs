@@ -225,6 +225,7 @@ pub fn entry_names(path: &Path) -> Result<Vec<String>, StoreError> {
     Ok(names)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LineEnd {
     Lf,
     Eof,

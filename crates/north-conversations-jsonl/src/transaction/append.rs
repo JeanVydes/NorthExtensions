@@ -19,6 +19,20 @@ pub(crate) fn truncate_tail(path: &Path, truncate_to: u64) -> Result<(), StoreEr
     Ok(())
 }
 
+/// Re-establishes durable synchronization for a committed segment file
+/// and its directory, used before returning a recovered receipt.
+pub(crate) fn resync(path: &Path) -> Result<(), StoreError> {
+    let file = crate::filesystem::open_read(path)?;
+    crate::filesystem::sync_file(&file)?;
+    let parent = path.parent().ok_or_else(|| {
+        backend(
+            north_conversations::StorageOperation::Open,
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, "segment without parent"),
+        )
+    })?;
+    crate::filesystem::sync_dir(parent)
+}
+
 /// Appends prepared lines and synchronizes; failures after the write has
 /// begun are `OutcomeUnknown`, never a claim of rollback.
 pub(crate) fn write_group(
@@ -48,7 +62,7 @@ pub(crate) fn write_group_to(
     Ok(())
 }
 
-use super::{check_transaction, digest_append, digest_rename, encode_checked, validate_unique};
+use super::{check_transaction, digest_append, encode_checked, validate_unique};
 use crate::codec::commit_digest;
 use crate::config::StorageConfig;
 use crate::create::receipt_from;
@@ -59,7 +73,7 @@ use crate::recovery::scan::Tail;
 use norte_core::Digest;
 use north_conversations::{
     AppendMessages, Commit, CommitKind, CommitReceipt, ConversationItem, ConversationRecord,
-    InvalidInput, ItemId, RenameConversation, ResourceLimit, SegmentId, Wait,
+    InvalidInput, ItemId, ResourceLimit, SegmentId, Wait,
 };
 
 /// Executes one append commit for a validated writer's conversation.
@@ -85,7 +99,7 @@ pub(crate) fn execute_append(
         conversation,
         request.expected,
         &request.messages,
-    );
+    )?;
     if let Some((index, info)) = chain.find_operation(request.operation_id) {
         if info.request_digest == request_digest {
             let segment = chain
@@ -93,15 +107,19 @@ pub(crate) fn execute_append(
                 .get(index)
                 .copied()
                 .unwrap_or_else(|| SegmentId::root(conversation));
-            return Ok(receipt_from(info, conversation, segment));
+            let receipt = receipt_from(info, conversation, segment);
+            resync(&layout.segment_file(conversation, receipt.segment_id)).map_err(|_| {
+                StoreError::OutcomeUnknown {
+                    operation: request.operation_id,
+                }
+            })?;
+            return Ok(receipt);
         }
         return Err(StoreError::OperationConflict {
             operation: request.operation_id,
         });
     }
-    let active = chain
-        .active()
-        .ok_or_else(|| StoreError::InvalidInput(InvalidInput::InvalidRevision))?;
+    let active = crate::navigation::require_active(&chain, conversation)?;
     if active.content_revision != request.expected {
         return Err(StoreError::RevisionConflict {
             expected: request.expected,
@@ -141,7 +159,6 @@ pub(crate) fn execute_append(
         };
         lines.push(encode_checked(&record, config.max_record_bytes.get())?);
     }
-    check_transaction(&lines, config.max_transaction_bytes.get())?;
     let revision = active.revision.incremented()?;
     let content_revision = active.content_revision.incremented()?;
     let commit_id = ItemId::generate();
@@ -165,7 +182,7 @@ pub(crate) fn execute_append(
         commit_sequence,
         &commit,
         &lines,
-    );
+    )?;
     let commit_record = ConversationRecord {
         id: commit_id,
         sequence: commit_sequence,
@@ -175,6 +192,7 @@ pub(crate) fn execute_append(
         &commit_record,
         config.max_record_bytes.get(),
     )?);
+    check_transaction(&lines, config.max_transaction_bytes.get())?;
     write_group(
         &layout.segment_file(conversation, segment_id),
         &lines,
@@ -186,95 +204,6 @@ pub(crate) fn execute_append(
         segment_id,
         revision,
         content_revision,
-        committed_at: commit.committed_at,
-    })
-}
-
-/// Executes one rename commit; no logical writer is required.
-pub(crate) fn execute_rename(
-    layout: &Layout,
-    config: &StorageConfig,
-    conversation: north_conversations::ConversationId,
-    request: &RenameConversation,
-    wait: &Wait,
-) -> Result<CommitReceipt, StoreError> {
-    let _guard = acquire_commit(&layout.commit_lock(conversation), wait)?;
-    let chain = load_chain(layout, config, conversation)?;
-    let request_digest = digest_rename(request.operation_id, conversation, &request.name);
-    if let Some((index, info)) = chain.find_operation(request.operation_id) {
-        if info.request_digest == request_digest {
-            let segment = chain
-                .segment_ids()
-                .get(index)
-                .copied()
-                .unwrap_or_else(|| SegmentId::root(conversation));
-            return Ok(receipt_from(info, conversation, segment));
-        }
-        return Err(StoreError::OperationConflict {
-            operation: request.operation_id,
-        });
-    }
-    let active = chain
-        .active()
-        .ok_or_else(|| StoreError::InvalidInput(InvalidInput::InvalidRevision))?;
-    let segment_id = active.first_metadata.segment_id;
-    let total_after = active
-        .record_count
-        .checked_add(2)
-        .ok_or(StoreError::Overflow)?;
-    if total_after > config.max_segment_records.get() {
-        return Err(StoreError::LimitExceeded(ResourceLimit::SegmentRecords));
-    }
-    if let Tail::Recoverable { truncate_to } = active.tail {
-        truncate_tail(&layout.segment_file(conversation, segment_id), truncate_to)?;
-    }
-    let mut metadata = active.effective_metadata.clone();
-    metadata.name = request.name.clone();
-    let record = ConversationRecord {
-        id: ItemId::generate(),
-        sequence: north_conversations::Sequence::new(active.record_count),
-        data: ConversationItem::Metadata(metadata),
-    };
-    let line = encode_checked(&record, config.max_record_bytes.get())?;
-    let revision = active.revision.incremented()?;
-    let commit_id = ItemId::generate();
-    let mut commit = Commit {
-        operation_id: request.operation_id,
-        previous_revision: active.revision,
-        revision,
-        content_revision: active.content_revision,
-        committed_at: jiff::Timestamp::now(),
-        record_count: std::num::NonZeroU64::MIN,
-        kind: CommitKind::Rename,
-        request_digest,
-        digest: Digest::of(&[]),
-    };
-    let commit_sequence = north_conversations::Sequence::new(total_after.saturating_sub(1));
-    commit.digest = commit_digest(
-        conversation,
-        segment_id,
-        commit_id,
-        commit_sequence,
-        &commit,
-        std::slice::from_ref(&line),
-    );
-    let commit_record = ConversationRecord {
-        id: commit_id,
-        sequence: commit_sequence,
-        data: ConversationItem::Commit(commit.clone()),
-    };
-    let commit_line = encode_checked(&commit_record, config.max_record_bytes.get())?;
-    write_group(
-        &layout.segment_file(conversation, segment_id),
-        &[line, commit_line],
-        request.operation_id,
-    )?;
-    Ok(CommitReceipt {
-        operation_id: request.operation_id,
-        conversation_id: conversation,
-        segment_id,
-        revision,
-        content_revision: active.content_revision,
         committed_at: commit.committed_at,
     })
 }

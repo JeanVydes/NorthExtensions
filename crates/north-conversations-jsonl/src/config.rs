@@ -1,6 +1,6 @@
 //! Plugin directory configuration, the only TOML boundary of the backend.
 
-use north_conversations::{BackendFailure, InvalidInput, StorageOperation, StoreError};
+use north_conversations::{BackendFailure, StorageOperation, StoreError};
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::num::{NonZeroU64, NonZeroUsize};
@@ -63,7 +63,7 @@ impl StorageConfig {
     ///
     /// # Errors
     ///
-    /// Returns `InvalidInput` for out-of-range or inconsistent bounds.
+    /// Returns `InvalidConfig` for out-of-range or inconsistent bounds.
     pub fn validate(&self) -> Result<(), StoreError> {
         let record = self.max_record_bytes.get();
         let transaction = self.max_transaction_bytes.get();
@@ -75,7 +75,7 @@ impl StorageConfig {
         if valid {
             Ok(())
         } else {
-            Err(StoreError::InvalidInput(InvalidInput::InvalidRevision))
+            Err(StoreError::InvalidConfig)
         }
     }
 }
@@ -118,18 +118,17 @@ pub fn read_config(plugin_directory: &Path) -> Result<PluginConfig, StoreError> 
     let path = plugin_directory.join("config.toml");
     let text = std::fs::read_to_string(&path)
         .map_err(|error| backend_failure(StorageOperation::Read, error))?;
-    let wire: PluginConfigWire = toml::from_str(&text)
-        .map_err(|_| StoreError::InvalidInput(InvalidInput::InvalidRevision))?;
+    let wire: PluginConfigWire = toml::from_str(&text).map_err(|_| StoreError::InvalidConfig)?;
     let storage = StorageConfig {
         backend: StorageBackend::Jsonl,
         max_record_bytes: NonZeroUsize::new(wire.storage.max_record_bytes as usize)
-            .ok_or(StoreError::InvalidInput(InvalidInput::InvalidRevision))?,
+            .ok_or(StoreError::InvalidConfig)?,
         max_transaction_bytes: NonZeroUsize::new(
             usize::try_from(wire.storage.max_transaction_bytes.get()).unwrap_or(usize::MAX),
         )
-        .ok_or(StoreError::InvalidInput(InvalidInput::InvalidRevision))?,
+        .ok_or(StoreError::InvalidConfig)?,
         max_segment_records: NonZeroU64::new(wire.storage.max_segment_records.get())
-            .ok_or(StoreError::InvalidInput(InvalidInput::InvalidRevision))?,
+            .ok_or(StoreError::InvalidConfig)?,
     };
     storage.validate()?;
     Ok(PluginConfig { storage })
@@ -151,8 +150,7 @@ pub fn initialize_config(plugin_directory: &Path) -> Result<(), StoreError> {
             max_segment_records: nonzero_u64(1_000_000),
         },
     };
-    let text = toml::to_string(&wire)
-        .map_err(|_| StoreError::InvalidInput(InvalidInput::InvalidRevision))?;
+    let text = toml::to_string(&wire).map_err(|_| StoreError::InvalidConfig)?;
     let path = plugin_directory.join("config.toml");
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
