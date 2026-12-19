@@ -10,7 +10,7 @@ fn compact_request_identity_and_ordinals_survive_the_byte_boundary()
     let session = SessionId::new("test-session")?;
     let parent = [0x91; 32];
     let mut child = child_keys(parent, session.clone(), 4);
-    let model: ModelRef = "test/native".parse()?;
+    let model = ModelRef::new("test".parse()?, "native".parse()?);
     let mut text = TextPart::new("escaped: \n\t\"\\\u{1}, Unicode: 🪶");
     text.continuity = Some(ContinuityToken::new(
         WireFamily::new("test.wire")?,
