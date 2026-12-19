@@ -37,6 +37,14 @@ Removing even the opaque identity would require a native request builder on
 the bound inference capability, not a second request type in the extension.
 The historical results above were not rerun for this extraction.
 
+The current application operation is `north.agent.run` version `2.0.0`. Its
+reply contains the answer, tool count and parent/child RAEP execution IDs.
+These IDs correlate with North executions; the reply does not duplicate
+lifecycle state or expose provider continuity data. North and RAEP remain
+the sources of lifecycle evidence. The offline supervised loop fixture
+verifies native continuity across inference requests without exposing it
+in a remote response.
+
 ## Reproduce
 
 The optional [Savant smoke workspace](../fixtures/savant) is outside the
@@ -52,7 +60,7 @@ python3 -B fixtures/savant/smoke_subq.py --north path/to/north --host fixtures/s
 The script makes only one RAEP invocation, does not retry failed work, limits
 each model request and uses one local calculator. It redacts credentials,
 does not preserve model payloads, and prints the tool count and execution
-evidence. CI does not call Savant.
+identities, not lifecycle or provider continuity evidence. CI does not call Savant.
 
 ## Reuse and remaining limits
 

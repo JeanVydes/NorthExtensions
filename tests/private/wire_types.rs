@@ -1,4 +1,5 @@
-use super::Task;
+use super::{AgentReply, Task};
+use raep_types::ExecutionId;
 
 #[test]
 fn invocation_cannot_supply_a_binding_or_replay_policy() {
@@ -11,4 +12,19 @@ fn invocation_cannot_supply_a_binding_or_replay_policy() {
     ] {
         assert!(serde_json::from_str::<Task>(input).is_err());
     }
+}
+
+#[test]
+fn reply_has_only_the_application_answer_and_raep_ids() -> Result<(), Box<dyn std::error::Error>> {
+    let reply = AgentReply {
+        text: "42".into(),
+        parent_execution_id: ExecutionId::new("parent")?,
+        child_execution_ids: vec![ExecutionId::new("child")?],
+        tool_calls: 1,
+    };
+    assert_eq!(
+        serde_json::to_string(&reply)?,
+        r#"{"text":"42","parent_execution_id":"parent","child_execution_ids":["child"],"tool_calls":1}"#
+    );
+    Ok(())
 }

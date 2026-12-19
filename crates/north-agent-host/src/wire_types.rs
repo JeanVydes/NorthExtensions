@@ -1,10 +1,11 @@
-//! Concrete RAEP request, result, and content-free lifecycle projection.
+//! Application request and result transported by RAEP.
 #![expect(
     clippy::disallowed_macros,
     clippy::disallowed_types,
     clippy::disallowed_methods,
     reason = "Schemars generates JSON Schema for concrete wire types"
 )]
+use raep_types::ExecutionId;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -17,17 +18,9 @@ pub(super) struct Task {
 #[derive(Serialize, JsonSchema)]
 pub(super) struct AgentReply {
     pub(super) text: String,
-    pub(super) parent: Lifecycle,
-    pub(super) children: Vec<Lifecycle>,
+    pub(super) parent_execution_id: ExecutionId,
+    pub(super) child_execution_ids: Vec<ExecutionId>,
     pub(super) tool_calls: u8,
-}
-
-#[derive(Serialize, JsonSchema)]
-pub(super) struct Lifecycle {
-    pub(super) execution: String,
-    pub(super) started: bool,
-    pub(super) terminal: &'static str,
-    pub(super) continuity_events: u32,
 }
 
 #[cfg(test)]

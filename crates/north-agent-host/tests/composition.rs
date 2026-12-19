@@ -58,7 +58,7 @@ async fn authorized_binding_is_the_only_model_and_continuity_source() -> Check {
     assert!(std::ptr::eq(binding.continuity(), continuity.as_ref(),));
     let id = OperationContractId {
         name: ExtensionName::new("north.agent.run")?,
-        version: ContractVersion::new("1.0.0")?,
+        version: ContractVersion::new("2.0.0")?,
     };
     assert!(permits(&ScopeCheck {
         scope: Scope::Standard(StandardScope::Discover),

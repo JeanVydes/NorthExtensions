@@ -33,13 +33,10 @@ def wait_for_listener(process, port):
     raise SystemExit("The host did not become ready.")
 
 
-def assert_completed(lifecycle):
-    if lifecycle.get("started") is not True or lifecycle.get("terminal") != "completed":
-        raise SystemExit("Missing a committed start or completed execution.")
-    execution = lifecycle.get("execution")
-    if not isinstance(execution, str) or not execution:
+def execution_id(value):
+    if not isinstance(value, str) or not value:
         raise SystemExit("Missing execution identity.")
-    return execution
+    return value
 
 
 def main():
@@ -107,7 +104,7 @@ def main():
                                 "Only after reading them, use multiply with the returned left and right values. "
                                 "Return only the exact integer from multiply, with no separators.")
             invocation = subprocess.run(
-                base + ["invoke"] + route + ["north.agent.run", "1.0.0", json.dumps(task)],
+                base + ["invoke"] + route + ["north.agent.run", "2.0.0", json.dumps(task)],
                 env=cli_env, capture_output=True, text=True, timeout=150, check=False
             )
             if invocation.returncode != 0:
@@ -123,16 +120,17 @@ def main():
                 result = json.loads(invocation.stdout)
             except json.JSONDecodeError:
                 raise SystemExit("The CLI did not return one typed JSON reply.") from None
+            if set(result) != {"text", "parent_execution_id", "child_execution_ids", "tool_calls"}:
+                raise SystemExit("The reply does not have the typed 2.0.0 application shape.")
             if result.get("tool_calls") != expected_calls or result.get("text", "").strip() != expected:
                 raise SystemExit("Missing the exact result of the expected authorized tool calls.")
-            children = result.get("children", [])
-            if len(children) != expected_turns:
+            children = result.get("child_execution_ids", [])
+            if not isinstance(children, list) or len(children) != expected_turns:
                 raise SystemExit("Unexpected observed inference count.")
-            identities = [assert_completed(result["parent"]), *(assert_completed(c) for c in children)]
+            parent = execution_id(result.get("parent_execution_id"))
+            identities = [parent, *(execution_id(child) for child in children)]
             if len(set(identities)) != len(identities):
                 raise SystemExit("Parent and children must have distinct identities.")
-            if children[0].get("continuity_events", 0) < 1:
-                raise SystemExit("The first native SDK result contained no observed continuity.")
             print(json.dumps({
                 "model": "subq-savant-1.4",
                 "raep_invocations": 1,
@@ -140,8 +138,8 @@ def main():
                 "tool_calls": result["tool_calls"],
                 "tool_profile": profile,
                 "result": result["text"].strip(),
-                "parent": result["parent"],
-                "children": children,
+                "parent_execution_id": parent,
+                "child_execution_ids": children,
             }, sort_keys=True))
         finally:
             host.send_signal(signal.SIGINT)
