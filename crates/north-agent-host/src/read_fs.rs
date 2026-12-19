@@ -11,6 +11,8 @@ use norte_core::{Error, Result};
 use norte_tools::files::{FileKind, FileSystem};
 use rustix::fs::{self, FileType, Mode, OFlags, ResolveFlags};
 
+// Match the single behavior lane of this host, across all bindings of a root.
+const MAX_READ_WORKERS: usize = 1;
 const MAX_BYTES: usize = 256 * 1024;
 const MAX_PATH_BYTES: usize = 4096;
 
@@ -20,6 +22,7 @@ pub struct Root(Arc<Directory>);
 struct Directory {
     root: OwnedFd,
     proc_fds: OwnedFd,
+    workers: Arc<tokio::sync::Semaphore>,
 }
 
 impl Root {
@@ -62,7 +65,11 @@ impl Root {
                 "unsupported read filesystem".to_owned(),
             ));
         }
-        Ok(Self(Arc::new(Directory { root, proc_fds })))
+        Ok(Self(Arc::new(Directory {
+            root,
+            proc_fds,
+            workers: Arc::new(tokio::sync::Semaphore::new(MAX_READ_WORKERS)),
+        })))
     }
 
     /// Bind to the current execution's cancellation and read grant.
@@ -169,12 +176,23 @@ impl FileSystem for ScopedRead {
         if path.as_os_str().len() > MAX_PATH_BYTES {
             return Err(Error::InvalidInput("read path too long".to_owned()));
         }
+        let permit = Arc::clone(&self.root.workers)
+            .try_acquire_owned()
+            .map_err(|_| Error::LimitExceeded {
+                what: "concurrent read workers".to_owned(),
+                limit: MAX_READ_WORKERS,
+            })?;
         let path = path.to_owned();
         let allowed = Arc::clone(&self.allowed);
         let root = Arc::clone(&self.root);
-        let bytes = tokio::task::spawn_blocking(move || root.read(&path, max_bytes, &*allowed))
-            .await
-            .map_err(|error| Error::Io(std::io::Error::other(error)))??;
+        let bytes = tokio::task::spawn_blocking(move || {
+            // Dropping the waiter cannot stop a queued or running blocking read.
+            // The worker owns capacity until it exits, not until the await ends.
+            let _permit = permit;
+            root.read(&path, max_bytes, &*allowed)
+        })
+        .await
+        .map_err(|error| Error::Io(std::io::Error::other(error)))??;
         check(&*self.allowed)?;
         Ok(bytes)
     }
@@ -200,101 +218,10 @@ fn check(allowed: &dyn Fn() -> bool) -> Result<()> {
     if allowed() { Ok(()) } else { Err(denied()) }
 }
 
+#[cfg(all(test, target_os = "linux"))]
+#[path = "../../../tests/private/read_fs/race.rs"]
+mod tests;
+
 fn io(error: rustix::io::Errno) -> Error {
     Error::Io(error.into())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::os::unix::fs::symlink;
-    use std::sync::atomic::{AtomicBool, Ordering};
-
-    #[tokio::test]
-    async fn bounded_and_revocable() -> Result<()> {
-        assert!(Root::open(Path::new("/")).is_err());
-        assert!(Root::open(Path::new("/tmp/..")).is_err());
-        let directory = tempfile::tempdir().map_err(Error::Io)?;
-        std::fs::write(directory.path().join("inside"), b"hello").map_err(Error::Io)?;
-        let grant = Arc::new(AtomicBool::new(true));
-        let bound = Arc::clone(&grant);
-        let files = Root::open(directory.path())?.bind(move || bound.load(Ordering::Acquire));
-        assert_eq!(files.read(Path::new("inside"), 5).await?, b"hello");
-        assert!(matches!(
-            files.read(Path::new("inside"), 4).await,
-            Err(Error::LimitExceeded { .. })
-        ));
-        assert!(files.write(Path::new("inside"), b"no").await.is_err());
-        assert!(files.create(Path::new("new"), b"no").await.is_err());
-        grant.store(false, Ordering::Release);
-        assert!(files.read(Path::new("inside"), 5).await.is_err());
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn rejects_escape_and_special_files() -> Result<()> {
-        let directory = tempfile::tempdir().map_err(Error::Io)?;
-        let outside = tempfile::tempdir().map_err(Error::Io)?;
-        std::fs::write(outside.path().join("private"), b"outside").map_err(Error::Io)?;
-        symlink(outside.path(), directory.path().join("link-dir")).map_err(Error::Io)?;
-        symlink(
-            outside.path().join("private"),
-            directory.path().join("link-file"),
-        )
-        .map_err(Error::Io)?;
-        fs::mknodat(
-            fs::CWD,
-            directory.path().join("fifo"),
-            FileType::Fifo,
-            Mode::RUSR,
-            0,
-        )
-        .map_err(io)?;
-        std::fs::hard_link(
-            outside.path().join("private"),
-            directory.path().join("hard"),
-        )
-        .map_err(Error::Io)?;
-        let files = Root::open(directory.path())?.bind(|| true);
-        for path in [
-            "../private",
-            "link-dir/private",
-            "link-file",
-            "fifo",
-            "hard",
-            ".",
-            "/etc/passwd",
-        ] {
-            assert!(files.read(Path::new(path), 50).await.is_err(), "{path}");
-        }
-        Ok(())
-    }
-}
-
-#[cfg(test)]
-mod race {
-    use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    #[test]
-    fn replacing_name_after_pin_cannot_redirect_read() -> Result<()> {
-        let directory = tempfile::tempdir().map_err(Error::Io)?;
-        let outside = tempfile::tempdir().map_err(Error::Io)?;
-        let target = directory.path().join("inside");
-        let replacement = outside.path().join("private");
-        std::fs::write(&target, b"inside").map_err(Error::Io)?;
-        std::fs::write(&replacement, b"outside").map_err(Error::Io)?;
-        let checks = AtomicUsize::new(0);
-        let root = Root::open(directory.path())?;
-        let read = root.0.read(Path::new("inside"), 16, &|| {
-            if checks.fetch_add(1, Ordering::Relaxed) == 1 {
-                std::fs::rename(&target, directory.path().join("renamed"))
-                    .expect("rename pinned file");
-                std::os::unix::fs::symlink(&replacement, &target).expect("replace name");
-            }
-            true
-        })?;
-        assert_eq!(read, b"inside");
-        Ok(())
-    }
 }

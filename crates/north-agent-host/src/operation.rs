@@ -16,7 +16,7 @@ use raep_types::{
 };
 use schemars::generate::SchemaSettings;
 
-use super::identity::{child_keys, digest, intent};
+use super::identity::{child_keys, digest, intent, turn_fingerprint};
 use super::wire_types::{AgentReply, Task};
 use std::error::Error;
 use tokio_util::sync::CancellationToken;
@@ -144,30 +144,22 @@ impl<S: Store + Send + Sync + 'static> AgentOperation<S> {
             session.as_str().as_bytes(),
             ctx.invocation().as_str().as_bytes(),
         ]);
+        let budget = self.host.budget;
         let instructions = self.host.instructions.clone();
         let request = intent(
             session.clone(),
             &parent_key,
-            digest(&[
-                b"north-ext/turn-fingerprint/v2",
-                instructions
-                    .as_ref()
-                    .map_or("", north_agent_loop::Instructions::as_str)
-                    .as_bytes(),
+            turn_fingerprint(
+                &self.host.binding,
                 ctx.fingerprint().as_bytes(),
-            ]),
+                instructions.as_ref(),
+                budget,
+            ),
         )
         .map_err(|_| RuntimeError::InvalidIdentifier)?;
-        let request = self
-            .host
-            .binding
-            .commitment(&request)
-            .map_err(|_| RuntimeError::InvalidIdentifier)?;
-        let budget = self.host.budget;
         let mut child = child_keys(parent_key, session.clone(), budget.inferences());
         let sdk_session = session.as_str().parse::<norte_core::SessionId>().ok();
         let binding = self.host.binding.clone();
-        let continuity = self.host.continuity.clone();
         let tools = self.host.tools.clone();
         let revoked = self.host.grants.inference.clone();
         let (receipt, output) = admit_behavior(
@@ -176,6 +168,7 @@ impl<S: Store + Send + Sync + 'static> AgentOperation<S> {
             request,
             move |_, stopped, scope| {
                 let model = binding.reference().clone();
+                let continuity_binding = binding.clone();
                 let mut inference = scope.inference(revoked, move |generation| {
                     Ok((child(generation)?, binding.clone()))
                 });
@@ -198,7 +191,7 @@ impl<S: Store + Send + Sync + 'static> AgentOperation<S> {
                         result = north_agent_loop::run(
                             (&task, instructions.as_ref()),
                             &model,
-                            continuity.as_ref(),
+                            continuity_binding.continuity(),
                             &mut inference,
                             (&registry, disclose),
                             &context,
@@ -261,14 +254,6 @@ fn failure(message: &str) -> RuntimeError {
     }
 }
 
-#[test]
-fn execution_id_crosses_the_wire_only_after_raep_validation() -> Result<(), Box<dyn Error>> {
-    let local = ExecutionId::new("execution")?;
-    assert_eq!(wire_execution_id(&local)?.as_str(), local.as_str());
-    let local_only = ExecutionId::new("x".repeat(129))?;
-    assert!(matches!(
-        wire_execution_id(&local_only),
-        Err(RuntimeError::InvalidIdentifier)
-    ));
-    Ok(())
-}
+#[cfg(test)]
+#[path = "../../../tests/private/operation.rs"]
+mod tests;

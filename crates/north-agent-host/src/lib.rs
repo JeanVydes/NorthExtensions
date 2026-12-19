@@ -6,7 +6,6 @@ mod read_fs;
 mod tools;
 mod wire_types;
 
-use norte_core::ContinuityAdapter;
 use north_agent_loop::{Budget, Instructions};
 use north_runtime::{
     Owner, Store,
@@ -14,7 +13,7 @@ use north_runtime::{
 };
 use raep_ports::ScopeCheck;
 use raep_server::OperationRegistry;
-use std::{error::Error, ffi::OsString, sync::Arc};
+use std::{error::Error, ffi::OsString};
 use tokio_util::sync::CancellationToken;
 
 /// Independent grants for the operation, inference and local tools.
@@ -28,6 +27,18 @@ pub struct Grants {
 }
 
 impl Grants {
+    /// Whether invocation was revoked.
+    #[must_use]
+    pub fn invocation_is_cancelled(&self) -> bool {
+        self.invoke.is_cancelled()
+    }
+
+    /// Whether inference and result disclosure were revoked.
+    #[must_use]
+    pub fn inference_is_cancelled(&self) -> bool {
+        self.inference.is_cancelled()
+    }
+
     /// Revoke discovery and invocation without revoking admitted capabilities.
     pub fn revoke_invocation(&self) {
         self.invoke.cancel();
@@ -77,7 +88,6 @@ pub struct Settings {
 
 struct Composition {
     binding: BoundModel,
-    continuity: Arc<dyn ContinuityAdapter>,
     owner: Owner,
     grants: Grants,
     budget: Budget,
@@ -97,7 +107,6 @@ struct Composition {
 pub fn compose<S: Store + Send + Sync + 'static>(
     runtime: &Supervisor<S>,
     binding: BoundModel,
-    continuity: Arc<dyn ContinuityAdapter>,
     settings: Settings,
 ) -> Result<
     (
@@ -112,7 +121,6 @@ pub fn compose<S: Store + Send + Sync + 'static>(
         runtime,
         Composition {
             binding,
-            continuity,
             owner: settings.owner,
             grants: settings.grants,
             budget: settings.budget,
@@ -120,32 +128,4 @@ pub fn compose<S: Store + Send + Sync + 'static>(
             tools,
         },
     )
-}
-
-#[test]
-fn revocation_reaches_delivered_grants_without_cross_cancelling() {
-    let host = Grants::default();
-    let delivered = host.clone();
-
-    host.revoke_calculator();
-    assert!(delivered.calculator.is_cancelled());
-    assert!(!delivered.invoke.is_cancelled());
-    assert!(!delivered.inference.is_cancelled());
-    #[cfg(target_os = "linux")]
-    assert!(!delivered.read.is_cancelled());
-
-    host.revoke_invocation();
-    assert!(delivered.invoke.is_cancelled());
-    assert!(!delivered.inference.is_cancelled());
-    #[cfg(target_os = "linux")]
-    assert!(!delivered.read.is_cancelled());
-
-    host.revoke_inference();
-    assert!(delivered.inference.is_cancelled());
-    #[cfg(target_os = "linux")]
-    {
-        assert!(!delivered.read.is_cancelled());
-        host.revoke_read();
-        assert!(delivered.read.is_cancelled());
-    }
 }

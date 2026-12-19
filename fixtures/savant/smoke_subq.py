@@ -120,6 +120,8 @@ def main():
                 result = json.loads(invocation.stdout)
             except json.JSONDecodeError:
                 raise SystemExit("The CLI did not return one typed JSON reply.") from None
+            if set(result) != {"text", "parent_execution_id", "child_execution_ids", "tool_calls"}:
+                raise SystemExit("The reply does not have the typed 2.0.0 application shape.")
             if result.get("tool_calls") != expected_calls or result.get("text", "").strip() != expected:
                 raise SystemExit("Missing the exact result of the expected authorized tool calls.")
             children = result.get("child_execution_ids", [])

@@ -4,7 +4,10 @@
 //! The host selects the model and grants access; this crate owns only the
 //! request sequence. North owns admission, deadlines and child settlement.
 
+mod context;
 mod disclosure;
+
+pub use context::Budget;
 
 use norte_core::{
     Accumulated, ContinuityAdapter, FinishReason, Message, ModelRef, ModelRequest, Part,
@@ -75,27 +78,9 @@ pub enum LoopError<E> {
     /// The provider adapter refused to replay this history.
     #[error("model continuity rejected")]
     Continuity,
-}
-
-/// Per-task ceilings; every tool round must leave room for another inference.
-#[derive(Clone, Copy, Debug)]
-pub struct Budget {
-    inferences: u8,
-    calls: u8,
-}
-
-impl Budget {
-    /// Accept 1–16 inferences and 0–32 tool calls.
-    #[must_use]
-    pub fn new(inferences: u8, calls: u8) -> Option<Self> {
-        ((1..=16).contains(&inferences) && calls <= 32).then_some(Self { inferences, calls })
-    }
-
-    /// The same ceiling can bound the host's child admission keys.
-    #[must_use]
-    pub fn inferences(self) -> u8 {
-        self.inferences
-    }
+    /// The visible tool text cannot fit with the authorized reductions.
+    #[error("tool text does not fit the context projection budget")]
+    ContextLimit,
 }
 
 /// Run an admitted behavior with the host's SDK tools. Each executor must
@@ -141,7 +126,12 @@ pub async fn run<S: Store + Send + Sync + 'static>(
         if context.is_cancelled() {
             return Err(LoopError::Cancelled);
         }
-        let mut next = request(model, replay(model, continuity, &history)?);
+        let mut projection = replay(model, continuity, &history)?;
+        if let Some(limit) = budget.visible_tool_text {
+            context::mask_old_text(&history, &mut projection, limit)
+                .ok_or(LoopError::ContextLimit)?;
+        }
+        let mut next = request(model, projection, budget);
         let available = usize::from(budget.calls).saturating_sub(seen.len());
         let allowed = step < budget.inferences && available > 0;
         if allowed {
@@ -203,9 +193,9 @@ pub async fn run<S: Store + Send + Sync + 'static>(
     Err(LoopError::Limit)
 }
 
-fn request(model: &ModelRef, messages: Vec<Message>) -> ModelRequest {
+fn request(model: &ModelRef, messages: Vec<Message>, budget: Budget) -> ModelRequest {
     let mut request = ModelRequest::new(model.clone(), messages);
-    request.params.max_output_tokens = Some(2048);
+    request.params.max_output_tokens = budget.output_tokens().map(std::num::NonZeroU64::get);
     request.limits = StreamLimits {
         max_part_bytes: 32 * 1024,
         max_total_bytes: 64 * 1024,

@@ -1,9 +1,9 @@
 //! One explicitly configured `SubQ` binding for the real provider checkpoint.
 use norte::{
-    GenerationCapabilities, GenerationSupport, Modality, Model, ModelId, ProviderId,
-    StreamingGranularity, SupportedParam, ToolKind, WireFamily,
+    GenerationCapabilities, GenerationSupport, Modality, ModelId, ProviderId, StreamingGranularity,
+    SupportedParam, ToolKind,
     http::{AuthScheme, Endpoint, HttpClient, ServiceBinding, TransportPolicy, VendorProfile},
-    openai::{OpenAiContinuity, OpenAiResponses, WIRE_RESPONSES},
+    openai::{OpenAiResponses, WIRE_RESPONSES},
 };
 use sha2::{Digest, Sha256};
 use std::{error::Error, sync::Arc};
@@ -67,12 +67,4 @@ pub(super) fn open(key: String) -> Result<OpenAiResponses, Box<dyn Error>> {
         .map_err(|_| "Norte rejected the configured capabilities")?;
     OpenAiResponses::new(binding, capabilities)
         .map_err(|_| "Norte rejected the SubQ Responses binding".into())
-}
-
-pub(super) fn continuity(model: &OpenAiResponses) -> norte::Result<OpenAiContinuity> {
-    // This fixed fixture profile uses no wire quirks.
-    Ok(OpenAiContinuity::new(
-        WireFamily::new(WIRE_RESPONSES)?,
-        model.reference().clone(),
-    ))
 }

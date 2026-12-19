@@ -2,7 +2,7 @@
 
 Use English for source, comments, diagnostics, guides, commits and PRs. Keep this workspace independent; North, Norte SDK and RAEP never depend on it. Extensions consume only ordinary public APIs, without privileged identities, private imports, special protocol routes or ambient authority. Do not edit frozen Norte Code or the frozen North evidence PRs #43 and #45.
 
-Separate application decisions from lifecycle. Extension behavior chooses inference inputs, continuation and tools. North preserves admission, receipts, cancellation, observation and settlement; Norte SDK owns native model types and continuity; RAEP owns wire dispatch. Use capability-specific typed interfaces with current grants checked at use. No universal context, invocation trait, registry, additional supervisor, loader, workflows, global event bus, or policy engine. Do not create a crate for a concept without an actual dependency boundary. Keep the first calculator deterministic, bounded and free of shell, filesystem and network access.
+Separate application decisions from lifecycle. Extension behavior chooses inference inputs, continuation and tools. North preserves admission, receipts, cancellation, observation and settlement; Norte SDK owns native model types and continuity; RAEP owns wire dispatch. Use capability-specific typed interfaces with current grants checked at use. No universal context, invocation trait, registry, additional supervisor, loader, workflows, global event bus, or policy engine. Do not create a crate for a concept without an actual dependency boundary.
 
 Use Rust 1.94 MSRV, validated newtypes and typed errors. No unsafe Rust, unbounded inputs, unchecked access, arbitrary task detachment or held locks over external awaits. No dynamic JSON in the domain; only the existing wire/SDK adapter may serialize representations required by upstream. Pin reviewed Git revisions and exact registry versions where provenance matters. Review lockfile changes and all build/dev/feature/kind edges. Keep the baseline strict lints, source bounds and cargo-deny checks. Never add a relaxed feature set or local patch to hide a failure.
 
@@ -32,9 +32,22 @@ agent review and passing CI are required evidence, not substitutes for owner
 approval. Record the reviewed revision and the owner's actual decision; never
 infer approval from silence, previous automation or a green build.
 
-Keep a single source of truth. Inspect the existing Norte SDK, North and RAEP
-contracts before adding code. Reuse the upstream implementation by dependency;
-fix gaps at their owning boundary rather than copying it here. Share a single
+## Reuse existing implementations
+
+Before adding or changing a contract, mechanism, or adapter, inspect existing
+implementations in Norte SDK (native types, tools, and adapters), RAEP
+(identities, lifecycle, protocol, and recovery), ICR (provider knowledge),
+North (supervision, authority, and storage), NorthExtensions (composable
+behavior), and frozen Norte Code #39 at `5d6fb79a` (algorithms, security
+invariants, tests, and known limitations).
+
+In the PR, cite each applicable source by path or symbol and exact revision
+or released version. Record whether you reused, adapted, or rejected it and
+why. Briefly explain which sources do not apply. Reuse implementations by
+dependency when their semantics fit; fix missing guarantees at the owning
+boundary. Never modify a frozen reference.
+
+Keep a single source of truth. Share a single
 backend implementation per security role, not one per tool. Keep distinct
 grants, scopes and revocation checks at each effect. Production extensions
 must not contain demo behavior, sample tools, example settings or fixture

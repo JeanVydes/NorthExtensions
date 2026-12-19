@@ -14,4 +14,4 @@ wildcards = "deny"
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
-allow-git = ["https://github.com/JeanVydes/North", "https://github.com/JeanVydes/RAEP", "https://github.com/JeanVydes/ICR"]
+allow-git = ["https://github.com/JeanVydes/North", "https://github.com/JeanVydes/Norte", "https://github.com/JeanVydes/RAEP"]
