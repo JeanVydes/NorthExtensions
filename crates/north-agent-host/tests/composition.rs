@@ -47,7 +47,7 @@ async fn authorized_binding_is_the_only_model_and_continuity_source() -> Check {
     let settings = Settings {
         owner: owner.clone(),
         grants: grants.clone(),
-        budget: Budget::new(2, 1).ok_or("invalid budget")?,
+        budget: Budget::new(2, 1, None).ok_or("invalid budget")?,
         instructions: Instructions::new("Do not change the authorized model.".into()),
         read_root: None,
         calculator: None,

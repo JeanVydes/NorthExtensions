@@ -27,6 +27,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let budget = Budget::new(
         limit("NORTH_AGENT_MAX_INFERENCES", 2)?,
         limit("NORTH_AGENT_MAX_TOOL_CALLS", 1)?,
+        None,
     )
     .ok_or("agent limits must be 1–16 inferences and 0–32 tool calls")?;
     let instructions = operator_value("NORTH_AGENT_INSTRUCTIONS")
@@ -59,7 +60,26 @@ async fn main() -> Result<(), Box<dyn Error>> {
         model,
         binding,
         async move {
-            let _ = tokio::signal::ctrl_c().await;
+            let mut terminate =
+                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
+            let mut interrupt =
+                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt()).ok();
+            tokio::select! {
+                _ = async {
+                    if let Some(signal) = terminate.as_mut() {
+                        let _ = signal.recv().await;
+                    } else {
+                        std::future::pending::<()>().await;
+                    }
+                } => {}
+                _ = async {
+                    if let Some(signal) = interrupt.as_mut() {
+                        let _ = signal.recv().await;
+                    } else {
+                        std::future::pending::<()>().await;
+                    }
+                } => {}
+            }
             revoke.shutdown();
         },
         move |supervisor| north_agent_host::compose(supervisor, composed, composition),

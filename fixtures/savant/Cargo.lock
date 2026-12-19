@@ -1156,6 +1156,7 @@ dependencies = [
  "north-daemon",
  "north-runtime",
  "north-store-memory",
+ "rustix",
  "sha2",
  "tokio",
  "url",

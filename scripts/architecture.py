@@ -13,9 +13,9 @@ NORTH_REV = "9302fa6bebc90bbdb2a09f0476833db3b2091201"
 RAEP_REV = "5c42b87a85cf28968bc4d3cbe611d9690a373d70"
 
 
-def metadata(directory):
+def metadata(directory, mode=()):
     return json.loads(subprocess.check_output(
-        ["cargo", "metadata", "--locked", "--format-version", "1", "--all-features"],
+        ["cargo", "metadata", "--locked", "--format-version", "1", *mode],
         cwd=directory,
     ))
 
@@ -92,13 +92,14 @@ def production(info):
     if not {"norte-core", "norte-tools", "north-runtime"} <= direct:
         raise SystemExit("north-agent-host: missing neutral SDK/runtime dependencies")
 if __name__ == "__main__":
-    workspace = metadata(ROOT)
-    production(workspace)
-    fixture = metadata(FIXTURE)
+    identities = {}
+    for mode in ((), ("--all-features",), ("--no-default-features",)):
+        workspace = metadata(ROOT, mode)
+        production(workspace)
+        verify(workspace, identities, False)
+    fixture = metadata(FIXTURE, ("--all-features",))
     if Path(fixture["workspace_root"]) != FIXTURE:
         raise SystemExit("The integration fixture must be an independent workspace")
-    identities = {}
-    verify(workspace, identities, False)
     verify(fixture, identities, True)
     fixture_packages = {pkg["name"]: pkg for pkg in fixture["packages"]}
     savant = fixture_packages.get("north-savant-smoke")

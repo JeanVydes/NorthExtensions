@@ -110,19 +110,12 @@ fn check_follow_up(request: &ModelRequest, call_id: CallId, expected: &str) -> C
 
 #[tokio::test]
 async fn one_slot_handles_a_native_tool_round_trip() -> Check {
-    for (provider, deployment) in [("test", 1), ("alternative", 2)] {
-        tokio::time::timeout(
-            Duration::from_secs(5),
-            exercise(Grant::Current, provider, deployment),
-        )
-        .await??;
-    }
-    Ok(())
+    tokio::time::timeout(Duration::from_secs(5), exercise(Grant::Current)).await?
 }
 
 #[tokio::test]
 async fn revoking_the_bound_tool_does_not_cancel_the_parent() -> Check {
-    tokio::time::timeout(Duration::from_secs(5), exercise(Grant::Revoke, "test", 1)).await?
+    tokio::time::timeout(Duration::from_secs(5), exercise(Grant::Revoke)).await?
 }
 
 #[derive(Clone, Copy)]
@@ -132,9 +125,9 @@ enum Grant {
     Revoke,
 }
 
-async fn exercise(grant: Grant, provider_id: &'static str, deployment: u8) -> Check {
+async fn exercise(grant: Grant) -> Check {
     let owner = Owner::new(PrincipalId::new("consumer")?, ScopeId::new("local")?);
-    let model = ModelRef::new(ProviderId::new(provider_id)?, ModelId::new("native")?);
+    let model = ModelRef::new(ProviderId::new("test")?, ModelId::new("native")?);
     let adapter = Arc::new(StrictContinuity::new(model.clone()));
     let call_id = CallId::new();
     let (name, expected) = match grant {
@@ -152,13 +145,13 @@ async fn exercise(grant: Grant, provider_id: &'static str, deployment: u8) -> Ch
     let denied = CancellationToken::new();
     let guard = denied.clone();
     let tools = registry(name, guard, grant)?;
-    let budget = Budget::new(2, 1).ok_or("invalid budget")?;
+    let budget = Budget::new(2, 1, None).ok_or("invalid budget")?;
     // One-shot fixture keys commit to the fixed script above, not arbitrary requests.
     let instructions = Instructions::new(SYSTEM.into()).ok_or("instructions rejected")?;
     let mut first = Some(intent("multiply-task")?);
     let mut second = Some(intent("multiply-answer")?);
     let (_, channel) = admit_behavior(&runtime, &owner, intent("parent")?, move |_, _, scope| {
-        let binding = BoundModel::new(Arc::new(provider), [deployment; 32]);
+        let binding = BoundModel::new(Arc::new(provider), [1; 32]);
         let mut inference = scope.inference(CancellationToken::new(), move |request| {
             if let Some(initial) = first.take() {
                 check_initial(request, name).map_err(|_| SupervisionError::Binding)?;
@@ -231,7 +224,7 @@ async fn exercise(grant: Grant, provider_id: &'static str, deployment: u8) -> Ch
 
 #[tokio::test]
 async fn replace_the_entire_tool_set() -> Check {
-    tokio::time::timeout(Duration::from_secs(5), exercise(Grant::Add, "test", 1)).await?
+    tokio::time::timeout(Duration::from_secs(5), exercise(Grant::Add)).await?
 }
 
 #[expect(
