@@ -82,6 +82,7 @@ def production(info):
     forbidden = {
         "north-daemon",
         "north-store-memory",
+        "north-conversations-jsonl",
         "norte",
         "url",
     }
@@ -92,6 +93,51 @@ def production(info):
         )
     if not {"norte-core", "norte-tools", "north-runtime"} <= direct:
         raise SystemExit("north-agent-host: missing neutral SDK/runtime dependencies")
+    # Conversations boundaries: the domain crate is storage- and
+    # serialization-free; the JSONL backend talks only to the domain
+    # contract and neutral native message types. Neither may pull the
+    # runtime, daemon, stores, agent crates, RAEP, ICR, or inference
+    # clients/transports into the production graph.
+    by_name = {package["name"]: package for package in packages.values()}
+    for crate_name, extra_forbidden in {
+        "north-conversations": {
+            "north-conversations-jsonl", "serde", "serde_json", "toml",
+        },
+        "north-conversations-jsonl": {
+            "north-agent-host", "north-agent-loop",
+        },
+    }.items():
+        crate = by_name.get(crate_name)
+        if crate is None:
+            raise SystemExit(f"{crate_name}: workspace member missing")
+        direct_names = {
+            edge["name"]
+            for edge in crate["dependencies"]
+            if edge["kind"] is None or edge["kind"] == "build"
+        }
+        forbidden_names = {
+            name
+            for name in direct_names
+            if name in extra_forbidden
+            or name in {"north-runtime", "north-daemon", "icr"}
+            or name.startswith("north-store-")
+            or name.startswith("raep-")
+            or name.split("-")[0] == "norte"
+            and name not in NEUTRAL
+        }
+        if forbidden_names:
+            raise SystemExit(
+                f"{crate_name}: forbidden dependencies: "
+                + ", ".join(sorted(forbidden_names))
+            )
+    conversations = by_name["north-conversations"]
+    conversation_direct = {
+        edge["name"]
+        for edge in conversations["dependencies"]
+        if edge["kind"] is None
+    }
+    if "norte-core" not in conversation_direct:
+        raise SystemExit("north-conversations: missing norte-core dependency")
 if __name__ == "__main__":
     identities = {}
     for mode in ((), ("--all-features",), ("--no-default-features",)):
