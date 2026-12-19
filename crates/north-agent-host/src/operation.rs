@@ -1,12 +1,10 @@
 //! One explicit RAEP adapter. The extension receives no administrative handle.
-use norte::{Model, StreamEvent};
-use norte_core::ToolContext;
+use norte_core::{StreamEvent, ToolContext};
 use north_agent_loop::{Answer, LoopError};
 use north_runtime::{
-    Admission, Cursor, ExecutionId, Observation, Outcome, SessionId,
-    supervisor::{BoundModel, Supervisor, admit_behavior},
+    Admission, Cursor, ExecutionId, Observation, Outcome, SessionId, Store,
+    supervisor::{Supervisor, admit_behavior},
 };
-use north_store_memory::Memory;
 use raep_ports::{
     InvocationContext, OperationHandler, OperationSpec, RuntimeError, RuntimeFuture, ScopeCheck,
 };
@@ -27,19 +25,19 @@ const NAME: &str = "north.agent.run";
 
 use super::Composition;
 
-struct AgentOperation {
+struct AgentOperation<S: Store> {
     id: OperationContractId,
-    runtime: Supervisor<Memory>,
+    runtime: Supervisor<S>,
     host: Composition,
 }
 
-pub(super) fn compose(
-    runtime: &Supervisor<Memory>,
+pub(super) fn compose<S: Store + Send + Sync + 'static>(
+    runtime: &Supervisor<S>,
     host: Composition,
 ) -> Result<
     (
         OperationRegistry,
-        impl Fn(&ScopeCheck) -> bool + Send + Sync + 'static + use<>,
+        impl Fn(&ScopeCheck) -> bool + Send + Sync + 'static + use<S>,
     ),
     Box<dyn Error>,
 > {
@@ -65,7 +63,7 @@ pub(super) fn compose(
     }))
 }
 
-impl OperationSpec for AgentOperation {
+impl<S: Store + Send + Sync + 'static> OperationSpec for AgentOperation<S> {
     type Input = Task;
     type Output = AgentReply;
 
@@ -95,7 +93,7 @@ impl OperationSpec for AgentOperation {
     }
 }
 
-impl OperationHandler for AgentOperation {
+impl<S: Store + Send + Sync + 'static> OperationHandler for AgentOperation<S> {
     fn invoke<'a>(
         &'a self,
         context: &'a InvocationContext,
@@ -114,7 +112,7 @@ impl OperationHandler for AgentOperation {
     }
 }
 
-impl AgentOperation {
+impl<S: Store + Send + Sync + 'static> AgentOperation<S> {
     fn authorize(
         &self,
         context: &InvocationContext,
@@ -146,6 +144,7 @@ impl AgentOperation {
             session.as_str().as_bytes(),
             ctx.invocation().as_str().as_bytes(),
         ]);
+        let budget = self.host.budget;
         let instructions = self.host.instructions.clone();
         let request = intent(
             session.clone(),
@@ -154,23 +153,22 @@ impl AgentOperation {
                 &self.host.binding,
                 ctx.fingerprint().as_bytes(),
                 instructions.as_ref(),
-                self.host.budget,
+                budget,
             ),
         )
         .map_err(|_| RuntimeError::InvalidIdentifier)?;
-        let budget = self.host.budget;
         let mut child = child_keys(parent_key, session.clone(), budget.inferences());
         let sdk_session = session.as_str().parse::<norte_core::SessionId>().ok();
-        let model = self.host.model.clone();
+        let binding = self.host.binding.clone();
         let tools = self.host.tools.clone();
-        let deployment = self.host.binding;
         let revoked = self.host.grants.inference.clone();
         let (receipt, output) = admit_behavior(
             &self.runtime,
             &self.host.owner,
             request,
             move |_, stopped, scope| {
-                let binding = BoundModel::new(std::sync::Arc::new(model.clone()), deployment);
+                let model = binding.reference().clone();
+                let continuity_binding = binding.clone();
                 let mut inference = scope.inference(revoked, move |generation| {
                     Ok((child(generation)?, binding.clone()))
                 });
@@ -192,8 +190,8 @@ impl AgentOperation {
                         }
                         result = north_agent_loop::run(
                             (&task, instructions.as_ref()),
-                            model.reference(),
-                            model.continuity(),
+                            &model,
+                            continuity_binding.continuity(),
                             &mut inference,
                             (&registry, disclose),
                             &context,

@@ -1,0 +1,23 @@
+[workspace]
+
+[package]
+name = "north-savant-smoke"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+publish = false
+
+[dependencies]
+north-agent-host = { path = "../../crates/north-agent-host", version = "=0.1.0" }
+north-agent-loop = { path = "../../crates/north-agent-loop", version = "=0.1.0" }
+north-daemon = { git = "https://github.com/JeanVydes/North", rev = "9302fa6bebc90bbdb2a09f0476833db3b2091201", version = "=0.1.0" }
+north-runtime = { git = "https://github.com/JeanVydes/North", rev = "9302fa6bebc90bbdb2a09f0476833db3b2091201", version = "=0.1.0" }
+north-store-memory = { git = "https://github.com/JeanVydes/North", rev = "9302fa6bebc90bbdb2a09f0476833db3b2091201", version = "=0.1.0" }
+norte = { git = "https://github.com/JeanVydes/Norte", rev = "e9a9aebf177cfa7b9b7362bec2ae09851ef3a54d", version = "=0.1.0", default-features = false, features = ["openai"] }
+sha2 = "0.10"
+tokio = { version = "1", features = ["macros", "rt", "signal"] }
+url = "2"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+rustix = { version = "=1.1.6", features = ["process"] }
+tokio = { version = "1", features = ["io-util", "macros", "process", "rt", "signal", "time"] }

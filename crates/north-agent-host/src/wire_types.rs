@@ -29,3 +29,7 @@ pub(super) struct Lifecycle {
     pub(super) terminal: &'static str,
     pub(super) continuity_events: u32,
 }
+
+#[cfg(test)]
+#[path = "../../../tests/private/wire_types.rs"]
+mod tests;

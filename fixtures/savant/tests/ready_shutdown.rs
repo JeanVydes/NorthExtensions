@@ -1,5 +1,9 @@
-//! Start an idle host, then signal exactly that child upon its readiness line.
+//! Start the Savant fixture, then signal exactly that child after readiness.
 #![cfg(target_os = "linux")]
+#![expect(
+    clippy::disallowed_methods,
+    reason = "Cargo supplies the fixture binary path for the post-Ready process test"
+)]
 
 use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
 use std::{error::Error, net::SocketAddr, process::Stdio, time::Duration};
@@ -12,14 +16,11 @@ use tokio::{
 const DEADLINE: Duration = Duration::from_secs(10);
 
 async fn exit_after_ready(signal: Signal) -> Result<(), Box<dyn Error>> {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_north-agent-host"))
+    let mut child = Command::new(std::env::var("CARGO_BIN_EXE_north-savant-smoke")?)
         .env_clear()
         .env("NORTH_AGENT_LISTEN", "127.0.0.1:0")
         .env("NORTH_AGENT_BEARER", "synthetic-local-ingress-token-0000")
-        .env(
-            "NORTH_PROVIDER_SUBQ_KEY",
-            "synthetic-not-a-provider-credential",
-        )
+        .env("SUBQ_API_KEY", "synthetic-not-a-provider-credential")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())

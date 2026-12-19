@@ -9,7 +9,7 @@ fn compact_request_identity_and_ordinals_survive_the_byte_boundary()
 -> Result<(), Box<dyn std::error::Error>> {
     let session = SessionId::new("test-session")?;
     let parent = [0x91; 32];
-    let mut child = child_keys(parent, session.clone(), 4);
+    let mut child = child_keys::<std::convert::Infallible>(parent, session.clone(), 4);
     let model = ModelRef::new("test".parse()?, "native".parse()?);
     let mut text = TextPart::new("escaped: \n\t\"\\\u{1}, Unicode: 🪶");
     text.continuity = Some(ContinuityToken::new(
@@ -55,21 +55,26 @@ fn compact_request_identity_and_ordinals_survive_the_byte_boundary()
 }
 
 #[test]
-fn parent_commitment_distinguishes_each_effective_budget_field()
+fn parent_fingerprint_distinguishes_each_effective_budget_field()
 -> Result<(), Box<dyn std::error::Error>> {
+    use norte_testing::ScriptedModel;
     use north_agent_loop::Budget;
+    use north_runtime::supervisor::BoundModel;
     use std::num::{NonZeroU64, NonZeroUsize};
+    use std::sync::Arc;
 
     let cap = Some(NonZeroU64::try_from(73_u64)?);
     let make = |rounds, calls, output| Budget::new(rounds, calls, output).ok_or("budget");
     let base = make(3, 2, cap)?;
     let key = [1; 32];
     let session = SessionId::new("budget-session")?;
+    let model = ModelRef::new("test".parse()?, "native".parse()?);
+    let binding = BoundModel::new(Arc::new(ScriptedModel::new(model)), [2; 32]);
     let parent = |budget| {
         intent(
             session.clone(),
             &key,
-            turn_fingerprint(&[2; 32], b"invocation", None, budget),
+            turn_fingerprint(&binding, b"invocation", None, budget),
         )
     };
     let original = parent(base)?;

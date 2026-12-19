@@ -1,7 +1,8 @@
 //! Fingerprints bind exact SDK requests to an operation and child ordinal.
-use norte::ModelRequest;
+use norte_core::ModelRequest;
 use north_runtime::{
-    ExecutionId, Fingerprint, RequestKey, SessionId, Submission, supervisor::SupervisionError,
+    ExecutionId, Fingerprint, RequestKey, SessionId, Submission, supervisor::BoundModel,
+    supervisor::SupervisionError,
 };
 use sha2::{Digest, Sha256};
 
@@ -28,7 +29,7 @@ fn hex(value: &[u8; 32]) -> String {
 /// Both optional values are strictly positive when present. Byte lengths and
 /// integer widths are fixed across architectures. No credentials or raw results.
 pub(super) fn turn_fingerprint(
-    binding: &[u8; 32],
+    binding: &BoundModel,
     invocation: &[u8],
     instructions: Option<&north_agent_loop::Instructions>,
     budget: north_agent_loop::Budget,
@@ -42,7 +43,9 @@ pub(super) fn turn_fingerprint(
         instructions
             .map_or("", north_agent_loop::Instructions::as_str)
             .as_bytes(),
-        binding,
+        &binding.deployment(),
+        binding.reference().provider.as_str().as_bytes(),
+        binding.reference().model.as_str().as_bytes(),
         invocation,
         b"north-ext/loop-budget/v1",
         &[budget.inferences(), budget.calls()],
@@ -65,12 +68,11 @@ pub(super) fn intent(
     ))
 }
 
-pub(super) fn child_keys(
+pub(super) fn child_keys<E>(
     parent_key: [u8; 32],
     session: SessionId,
     limit: u8,
-) -> impl FnMut(&ModelRequest) -> Result<Submission, SupervisionError<std::convert::Infallible>> + Send
-{
+) -> impl FnMut(&ModelRequest) -> Result<Submission, SupervisionError<E>> + Send {
     let mut ordinal = 0_u8;
     move |request| {
         ordinal = ordinal
@@ -91,4 +93,5 @@ pub(super) fn child_keys(
 }
 
 #[cfg(test)]
+#[path = "../../../tests/private/identity.rs"]
 mod tests;

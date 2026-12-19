@@ -27,24 +27,26 @@ from [North #48](https://github.com/JeanVydes/North/pull/48). The original works
 pin `333538df4e8e1ade3e0a3ff74e65edea043b608f` additionally corrects two
 selectors in an existing metrics test; no runtime or CLI source changed.
 
-The current host uses North's single behavior admission path. Only a fresh
+The current adapter uses North's single behavior admission path. Only a fresh
 parent receives an inference grant. Every child submission pairs its native
-request fingerprint with the host-selected SDK model and non-secret
-deployment digest. This host uses one fixed Responses deployment per turn;
-it does not import history from other deployments. Change the deployment
-digest when the effective endpoint, wire or policy changes. A deployment
-digest is not a credential or an authorization grant.
+request fingerprint with a resolved SDK model and non-secret deployment
+commitment supplied by the external host. The extension uses the native model
+identity as opaque request data and delegates replay compatibility to the
+native continuity contract. It does not select a provider, wire or credential.
+Removing even the opaque identity would require a native request builder on
+the bound inference capability, not a second request type in the extension.
+The historical results above were not rerun for this extraction.
 
 ## Reproduce
 
-Build the North CLI at the workspace's exact North revision
-(`cargo build --locked -p north-cli`) and build this workspace
-(`cargo build --locked --workspace`). Supply a SubQ key through the local
-`NORTH_PROVIDER_SUBQ_KEY` process environment, not a committed configuration.
-Run:
+The optional [Savant smoke workspace](../fixtures/savant) is outside the
+production workspace. Build the North CLI at the fixture's exact North
+revision (`cargo build --locked -p north-cli`), build the fixture, and
+supply `SUBQ_API_KEY` privately in the environment before running:
 
 ```sh
-python3 -B scripts/smoke_subq.py --north path/to/north --host target/debug/north-agent-host
+cargo build --locked --manifest-path fixtures/savant/Cargo.toml
+python3 -B fixtures/savant/smoke_subq.py --north path/to/north --host fixtures/savant/target/debug/north-savant-smoke
 ```
 
 The script makes only one RAEP invocation, does not retry failed work, limits

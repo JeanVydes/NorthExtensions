@@ -1,11 +1,11 @@
 //! One explicitly configured `SubQ` binding for the real provider checkpoint.
-use super::identity::digest;
 use norte::{
     GenerationCapabilities, GenerationSupport, Modality, ModelId, ProviderId, StreamingGranularity,
     SupportedParam, ToolKind,
     http::{AuthScheme, Endpoint, HttpClient, ServiceBinding, TransportPolicy, VendorProfile},
     openai::{OpenAiResponses, WIRE_RESPONSES},
 };
+use sha2::{Digest, Sha256};
 use std::{error::Error, sync::Arc};
 use url::Url;
 
@@ -13,19 +13,21 @@ const PROVIDER: &str = "subq";
 const ROUTE: &str = "responses";
 const URL: &str = "https://api.subq.ai/v1";
 const MODEL: &str = "subq-savant-1.4";
-// This fixture host deliberately limits its declared adapter profile and its
-// own requests alike. This is not the provider's maximum or a runtime default.
-pub(super) const HOST_PROFILE_OUTPUT_TOKENS: u64 = 2048;
 
 pub(super) fn binding_fingerprint() -> [u8; 32] {
-    digest(&[
-        b"north-agent-host/deployment/no-retries/v1",
+    let mut hash = Sha256::new();
+    for field in [
+        b"north-agent-host/deployment/no-retries/v1".as_slice(),
         PROVIDER.as_bytes(),
         WIRE_RESPONSES.as_bytes(),
         URL.as_bytes(),
         ROUTE.as_bytes(),
         MODEL.as_bytes(),
-    ])
+    ] {
+        hash.update((field.len() as u128).to_be_bytes());
+        hash.update(field);
+    }
+    hash.finalize().into()
 }
 
 pub(super) fn open(key: String) -> Result<OpenAiResponses, Box<dyn Error>> {
@@ -60,7 +62,7 @@ pub(super) fn open(key: String) -> Result<OpenAiResponses, Box<dyn Error>> {
                 .supported(SupportedParam::MaxOutputTokens)
                 .build(),
         )
-        .max_output(HOST_PROFILE_OUTPUT_TOKENS)
+        .max_output(2048)
         .build()
         .map_err(|_| "Norte rejected the configured capabilities")?;
     OpenAiResponses::new(binding, capabilities)

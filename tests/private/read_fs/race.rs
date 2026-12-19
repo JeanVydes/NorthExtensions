@@ -1,5 +1,66 @@
 use super::*;
+use std::os::unix::fs::symlink;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+#[tokio::test]
+async fn bounded_and_revocable() -> Result<()> {
+    assert!(Root::open(Path::new("/")).is_err());
+    assert!(Root::open(Path::new("/tmp/..")).is_err());
+    let directory = tempfile::tempdir().map_err(Error::Io)?;
+    std::fs::write(directory.path().join("inside"), b"hello").map_err(Error::Io)?;
+    let grant = Arc::new(AtomicBool::new(true));
+    let bound = Arc::clone(&grant);
+    let files = Root::open(directory.path())?.bind(move || bound.load(Ordering::Acquire));
+    assert_eq!(files.read(Path::new("inside"), 5).await?, b"hello");
+    assert!(matches!(
+        files.read(Path::new("inside"), 4).await,
+        Err(Error::LimitExceeded { .. })
+    ));
+    assert!(files.write(Path::new("inside"), b"no").await.is_err());
+    assert!(files.create(Path::new("new"), b"no").await.is_err());
+    grant.store(false, Ordering::Release);
+    assert!(files.read(Path::new("inside"), 5).await.is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn rejects_escape_and_special_files() -> Result<()> {
+    let directory = tempfile::tempdir().map_err(Error::Io)?;
+    let outside = tempfile::tempdir().map_err(Error::Io)?;
+    std::fs::write(outside.path().join("private"), b"outside").map_err(Error::Io)?;
+    symlink(outside.path(), directory.path().join("link-dir")).map_err(Error::Io)?;
+    symlink(
+        outside.path().join("private"),
+        directory.path().join("link-file"),
+    )
+    .map_err(Error::Io)?;
+    fs::mknodat(
+        fs::CWD,
+        directory.path().join("fifo"),
+        FileType::Fifo,
+        Mode::RUSR,
+        0,
+    )
+    .map_err(io)?;
+    std::fs::hard_link(
+        outside.path().join("private"),
+        directory.path().join("hard"),
+    )
+    .map_err(Error::Io)?;
+    let files = Root::open(directory.path())?.bind(|| true);
+    for path in [
+        "../private",
+        "link-dir/private",
+        "link-file",
+        "fifo",
+        "hard",
+        ".",
+        "/etc/passwd",
+    ] {
+        assert!(files.read(Path::new(path), 50).await.is_err(), "{path}");
+    }
+    Ok(())
+}
 
 #[test]
 fn replacing_name_after_pin_cannot_redirect_read() -> Result<()> {
