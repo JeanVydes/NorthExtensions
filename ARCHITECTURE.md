@@ -12,3 +12,32 @@ NorthExtensions is a separate consumer workspace. The dependency direction is ex
 The first tool is signed integer multiplication with checked, typed input and an exact result. It has no external effects and checks an explicitly delivered capability at use. Revocation of a tool capability does not automatically cancel an execution. A read capability does not confer administration, and a remote client is not a host operator.
 
 Norte Code PR #39 is read-only evidence. Reuse its native replay-selection rules and adapt its bounded generation loop and tool-call ID correlation. Do not import its Service, scheduler, domain ledger, session facade or speculative Finish fallback. This workspace owns no universal agent, conversation, history, results or workflow service.
+
+## Binding and authority boundary
+
+An extension chooses the content of a turn, never the provider client. The
+trusted application resolves and authorizes a deployment per inference, using
+the SDK and applicable ICR evidence. An SDK model reference is an identity,
+not a credential, grant or permission to replay opaque history. The host is
+responsible for provenance when importing continuity or issuing another grant.
+North checks the effective binding, supervises effects and owns settlement.
+A behavior without inference needs no model. Tool authorization and revocation
+remain independent of inference grants, discovery and caller authentication.
+
+The Savant demonstration under `fixtures/savant` is an operator-run integration,
+not an installable extension, default behavior or production feature. Only
+trusted composition resolves a named API key or configures transport. A valid
+reference is not permission to read the environment. Do not pass credentials
+or unrestricted environment access through a capability.
+
+CI walks Cargo's resolved normal and build dependencies with all features
+and targets, checks SDK provenance including tests and the separate fixture,
+and lints resolved calls to credential and inference entry points. These
+checks prevent accidental coupling. They are not an isolation boundary for
+untrusted native code, build scripts or procedural macros. Review actual
+data flow, deployment commitments and grant checks independently.
+
+The published SDK's neutral `norte-tools` includes a browser dependency on
+`norte-http` (and thus `reqwest`) on native targets even for read-only use.
+Only those exact indirect edges are permitted. They grant no provider access;
+the extension must not construct network clients or infer from a raw model.

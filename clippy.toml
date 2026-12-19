@@ -6,9 +6,16 @@ disallowed-types = [
   { path = "serde_json::Map", reason = "Known fields belong to a concrete type" },
 ]
 disallowed-methods = [
+  { path = "norte_core::Model::stream", reason = "Use supervised North inference" },
+  { path = "std::env::var", reason = "Only trusted composition reads credentials" },
+  { path = "std::env::var_os", reason = "Only trusted composition reads credentials" },
+  { path = "std::env::vars", reason = "Do not enumerate ambient credentials" },
+  { path = "std::env::vars_os", reason = "Do not enumerate ambient credentials" },
   { path = "serde_json::from_value", reason = "Decode checked types at the owning boundary" },
   { path = "serde_json::to_value", reason = "Encode concrete wire types at the boundary" },
 ]
 disallowed-macros = [
+  { path = "std::env", reason = "No build-time credentials" },
+  { path = "std::option_env", reason = "No build-time credentials" },
   { path = "serde_json::json", reason = "Construct checked domain types or typed wire inputs" },
 ]

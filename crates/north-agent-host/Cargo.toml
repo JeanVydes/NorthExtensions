@@ -7,10 +7,7 @@ publish.workspace = true
 
 [dependencies]
 north-agent-loop = { path = "../north-agent-loop", version = "=0.1.0" }
-north-daemon.workspace = true
 north-runtime.workspace = true
-north-store-memory.workspace = true
-norte.workspace = true
 norte-core = { workspace = true, features = ["schema"] }
 norte-tools.workspace = true
 raep-ports.workspace = true
@@ -20,18 +17,20 @@ schemars.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 sha2.workspace = true
-tokio = { workspace = true, features = ["sync"] }
+tokio.workspace = true
 tokio-util.workspace = true
-url.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 async-trait = "0.1"
 rustix = { version = "=1.1.6", features = ["fs"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-rustix = { version = "=1.1.6", features = ["process"] }
 tempfile = "3"
-tokio = { workspace = true, features = ["io-util", "process"] }
+
+[dev-dependencies]
+north-store-memory = { git = "https://github.com/JeanVydes/North", rev = "9302fa6bebc90bbdb2a09f0476833db3b2091201", version = "=0.1.0" }
+norte-testing = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 
 [lints]
 workspace = true

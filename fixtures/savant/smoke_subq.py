@@ -53,15 +53,15 @@ def main():
                           help="read synthetic operands, then multiply them in the same run")
     args = parser.parse_args()
 
-    key = os.environ.get("NORTH_PROVIDER_SUBQ_KEY")
+    key = os.environ.get("SUBQ_API_KEY")
     if not key or not key.isascii() or any(c.isspace() or not c.isprintable() for c in key):
-        raise SystemExit("NORTH_PROVIDER_SUBQ_KEY must be supplied privately.")
+        raise SystemExit("SUBQ_API_KEY must be supplied privately.")
     token = secrets.token_urlsafe(32)
     port = loopback_port()
     base_env = {key: os.environ[key] for key in ("HOME", "PATH", "LANG", "LC_ALL")
                 if key in os.environ}
     host_env = dict(base_env, NORTH_AGENT_LISTEN=f"127.0.0.1:{port}",
-                    NORTH_AGENT_BEARER=token, NORTH_PROVIDER_SUBQ_KEY=key)
+                    NORTH_AGENT_BEARER=token, SUBQ_API_KEY=key)
     cli_env = dict(base_env, NORTH_SMOKE_BEARER=token)
     base = [args.north]
     route = ["--endpoint", f"http://127.0.0.1:{port}", "--token-env", "NORTH_SMOKE_BEARER"]
