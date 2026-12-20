@@ -44,12 +44,14 @@ impl ToolContribution {
                 kind: spec.kind,
             });
         }
-        Ok((
-            ToolId {
-                extension: extension.clone(),
-                name: spec.name.clone(),
-            },
-            spec,
-        ))
+        let id = ToolId {
+            extension: extension.clone(),
+            name: spec.name.clone(),
+        };
+        if spec.declaration.is_some() {
+            // A provider-side declaration is not a host-executable function.
+            return Err(ToolCompositionError::ProviderManagedDeclaration(id));
+        }
+        Ok((id, spec))
     }
 }

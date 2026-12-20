@@ -1,7 +1,7 @@
 //! The tool provider contract extensions implement and publish.
 
 use crate::contribution::ToolContribution;
-use crate::error::ToolProviderError;
+pub use crate::error::ToolProviderError;
 use north_extension_api::ServiceContract;
 
 /// Supplies the tools an extension currently offers.
