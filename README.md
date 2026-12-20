@@ -14,7 +14,9 @@ See [architecture](ARCHITECTURE.md) and [contributing](CONTRIBUTING.md). Neither
 
 The workspace also provides [Conversations](docs/conversations.md): independent,
 transactional JSONL conversation storage behind a public trait, with snapshots,
-fork/revert, and corruption isolation. It executes no agents or inferences.
+fork/revert, corruption isolation, and a native extension package that
+publishes the storage contract to other extensions. It executes no agents or
+inferences.
 
 See the [first live evidence and reproduction](docs/first-vertical.md).
 

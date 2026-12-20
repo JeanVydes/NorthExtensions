@@ -1,16 +1,23 @@
-//! Provider-neutral conversational history contract.
+//! Conversational history contract, JSONL backend and native extension.
 //!
 //! `ConversationStore` is the canonical API consumers use. This crate owns
 //! identities, metadata, records, commits, reads, mutations, writer waiting,
-//! and typed errors. It has no serialization or filesystem dependency.
+//! and typed errors. The JSONL backend is an optional implementation behind
+//! the `jsonl` feature; the native extension factory requires it.
 
 pub mod commit;
+#[cfg(feature = "jsonl")]
+pub mod config;
 pub mod error;
+#[cfg(feature = "jsonl")]
+pub mod extension;
 pub mod history;
 pub mod identity;
 pub mod metadata;
 pub mod mutation;
 pub mod record;
+pub mod service;
+pub mod storage;
 pub mod store;
 pub mod writer;
 
@@ -33,5 +40,12 @@ pub use mutation::{
     RenameConversation, RevertConversation, TransitionConversation,
 };
 pub use record::{ConversationItem, ConversationRecord};
+pub use service::contract::ConversationsContract;
+pub use service::writer::ConversationWriter;
 pub use store::ConversationStore;
 pub use writer::Wait;
+
+#[cfg(feature = "jsonl")]
+pub use config::{PluginConfig, StorageBackend, StorageConfig, initialize_config, read_config};
+#[cfg(feature = "jsonl")]
+pub use extension::extension;

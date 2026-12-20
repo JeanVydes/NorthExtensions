@@ -3,7 +3,6 @@ members = [
     "crates/north-agent-loop",
     "crates/north-agent-host",
     "crates/north-conversations",
-    "crates/north-conversations-jsonl",
 ]
 exclude = ["fixtures/savant"]
 resolver = "3"
@@ -15,15 +14,18 @@ rust-version = "1.94"
 publish = false
 
 [workspace.dependencies]
-north-runtime = { git = "https://github.com/JeanVydes/North", rev = "9302fa6bebc90bbdb2a09f0476833db3b2091201", version = "=0.1.0" }
-north-store-memory = { git = "https://github.com/JeanVydes/North", rev = "9302fa6bebc90bbdb2a09f0476833db3b2091201", version = "=0.1.0" }
+north-runtime = { git = "https://github.com/JeanVydes/North", rev = "b46d30da3a283b7fa012943e0ec3923bf0f443e0", version = "=0.1.0" }
+north-store-memory = { git = "https://github.com/JeanVydes/North", rev = "b46d30da3a283b7fa012943e0ec3923bf0f443e0", version = "=0.1.0" }
+north-extension-api = { git = "https://github.com/JeanVydes/North", rev = "b46d30da3a283b7fa012943e0ec3923bf0f443e0", version = "=0.1.0" }
 norte-core = { git = "https://github.com/JeanVydes/Norte", rev = "e9a9aebf177cfa7b9b7362bec2ae09851ef3a54d", version = "=0.1.0", default-features = false }
 norte-tools = { git = "https://github.com/JeanVydes/Norte", rev = "e9a9aebf177cfa7b9b7362bec2ae09851ef3a54d", version = "=0.1.0", default-features = false }
 norte-testing = { git = "https://github.com/JeanVydes/Norte", rev = "e9a9aebf177cfa7b9b7362bec2ae09851ef3a54d", version = "=0.1.0", default-features = false }
 raep-ports = { git = "https://github.com/JeanVydes/RAEP", rev = "5c42b87a85cf28968bc4d3cbe611d9690a373d70", version = "=0.2.0" }
 raep-server = { git = "https://github.com/JeanVydes/RAEP", rev = "5c42b87a85cf28968bc4d3cbe611d9690a373d70", version = "=0.2.0" }
 raep-types = { git = "https://github.com/JeanVydes/RAEP", rev = "5c42b87a85cf28968bc4d3cbe611d9690a373d70", version = "=0.2.0" }
+async-trait = "0.1"
 schemars = "1.1"
+semver = { version = "1", features = ["serde"] }
 serde = "1"
 serde_json = "1"
 sha2 = "0.10"
@@ -32,7 +34,7 @@ tokio = { version = "1", features = ["macros", "rt", "signal", "time"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 uuid = { version = "1", features = ["v7"] }
 jiff = "0.2"
-toml = "1"
+toml = "=1.1.8"
 tempfile = "3"
 
 [patch.crates-io]

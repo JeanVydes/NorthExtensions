@@ -1,0 +1,39 @@
+//! Fixture observer: proves both consumers share one service instance.
+
+use async_trait::async_trait;
+use example_conversations_handoff::{HandoffContract, HandoffService};
+use north_conversations::{ConversationStore, ConversationWriter, ConversationsContract};
+use north_extension_api::{Extension, ExtensionContext, ExtensionError};
+use std::sync::Arc;
+
+struct Observer {
+    store: Option<Arc<dyn ConversationStore<Writer = ConversationWriter>>>,
+}
+
+#[async_trait]
+impl Extension for Observer {
+    async fn initialize(&mut self, context: &mut ExtensionContext<'_>) -> Result<(), ExtensionError> {
+        let store = context.require::<ConversationsContract>()?;
+        let handoff = context.require::<HandoffContract>()?;
+        let handed = handoff.handoff();
+        let same = std::sync::Arc::ptr_eq(&store, &handed.store);
+        let directory = context.directory().root().to_path_buf();
+        std::fs::write(
+            directory.join("result.txt"),
+            if same { "same-instance\n" } else { "different-instance\n" },
+        )
+        .map_err(|_| ExtensionError::message("observer result write failed"))?;
+        self.store = Some(store);
+        Ok(())
+    }
+
+    async fn shutdown(&mut self) -> Result<(), ExtensionError> {
+        self.store = None;
+        Ok(())
+    }
+}
+
+/// Fixed conventional factory for this package.
+pub fn extension() -> Box<dyn Extension> {
+    Box::new(Observer { store: None })
+}

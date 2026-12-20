@@ -1,0 +1,125 @@
+//! Fixture consumer: creates or reopens one conversation through the
+//! injected Conversations service. Never opens the backend directly.
+
+use async_trait::async_trait;
+use north_conversations::{
+    ConversationId, ConversationName, ConversationStore, ConversationWriter, ConversationsContract,
+    CreateConversation, ItemId, NewMessage, OperationId, PageLimit, ReadRequest, Wait,
+};
+use example_conversations_handoff::{Handoff, HandoffContract, HandoffService};
+use north_extension_api::{Extension, ExtensionContext, ExtensionError};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+type Service = Arc<dyn ConversationStore<Writer = ConversationWriter>>;
+
+struct Consumer {
+    service: Option<Service>,
+    directory: Option<PathBuf>,
+    handoff: Option<Arc<HandoffValue>>,
+}
+
+struct HandoffValue {
+    store: Service,
+    conversation: ConversationId,
+}
+
+impl HandoffService for HandoffValue {
+    fn handoff(&self) -> Handoff {
+        Handoff {
+            store: self.store.clone(),
+            conversation: self.conversation,
+        }
+    }
+}
+
+fn run(store: &dyn ConversationStore<Writer = ConversationWriter>, dir: &Path) -> Result<String, String> {
+    let wait = Wait::new(Duration::from_secs(30));
+    let id_file = dir.join("conversation.id");
+    if let Ok(text) = std::fs::read_to_string(&id_file) {
+        let id: ConversationId = text
+            .trim()
+            .parse()
+            .map_err(|_| "stored conversation identity is invalid".to_owned())?;
+        let head = store
+            .head(id, &wait)
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| "stored conversation is absent".to_owned())?;
+        let page = store
+            .read(
+                ReadRequest {
+                    snapshot: head,
+                    after: None,
+                    limit: PageLimit::new(10).map_err(|error| error.to_string())?,
+                },
+                &wait,
+            )
+            .map_err(|error| error.to_string())?;
+        let first = page.entries.first().ok_or("stored conversation is empty")?;
+        return Ok(format!("restart-ok:{}\n", first.message.text()));
+    }
+    let id = ConversationId::generate();
+    store
+        .create(
+            CreateConversation {
+                id,
+                operation_id: OperationId::generate(),
+                name: ConversationName::new("composed").map_err(|error| error.to_string())?,
+                messages: vec![NewMessage {
+                    id: ItemId::generate(),
+                    message: norte_core::Message::user("persisted"),
+                }],
+            },
+            &wait,
+        )
+        .map_err(|error| error.to_string())?;
+    std::fs::write(&id_file, id.to_string())
+        .map_err(|error| format!("conversation identity write failed: {error}"))?;
+    Ok("created\n".to_owned())
+}
+
+#[async_trait]
+impl Extension for Consumer {
+    async fn initialize(&mut self, context: &mut ExtensionContext<'_>) -> Result<(), ExtensionError> {
+        let service = context.require::<ConversationsContract>()?;
+        let directory = context.directory().root().to_path_buf();
+        let blocking = service.clone();
+        let target = directory.clone();
+        let output = tokio::task::spawn_blocking(move || run(&*blocking, &target))
+            .await
+            .map_err(|_| ExtensionError::message("consumer task failed"))?;
+        let text = output.map_err(ExtensionError::message)?;
+        std::fs::write(directory.join("result.txt"), text)
+            .map_err(|_| ExtensionError::message("consumer result write failed"))?;
+        let conversation: ConversationId = std::fs::read_to_string(directory.join("conversation.id"))
+            .map_err(|_| ExtensionError::message("conversation identity missing"))?
+            .trim()
+            .parse()
+            .map_err(|_| ExtensionError::message("conversation identity invalid"))?;
+        let handoff = Arc::new(HandoffValue {
+            store: service.clone(),
+            conversation,
+        });
+        context.publish::<HandoffContract>(handoff.clone())?;
+        self.handoff = Some(handoff);
+        self.service = Some(service);
+        self.directory = Some(directory);
+        Ok(())
+    }
+
+    async fn shutdown(&mut self) -> Result<(), ExtensionError> {
+        self.service = None;
+        let _ = &self.directory;
+        Ok(())
+    }
+}
+
+/// Fixed conventional factory for this package.
+pub fn extension() -> Box<dyn Extension> {
+    Box::new(Consumer {
+        service: None,
+        directory: None,
+        handoff: None,
+    })
+}
