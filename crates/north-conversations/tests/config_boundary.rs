@@ -123,3 +123,13 @@ fn staging_is_private_and_removed() -> Check {
     let _ = Path::new(&plugin);
     Ok(())
 }
+
+#[test]
+fn stale_staging_files_do_not_block_initialization() -> Check {
+    let (_tmp, plugin) = plugin()?;
+    fs::write(plugin.join(".config.toml.12345.0.tmp"), "stale")?;
+    north_conversations::initialize_config(&plugin)?;
+    let config = north_conversations::read_config(&plugin)?;
+    assert_eq!(config.storage.max_record_bytes.get(), 67_108_864);
+    Ok(())
+}

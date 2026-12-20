@@ -45,6 +45,7 @@ publish = false
 [dependencies]
 north-conversations = { git = "CONVERSATIONS_URL", rev = "CONVERSATIONS_REV", default-features = false }
 north-extension-api = { workspace = true }
+norte-core = { workspace = true }
 "#;
 
 pub(super) const HANDOFF_SOURCE: &str = include_str!("handoff.rs.txt");
@@ -60,6 +61,7 @@ publish = false
 example-conversations-handoff = { path = "../example-conversations-handoff" }
 north-conversations = { git = "CONVERSATIONS_URL", rev = "CONVERSATIONS_REV", default-features = false }
 north-extension-api = { workspace = true }
+norte-core = { workspace = true }
 async-trait = { workspace = true }
 tokio = { workspace = true }
 "#;
