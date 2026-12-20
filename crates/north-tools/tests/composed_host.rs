@@ -52,9 +52,9 @@ async fn composed_tool_contributions() -> R {
         result.contains("origins=example.tool-provider-a,example.tool-provider-b"),
         "{result}"
     );
-    assert!(result.contains("tools=3"), "{result}");
+    assert!(result.contains("tools=4"), "{result}");
     assert!(result.contains("file=search from a"), "{result}");
     assert!(result.contains("web=search from b"), "{result}");
-    assert!(result.contains("filesystem=2"), "{result}");
+    assert!(result.contains("filesystem=1"), "{result}");
     Ok(())
 }

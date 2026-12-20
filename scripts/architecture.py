@@ -9,7 +9,7 @@ FIXTURE = ROOT / "fixtures" / "savant"
 REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
 NEUTRAL = {"norte-core", "norte-types", "norte-macros", "norte-tools"}
 NORTE_REV = "e9a9aebf177cfa7b9b7362bec2ae09851ef3a54d"
-NORTH_REV = "b46d30da3a283b7fa012943e0ec3923bf0f443e0"
+NORTH_REV = "91db44efee7b261f026ba3eda89deb6feab83f7e"
 RAEP_REV = "5c42b87a85cf28968bc4d3cbe611d9690a373d70"
 
 
@@ -153,6 +153,37 @@ def production(info):
             raise SystemExit(
                 f"north-conversations contract-only pulled backend dependency: {name}"
             )
+    # Tool contribution contract: shared types only, independent of the
+    # runtime, daemon, host registry, Conversations and storage backends.
+    tools = by_name.get("north-tools")
+    if tools is None:
+        raise SystemExit("north-tools: workspace member missing")
+    tool_direct = {
+        edge["name"]
+        for edge in tools["dependencies"]
+        if edge["kind"] is None or edge["kind"] == "build"
+    }
+    tool_forbidden = {
+        name
+        for name in tool_direct
+        if name in {"north-daemon", "north-extension-host", "north-runtime", "north-conversations"}
+        or name.startswith("north-store-")
+        or name.startswith("raep-")
+        or (name.split("-")[0] == "norte" and name not in NEUTRAL)
+    }
+    if tool_forbidden:
+        raise SystemExit(
+            "north-tools: forbidden dependencies: " + ", ".join(sorted(tool_forbidden))
+        )
+    if not {"norte-core", "north-extension-api"} <= tool_direct:
+        raise SystemExit("north-tools: missing norte-core or north-extension-api")
+    if "north-tools" in {
+        edge["name"]
+        for edge in conversations["dependencies"]
+        if edge["kind"] is None
+    }:
+        raise SystemExit("north-conversations must not depend on north-tools")
+
 if __name__ == "__main__":
     identities = {}
     for mode in ((), ("--all-features",), ("--no-default-features",)):
