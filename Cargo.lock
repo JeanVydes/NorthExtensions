@@ -9,6 +9,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee2b2e91eb5db869ce567ad25f44ac14e1e3d1017d9866214b4314c108909860"
 dependencies = [
  "cfg-if",
+ "getrandom 0.3.4",
  "getrandom 0.4.4",
  "once_cell",
  "serde",
@@ -253,7 +254,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1031,8 +1032,8 @@ dependencies = [
  "async-trait",
  "jiff",
  "norte-core",
- "north-extension-api",
- "north-extension-host",
+ "north-extension-api 0.1.0 (git+https://github.com/JeanVydes/North?rev=91db44efee7b261f026ba3eda89deb6feab83f7e)",
+ "north-extension-host 0.1.0 (git+https://github.com/JeanVydes/North?rev=b46d30da3a283b7fa012943e0ec3923bf0f443e0)",
  "semver",
  "serde",
  "serde_json",
@@ -1043,6 +1044,17 @@ dependencies = [
  "tokio-util",
  "toml",
  "uuid",
+]
+
+[[package]]
+name = "north-extension-api"
+version = "0.1.0"
+source = "git+https://github.com/JeanVydes/North?rev=91db44efee7b261f026ba3eda89deb6feab83f7e#91db44efee7b261f026ba3eda89deb6feab83f7e"
+dependencies = [
+ "async-trait",
+ "semver",
+ "serde",
+ "thiserror",
 ]
 
 [[package]]
@@ -1059,9 +1071,25 @@ dependencies = [
 [[package]]
 name = "north-extension-host"
 version = "0.1.0"
+source = "git+https://github.com/JeanVydes/North?rev=91db44efee7b261f026ba3eda89deb6feab83f7e#91db44efee7b261f026ba3eda89deb6feab83f7e"
+dependencies = [
+ "north-extension-api 0.1.0 (git+https://github.com/JeanVydes/North?rev=91db44efee7b261f026ba3eda89deb6feab83f7e)",
+ "rustix",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "toml",
+ "url",
+]
+
+[[package]]
+name = "north-extension-host"
+version = "0.1.0"
 source = "git+https://github.com/JeanVydes/North?rev=b46d30da3a283b7fa012943e0ec3923bf0f443e0#b46d30da3a283b7fa012943e0ec3923bf0f443e0"
 dependencies = [
- "north-extension-api",
+ "north-extension-api 0.1.0 (git+https://github.com/JeanVydes/North?rev=b46d30da3a283b7fa012943e0ec3923bf0f443e0)",
  "rustix",
  "semver",
  "serde",
@@ -1075,7 +1103,7 @@ dependencies = [
 [[package]]
 name = "north-runtime"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/North?rev=b46d30da3a283b7fa012943e0ec3923bf0f443e0#b46d30da3a283b7fa012943e0ec3923bf0f443e0"
+source = "git+https://github.com/JeanVydes/North?rev=91db44efee7b261f026ba3eda89deb6feab83f7e#91db44efee7b261f026ba3eda89deb6feab83f7e"
 dependencies = [
  "futures-util",
  "norte-core",
@@ -1087,12 +1115,27 @@ dependencies = [
 [[package]]
 name = "north-store-memory"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/North?rev=b46d30da3a283b7fa012943e0ec3923bf0f443e0#b46d30da3a283b7fa012943e0ec3923bf0f443e0"
+source = "git+https://github.com/JeanVydes/North?rev=91db44efee7b261f026ba3eda89deb6feab83f7e#91db44efee7b261f026ba3eda89deb6feab83f7e"
 dependencies = [
  "norte-core",
  "north-runtime",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "north-tools"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "norte-core",
+ "north-extension-api 0.1.0 (git+https://github.com/JeanVydes/North?rev=91db44efee7b261f026ba3eda89deb6feab83f7e)",
+ "north-extension-host 0.1.0 (git+https://github.com/JeanVydes/North?rev=91db44efee7b261f026ba3eda89deb6feab83f7e)",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
 ]
 
 [[package]]
@@ -1327,7 +1370,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1590,7 +1633,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1918,10 +1961,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.4",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
