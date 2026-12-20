@@ -9,7 +9,7 @@ FIXTURE = ROOT / "fixtures" / "savant"
 REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
 NEUTRAL = {"norte-core", "norte-types", "norte-macros", "norte-tools"}
 NORTE_REV = "e9a9aebf177cfa7b9b7362bec2ae09851ef3a54d"
-NORTH_REV = "91db44efee7b261f026ba3eda89deb6feab83f7e"
+NORTH_REV = "90a2933a8c813df63a3504270f51ada2ff31e8f9"
 RAEP_REV = "5c42b87a85cf28968bc4d3cbe611d9690a373d70"
 
 
