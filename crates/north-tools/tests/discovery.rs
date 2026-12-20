@@ -11,12 +11,13 @@
 mod common;
 
 use common::{StubProvider, contribution, extension_id, provider_ref, tool_name};
-use norte_core::{AnyFunction, Result as SdkResult, ToolContext, ToolKind, ToolOutput, ToolSpec};
+use norte_core::{AnyFunction, Result as SdkResult, ToolContext, ToolOutput};
 use north_tools::{
     DiscoveryLimits, ToolAlias, ToolCompositionError, ToolContribution, ToolId, ToolProvider,
     ToolProviderError, ToolSelection, ToolSelector, ToolSnapshot,
 };
 use serde_json::{Value, json};
+use std::error::Error as _;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -112,10 +113,10 @@ struct HugeSchema;
 
 #[async_trait::async_trait]
 impl AnyFunction for HugeSchema {
-    fn name(&self) -> &str {
+    fn name(&self) -> &'static str {
         "huge"
     }
-    fn description(&self) -> &str {
+    fn description(&self) -> &'static str {
         "huge"
     }
     fn parameters_schema(&self) -> &Value {
@@ -156,7 +157,6 @@ async fn provider_payloads_are_redacted() -> Check {
     assert!(!debug.contains("SYNTHETIC-SECRET-TOKEN"), "{debug}");
     assert!(!display.contains("SYNTHETIC-SECRET-TOKEN"), "{display}");
     // Causes remain reachable at deliberate diagnostic boundaries.
-    use std::error::Error as _;
     let mut source = error.source();
     let mut found = false;
     while let Some(cause) = source {

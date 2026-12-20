@@ -13,12 +13,11 @@ mod common;
 use common::{StubProvider, contribution, extension_id, provider_ref, tool_name};
 use norte_core::{AnyFunction, Result as SdkResult, ToolContext, ToolKind, ToolOutput, ToolSpec};
 use north_tools::{
-    DiscoveryLimits, ToolAlias, ToolCompositionError, ToolContribution, ToolId, ToolProvider,
-    ToolProviderError, ToolSelection, ToolSelector, ToolSnapshot,
+    ToolAlias, ToolCompositionError, ToolContribution, ToolId, ToolSelection, ToolSelector,
+    ToolSnapshot,
 };
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 type Check<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -43,7 +42,7 @@ impl AnyFunction for MutableTool {
     fn name(&self) -> &str {
         &self.name
     }
-    fn description(&self) -> &str {
+    fn description(&self) -> &'static str {
         "declared"
     }
     fn parameters_schema(&self) -> &Value {
@@ -140,10 +139,10 @@ async fn provider_managed_declarations_are_rejected() -> Check {
     struct Managed;
     #[async_trait::async_trait]
     impl AnyFunction for Managed {
-        fn name(&self) -> &str {
+        fn name(&self) -> &'static str {
             "managed"
         }
-        fn description(&self) -> &str {
+        fn description(&self) -> &'static str {
             "provider-managed"
         }
         fn parameters_schema(&self) -> &Value {
