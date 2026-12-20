@@ -174,6 +174,8 @@ async fn same_exposed_name_collides_without_aliases() -> Check {
 
 #[tokio::test]
 async fn aliases_disambiguate_and_execute_the_correct_executors() -> Check {
+    // Both executions are awaited sequentially; this proves the correct
+    // executor per exposed name, not concurrent execution.
     let first = StubProvider::with(vec![labelled("search", "filesystem output")]);
     let second = StubProvider::with(vec![labelled("search", "web output")]);
     let snapshot = ToolSnapshot::collect(&[

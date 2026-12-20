@@ -6,17 +6,21 @@
 //! crate owns no process, worker, database or tool implementation, and North
 //! never interprets tool behavior.
 
+mod adapter;
 pub mod composition;
 pub mod contribution;
+pub mod discovery;
 pub mod error;
 pub mod identity;
 pub mod provider;
-mod rename;
+mod resolved;
 pub mod selection;
 
 pub use composition::{AvailableTool, ToolSnapshot};
 pub use contribution::ToolContribution;
+pub use discovery::DiscoveryLimits;
 pub use error::{ToolCompositionError, ToolProviderError};
 pub use identity::{InvalidGroupId, ToolGroupId, ToolId};
 pub use provider::{ToolProvider, ToolProviderContract};
+pub use resolved::ComposedTools;
 pub use selection::{ToolAlias, ToolSelection, ToolSelector};

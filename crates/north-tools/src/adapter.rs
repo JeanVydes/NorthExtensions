@@ -1,0 +1,62 @@
+//! Private adapter that exposes one captured declaration.
+#![allow(
+    clippy::disallowed_types,
+    reason = "the SDK AnyFunction boundary requires serde_json::Value arguments"
+)]
+
+use norte_core::{AnyFunction, Result as SdkResult, ToolContext, ToolKind, ToolOutput, ToolSpec};
+use serde_json::Value;
+use std::sync::Arc;
+
+/// Wraps an executor with the validated specification captured when the
+/// snapshot was collected.
+///
+/// Declaration properties are read from that captured specification, never
+/// from the possibly changed provider function; execution, context,
+/// cancellation, progress, arguments and results are delegated unchanged.
+pub(super) struct CapturedFunction {
+    inner: Arc<dyn AnyFunction>,
+    spec: ToolSpec,
+}
+
+impl CapturedFunction {
+    pub(super) fn new(inner: Arc<dyn AnyFunction>, spec: ToolSpec) -> Self {
+        Self { inner, spec }
+    }
+}
+
+impl std::fmt::Debug for CapturedFunction {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("CapturedFunction")
+            .field("name", &self.spec.name)
+            .finish_non_exhaustive()
+    }
+}
+
+#[async_trait::async_trait]
+impl AnyFunction for CapturedFunction {
+    fn name(&self) -> &str {
+        self.spec.name.as_str()
+    }
+
+    fn description(&self) -> &str {
+        &self.spec.description
+    }
+
+    fn parameters_schema(&self) -> &Value {
+        &self.spec.parameters
+    }
+
+    fn kind(&self) -> ToolKind {
+        self.spec.kind
+    }
+
+    fn declaration(&self) -> Option<Value> {
+        self.spec.declaration.clone()
+    }
+
+    async fn execute(&self, context: &ToolContext, arguments: &Value) -> SdkResult<ToolOutput> {
+        self.inner.execute(context, arguments).await
+    }
+}

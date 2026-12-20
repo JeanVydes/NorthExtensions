@@ -164,7 +164,9 @@ async fn dynamic_changes_appear_in_new_snapshots_only() -> Check {
 }
 
 #[tokio::test]
-async fn disabled_extension_disappears_from_the_next_snapshot() -> Check {
+async fn provider_omitted_from_collection_disappears() -> Check {
+    // This is a manually constructed provider set, not actual extension
+    // disablement by the host; it proves the snapshot reflects its inputs.
     let enabled = StubProvider::with(vec![stub("kept")]);
     let disabled = StubProvider::with(vec![stub("removed")]);
     let both = ToolSnapshot::collect(&[

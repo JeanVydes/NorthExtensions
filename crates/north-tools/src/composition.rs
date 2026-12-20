@@ -1,9 +1,11 @@
 //! Immutable snapshot of available tools and native registry composition.
 
-use crate::error::ToolCompositionError;
+use crate::adapter::CapturedFunction;
+use crate::discovery::{DiscoveryLimits, declaration_bytes};
+use crate::error::{DiscoveryResource, ToolCompositionError};
 use crate::identity::{ToolGroupId, ToolId};
-use crate::provider::ToolProviderContract;
-use crate::rename::RenamedFunction;
+use crate::provider::{ToolProviderContract, ToolProviderError};
+use crate::resolved::ComposedTools;
 use crate::selection::{ToolSelection, ToolSelector};
 use norte_core::{AnyFunction, ToolName, ToolRegistry, ToolSpec};
 use north_extension_api::{ExtensionId, ProvidedServiceRef};
@@ -19,7 +21,7 @@ pub struct AvailableTool {
     pub id: ToolId,
     /// Extension-local groups.
     pub groups: BTreeSet<ToolGroupId>,
-    /// Validated declaration.
+    /// Validated declaration captured at collection.
     pub spec: ToolSpec,
 }
 
@@ -31,36 +33,70 @@ struct Entry {
 
 /// Immutable view of the contributions one consumer received.
 ///
-/// It is not an execution registry: [`Self::compose`] builds the native
-/// [`ToolRegistry`], whose declarations and executors always come from this
-/// same snapshot. A later provider update never changes an existing snapshot.
+/// It is not an execution registry: composition builds the native
+/// [`ToolRegistry`] from this same snapshot, whose declarations and executors
+/// never change when a provider updates later.
 pub struct ToolSnapshot {
     extensions: BTreeSet<ExtensionId>,
     entries: BTreeMap<ToolId, Entry>,
 }
 
 impl ToolSnapshot {
-    /// Consults every authenticated provider exactly once.
+    /// Consults every authenticated provider exactly once with default bounds.
     ///
     /// # Errors
-    /// Returns a typed error for a failed provider (never an empty catalog),
-    /// an invalid contribution, an unsupported tool kind or a duplicate
-    /// local identity.
+    /// Returns a typed error for a failed, cancelled or blocked provider
+    /// (never an empty catalog), an exhausted bound, an invalid contribution
+    /// or a duplicate local identity.
     pub async fn collect(
         providers: &[ProvidedServiceRef<ToolProviderContract>],
     ) -> Result<Self, ToolCompositionError> {
+        Self::collect_with(providers, &DiscoveryLimits::default()).await
+    }
+
+    /// Consults every authenticated provider with explicit bounds.
+    ///
+    /// # Errors
+    /// As [`Self::collect`].
+    pub async fn collect_with(
+        providers: &[ProvidedServiceRef<ToolProviderContract>],
+        limits: &DiscoveryLimits,
+    ) -> Result<Self, ToolCompositionError> {
+        limits.check(DiscoveryResource::Providers, providers.len())?;
         let mut extensions = BTreeSet::new();
         let mut entries: BTreeMap<ToolId, Entry> = BTreeMap::new();
+        let mut retained_bytes = 0_usize;
         for provider in providers {
             extensions.insert(provider.provider.clone());
-            let contributions = provider.service.tools().await.map_err(|source| {
-                ToolCompositionError::ProviderUnavailable {
-                    provider: provider.provider.clone(),
-                    source,
-                }
-            })?;
+            let contributions =
+                match tokio::time::timeout(limits.wait(), provider.service.tools()).await {
+                    Err(_) => {
+                        return Err(ToolCompositionError::DiscoveryTimeout {
+                            provider: provider.provider.clone(),
+                        });
+                    }
+                    Ok(Err(ToolProviderError::Cancelled)) => {
+                        return Err(ToolCompositionError::ProviderCancelled {
+                            provider: provider.provider.clone(),
+                        });
+                    }
+                    Ok(Err(source)) => {
+                        return Err(ToolCompositionError::ProviderUnavailable {
+                            provider: provider.provider.clone(),
+                            source,
+                        });
+                    }
+                    Ok(Ok(contributions)) => contributions,
+                };
+            limits.check(
+                DiscoveryResource::ProviderContributions,
+                contributions.len(),
+            )?;
             for contribution in contributions {
+                limits.check(DiscoveryResource::Groups, contribution.groups.len())?;
                 let (id, spec) = contribution.validate(&provider.provider)?;
+                retained_bytes = retained_bytes.saturating_add(declaration_bytes(&spec));
+                limits.check(DiscoveryResource::DeclarationBytes, retained_bytes)?;
                 if entries.contains_key(&id) {
                     return Err(ToolCompositionError::DuplicateToolIdentity(id));
                 }
@@ -73,6 +109,7 @@ impl ToolSnapshot {
                     },
                 );
             }
+            limits.check(DiscoveryResource::Contributions, entries.len())?;
         }
         Ok(Self {
             extensions,
@@ -103,7 +140,15 @@ impl ToolSnapshot {
         })
     }
 
-    /// Builds a native registry from an explicit selection.
+    /// Builds the native registry from an explicit selection.
+    ///
+    /// # Errors
+    /// As [`Self::compose_resolved`].
+    pub fn compose(&self, selection: &ToolSelection) -> Result<ToolRegistry, ToolCompositionError> {
+        Ok(self.compose_resolved(selection)?.into_registry())
+    }
+
+    /// Builds the native registry together with its identity correspondence.
     ///
     /// Includes resolve first and are unified by identity; excludes then
     /// remove; aliases rename only selected tools; exposed names must be
@@ -113,40 +158,36 @@ impl ToolSnapshot {
     /// Returns a typed error for unknown selectors, aliases outside the
     /// selection, duplicate aliases, exposed-name collisions or a registry
     /// rejection.
-    pub fn compose(&self, selection: &ToolSelection) -> Result<ToolRegistry, ToolCompositionError> {
+    pub fn compose_resolved(
+        &self,
+        selection: &ToolSelection,
+    ) -> Result<ComposedTools, ToolCompositionError> {
         let included = self.resolve_selectors(&selection.include)?;
         let excluded = self.resolve_selectors(&selection.exclude)?;
         let selected: BTreeSet<ToolId> = included.difference(&excluded).cloned().collect();
         let aliases = validated_aliases(selection, &selected)?;
-        let functions = self.exposed_functions(&selected, &aliases)?;
-        ToolRegistry::with_tools(functions).map_err(ToolCompositionError::RegistryRejected)
-    }
-
-    fn exposed_functions(
-        &self,
-        selected: &BTreeSet<ToolId>,
-        aliases: &BTreeMap<ToolId, ToolName>,
-    ) -> Result<Vec<Arc<dyn AnyFunction>>, ToolCompositionError> {
-        let mut names: BTreeMap<ToolName, ToolId> = BTreeMap::new();
+        let mut identities: BTreeMap<ToolName, ToolId> = BTreeMap::new();
         let mut functions: Vec<Arc<dyn AnyFunction>> = Vec::with_capacity(selected.len());
-        for id in selected {
+        for id in &selected {
             let entry = self
                 .entries
                 .get(id)
                 .ok_or_else(|| ToolCompositionError::UnknownTool(id.clone()))?;
-            let exposed = aliases
-                .get(id)
-                .cloned()
-                .unwrap_or_else(|| entry.spec.name.clone());
-            if names.insert(exposed.clone(), id.clone()).is_some() {
-                return Err(ToolCompositionError::NameCollision(exposed));
+            let mut spec = entry.spec.clone();
+            if let Some(exposed) = aliases.get(id) {
+                spec.name = exposed.clone();
             }
-            functions.push(match aliases.get(id) {
-                Some(name) => Arc::new(RenamedFunction::new(entry.function.clone(), name.clone())),
-                None => entry.function.clone(),
-            });
+            if identities.insert(spec.name.clone(), id.clone()).is_some() {
+                return Err(ToolCompositionError::NameCollision(spec.name));
+            }
+            functions.push(Arc::new(CapturedFunction::new(
+                entry.function.clone(),
+                spec,
+            )));
         }
-        Ok(functions)
+        let registry =
+            ToolRegistry::with_tools(functions).map_err(ToolCompositionError::RegistryRejected)?;
+        Ok(ComposedTools::new(registry, identities))
     }
 
     fn resolve_selectors(
