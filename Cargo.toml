@@ -3,6 +3,7 @@ members = [
     "crates/north-agent-loop",
     "crates/north-agent-host",
     "crates/north-conversations",
+    "crates/north-tools",
 ]
 exclude = ["fixtures/savant"]
 resolver = "3"
@@ -14,9 +15,9 @@ rust-version = "1.94"
 publish = false
 
 [workspace.dependencies]
-north-runtime = { git = "https://github.com/JeanVydes/North", rev = "b46d30da3a283b7fa012943e0ec3923bf0f443e0", version = "=0.1.0" }
-north-store-memory = { git = "https://github.com/JeanVydes/North", rev = "b46d30da3a283b7fa012943e0ec3923bf0f443e0", version = "=0.1.0" }
-north-extension-api = { git = "https://github.com/JeanVydes/North", rev = "b46d30da3a283b7fa012943e0ec3923bf0f443e0", version = "=0.1.0" }
+north-runtime = { git = "https://github.com/JeanVydes/North", rev = "91db44efee7b261f026ba3eda89deb6feab83f7e", version = "=0.1.0" }
+north-store-memory = { git = "https://github.com/JeanVydes/North", rev = "91db44efee7b261f026ba3eda89deb6feab83f7e", version = "=0.1.0" }
+north-extension-api = { git = "https://github.com/JeanVydes/North", rev = "91db44efee7b261f026ba3eda89deb6feab83f7e", version = "=0.1.0" }
 norte-core = { git = "https://github.com/JeanVydes/Norte", rev = "e9a9aebf177cfa7b9b7362bec2ae09851ef3a54d", version = "=0.1.0", default-features = false }
 norte-tools = { git = "https://github.com/JeanVydes/Norte", rev = "e9a9aebf177cfa7b9b7362bec2ae09851ef3a54d", version = "=0.1.0", default-features = false }
 norte-testing = { git = "https://github.com/JeanVydes/Norte", rev = "e9a9aebf177cfa7b9b7362bec2ae09851ef3a54d", version = "=0.1.0", default-features = false }

@@ -10,9 +10,9 @@ publish = false
 [dependencies]
 north-agent-host = { path = "../../crates/north-agent-host", version = "=0.1.0" }
 north-agent-loop = { path = "../../crates/north-agent-loop", version = "=0.1.0" }
-north-daemon = { git = "https://github.com/JeanVydes/North", rev = "b46d30da3a283b7fa012943e0ec3923bf0f443e0", version = "=0.1.0" }
-north-runtime = { git = "https://github.com/JeanVydes/North", rev = "b46d30da3a283b7fa012943e0ec3923bf0f443e0", version = "=0.1.0" }
-north-store-memory = { git = "https://github.com/JeanVydes/North", rev = "b46d30da3a283b7fa012943e0ec3923bf0f443e0", version = "=0.1.0" }
+north-daemon = { git = "https://github.com/JeanVydes/North", rev = "91db44efee7b261f026ba3eda89deb6feab83f7e", version = "=0.1.0" }
+north-runtime = { git = "https://github.com/JeanVydes/North", rev = "91db44efee7b261f026ba3eda89deb6feab83f7e", version = "=0.1.0" }
+north-store-memory = { git = "https://github.com/JeanVydes/North", rev = "91db44efee7b261f026ba3eda89deb6feab83f7e", version = "=0.1.0" }
 norte = { git = "https://github.com/JeanVydes/Norte", rev = "e9a9aebf177cfa7b9b7362bec2ae09851ef3a54d", version = "=0.1.0", default-features = false, features = ["openai"] }
 sha2 = "0.10"
 tokio = { version = "1", features = ["macros", "rt", "signal"] }

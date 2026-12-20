@@ -28,7 +28,7 @@ rustix = { version = "=1.1.6", features = ["fs"] }
 tempfile = "3"
 
 [dev-dependencies]
-north-store-memory = { git = "https://github.com/JeanVydes/North", rev = "b46d30da3a283b7fa012943e0ec3923bf0f443e0", version = "=0.1.0" }
+north-store-memory = { git = "https://github.com/JeanVydes/North", rev = "91db44efee7b261f026ba3eda89deb6feab83f7e", version = "=0.1.0" }
 norte-testing = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 

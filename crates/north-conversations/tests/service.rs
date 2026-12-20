@@ -2,101 +2,13 @@
 #![cfg(feature = "jsonl")]
 
 use north_conversations::{
-    ConversationId, ConversationName, ConversationQuery, ConversationStore, ConversationWriter,
-    ConversationsContract, CreateConversation, NewMessage, OperationId, PageLimit, ReadRequest,
-    SegmentId, Wait,
+    ConversationId, ConversationQuery, CreateConversation, OperationId, ReadRequest, SegmentId,
 };
-use north_extension_api::{
-    CompositionAccess, CompositionError, Extension, ExtensionContext, ExtensionDirectory,
-    ResolveMode, ServiceId,
-};
-use std::any::{Any, TypeId};
-use std::collections::BTreeMap;
-use std::path::Path;
-use std::sync::Arc;
-use std::time::Duration;
+#[path = "service_shared/mod.rs"]
+mod shared;
 
-type Check<T = ()> = Result<T, Box<dyn std::error::Error>>;
-type Erased = Arc<dyn Any + Send + Sync>;
-type Service = Arc<dyn ConversationStore<Writer = ConversationWriter>>;
-
-#[derive(Default)]
-struct Bridge {
-    published: BTreeMap<ServiceId, Vec<Erased>>,
-}
-
-impl CompositionAccess for Bridge {
-    fn publish(
-        &mut self,
-        service: &ServiceId,
-        _contract_type: TypeId,
-        _service_type: TypeId,
-        _version: &str,
-        value: Erased,
-    ) -> Result<(), CompositionError> {
-        self.published
-            .entry(service.clone())
-            .or_default()
-            .push(value);
-        Ok(())
-    }
-
-    fn resolve(
-        &mut self,
-        service: &ServiceId,
-        _contract_type: TypeId,
-        _service_type: TypeId,
-        mode: ResolveMode,
-    ) -> Result<Vec<Erased>, CompositionError> {
-        let values = self.published.get(service).cloned().unwrap_or_default();
-        match mode {
-            ResolveMode::Single => {
-                if values.len() == 1 {
-                    Ok(values)
-                } else {
-                    Err(CompositionError::MissingService(service.clone()))
-                }
-            }
-            ResolveMode::Optional => Ok(values.into_iter().take(1).collect()),
-            ResolveMode::All => Ok(values),
-        }
-    }
-}
-
-fn wait() -> Wait {
-    Wait::new(Duration::from_secs(30))
-}
-
-fn directory(path: &Path) -> Check<ExtensionDirectory> {
-    Ok(ExtensionDirectory::new(path.to_path_buf())?)
-}
-
-async fn initialize(bridge: &mut Bridge, path: &Path) -> Check<Box<dyn Extension>> {
-    let mut extension = north_conversations::extension();
-    let mut context = ExtensionContext::new(directory(path)?, bridge);
-    extension.initialize(&mut context).await?;
-    Ok(extension)
-}
-
-fn require(bridge: &mut Bridge, path: &Path) -> Check<Service> {
-    let mut context = ExtensionContext::new(directory(path)?, bridge);
-    Ok(context.require::<ConversationsContract>()?)
-}
-
-fn message(text: &str) -> NewMessage {
-    NewMessage {
-        id: north_conversations::ItemId::generate(),
-        message: norte_core::Message::user(text),
-    }
-}
-
-fn name(text: &str) -> Check<ConversationName> {
-    Ok(ConversationName::new(text)?)
-}
-
-fn page(limit: usize) -> Check<PageLimit> {
-    Ok(PageLimit::new(limit)?)
-}
+use north_extension_api::ExtensionContext;
+use shared::{Bridge, Check, directory, initialize, message, name, page, require, wait};
 
 #[tokio::test]
 async fn reads_and_navigation_work_through_the_injected_service() -> Check {

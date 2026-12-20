@@ -1,0 +1,123 @@
+//! Fixture tool consumer: collects authenticated providers, composes the
+//! native registry and executes real tools.
+//!
+//! Fixture code under `tests/`; it is never installed as a production plugin.
+
+use async_trait::async_trait;
+use north_extension_api::{Extension, ExtensionContext, ExtensionError};
+use north_tools::{
+    ToolAlias, ToolProviderContract, ToolSelection, ToolSelector, ToolSnapshot, ToolId,
+};
+use norte_core::{Part, ToolContext, ToolName};
+use serde_json::json;
+use std::fmt::Write as _;
+
+struct Consumer;
+
+#[async_trait]
+impl Extension for Consumer {
+    async fn initialize(
+        &mut self,
+        context: &mut ExtensionContext<'_>,
+    ) -> Result<(), ExtensionError> {
+        let directory = context.directory().root().to_path_buf();
+        let providers = context
+            .require_all_with_origin::<ToolProviderContract>()?;
+        let mut origins: Vec<String> = providers
+            .iter()
+            .map(|provider| provider.provider.to_string())
+            .collect();
+        origins.sort();
+        let snapshot = ToolSnapshot::collect(&providers)
+            .await
+            .map_err(|error| ExtensionError::message(error.to_string()))?;
+        let listed = snapshot.list();
+        let mut out = String::new();
+        let _ = writeln!(out, "origins={}", origins.join(","));
+        let _ = writeln!(out, "tools={}", listed.len());
+        let mut search_ids: Vec<ToolId> = listed
+            .iter()
+            .filter(|tool| tool.spec.name.as_str() == "search")
+            .map(|tool| tool.id.clone())
+            .collect();
+        search_ids.sort();
+        let [first_search, second_search] = search_ids.as_slice() else {
+            return Err(ExtensionError::message("fixture expects two search tools"));
+        };
+        let file_name = ToolName::new("file_search").map_err(|_| ExtensionError::message("name"))?;
+        let web_name = ToolName::new("web_search").map_err(|_| ExtensionError::message("name"))?;
+        let registry = snapshot
+            .compose(&ToolSelection {
+                include: vec![
+                    ToolSelector::Extension(origins_first(&origins)),
+                    ToolSelector::Extension(origins_second(&origins)),
+                ],
+                exclude: Vec::new(),
+                aliases: vec![
+                    ToolAlias {
+                        tool: first_search.clone(),
+                        exposed_name: file_name.clone(),
+                    },
+                    ToolAlias {
+                        tool: second_search.clone(),
+                        exposed_name: web_name.clone(),
+                    },
+                ],
+            })
+            .map_err(|error| ExtensionError::message(error.to_string()))?;
+        let tool_context = ToolContext::new();
+        let file = registry
+            .execute(&tool_context, &file_name, json!({}))
+            .await
+            .map_err(|error| ExtensionError::message(error.to_string()))?;
+        let web = registry
+            .execute(&tool_context, &web_name, json!({}))
+            .await
+            .map_err(|error| ExtensionError::message(error.to_string()))?;
+        let _ = writeln!(out, "file={}", text_of(&file.parts));
+        let _ = writeln!(out, "web={}", text_of(&web.parts));
+        let grouped = snapshot
+            .compose(&ToolSelection {
+                include: vec![ToolSelector::Group {
+                    extension: origins_first(&origins),
+                    group: north_tools::ToolGroupId::new("filesystem")
+                        .map_err(|_| ExtensionError::message("group"))?,
+                }],
+                exclude: Vec::new(),
+                aliases: Vec::new(),
+            })
+            .map_err(|error| ExtensionError::message(error.to_string()))?;
+        let _ = writeln!(out, "filesystem={}", grouped.len());
+        std::fs::write(directory.join("result.txt"), out)
+            .map_err(|_| ExtensionError::message("consumer result write failed"))
+    }
+
+    async fn shutdown(&mut self) -> Result<(), ExtensionError> {
+        Ok(())
+    }
+}
+
+fn origins_first(origins: &[String]) -> north_extension_api::ExtensionId {
+    north_extension_api::ExtensionId::new(origins.first().cloned().unwrap_or_default())
+        .expect("fixture origin")
+}
+
+fn origins_second(origins: &[String]) -> north_extension_api::ExtensionId {
+    north_extension_api::ExtensionId::new(origins.get(1).cloned().unwrap_or_default())
+        .expect("fixture origin")
+}
+
+fn text_of(parts: &[Part]) -> String {
+    let mut text = String::new();
+    for part in parts {
+        if let Part::Text(value) = part {
+            text.push_str(&value.text);
+        }
+    }
+    text
+}
+
+/// Fixed conventional factory for this package.
+pub fn extension() -> Box<dyn Extension> {
+    Box::new(Consumer)
+}

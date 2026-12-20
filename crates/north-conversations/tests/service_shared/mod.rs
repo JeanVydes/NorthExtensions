@@ -7,7 +7,7 @@
 use north_conversations::{ConversationStore, ConversationWriter, ConversationsContract};
 use north_extension_api::{
     CompositionAccess, CompositionError, Extension, ExtensionContext, ExtensionDirectory,
-    ResolveMode, ServiceId,
+    ResolveMode, ResolvedService, ServiceId, ServiceOrigin,
 };
 use std::any::{Any, TypeId};
 use std::collections::BTreeMap;
@@ -46,8 +46,15 @@ impl CompositionAccess for Bridge {
         _contract_type: TypeId,
         _service_type: TypeId,
         mode: ResolveMode,
-    ) -> Result<Vec<Erased>, CompositionError> {
-        let values = self.published.get(service).cloned().unwrap_or_default();
+    ) -> Result<Vec<ResolvedService>, CompositionError> {
+        let values: Vec<ResolvedService> = self
+            .published
+            .get(service)
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|value| ResolvedService::new(ServiceOrigin::Host, value))
+            .collect();
         match mode {
             ResolveMode::Single => {
                 if values.len() == 1 {
