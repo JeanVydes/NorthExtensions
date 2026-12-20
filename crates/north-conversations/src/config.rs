@@ -1,13 +1,12 @@
 //! Plugin directory configuration, the only TOML boundary of the backend.
 
 use crate::error::{StorageOperation, StoreError};
-use crate::storage::jsonl::filesystem::{backend, ensure_dir, ensure_plain_file};
+use crate::storage::jsonl::filesystem::{backend, ensure_dir, ensure_plain_file, sync_dir};
 use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Largest accepted plugin configuration file.
 pub const MAX_CONFIG_BYTES: usize = 64 * 1024;
@@ -158,8 +157,6 @@ pub fn read_config(plugin_directory: &Path) -> Result<PluginConfig, StoreError> 
     wire.domain()
 }
 
-static STAGING_COUNTER: AtomicU64 = AtomicU64::new(0);
-
 /// Publishes the default configuration only when none exists.
 ///
 /// The typed document is written to a unique private staging file, synced,
@@ -184,9 +181,9 @@ pub fn initialize_config(plugin_directory: &Path) -> Result<(), StoreError> {
         },
     };
     let text = toml::to_string(&wire).map_err(|_| StoreError::InvalidConfig)?;
-    let counter = STAGING_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let staging =
-        plugin_directory.join(format!(".config.toml.{}.{counter}.tmp", std::process::id()));
+    // A time-ordered random name cannot collide with a stale staging file
+    // left by an interrupted process, even after PID reuse.
+    let staging = plugin_directory.join(format!(".config.toml.{}.tmp", uuid::Uuid::now_v7()));
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -218,8 +215,9 @@ pub fn initialize_config(plugin_directory: &Path) -> Result<(), StoreError> {
         }
     };
     let _ = std::fs::remove_file(&staging);
-    if published && let Ok(directory) = File::open(plugin_directory) {
-        let _ = directory.sync_all();
+    if published {
+        // The published link must be durable before success is reported.
+        sync_dir(plugin_directory)?;
     }
     Ok(())
 }

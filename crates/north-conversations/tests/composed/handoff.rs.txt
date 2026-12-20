@@ -1,6 +1,9 @@
 //! Fixture-owned handoff contract between two conversations consumers.
 
-use north_conversations::{ConversationId, ConversationStore, ConversationWriter};
+use north_conversations::{
+    ConversationId, ConversationStore, ConversationWriter, PageLimit, ReadRequest, StoreError,
+    Wait,
+};
 use north_extension_api::ServiceContract;
 use std::sync::Arc;
 
@@ -26,4 +29,34 @@ impl ServiceContract for HandoffContract {
     type Service = dyn HandoffService;
     const ID: &'static str = "example.handoff";
     const VERSION: &'static str = "0.1.0";
+}
+
+/// Reads every committed message of one conversation through its snapshots.
+pub fn read_all(
+    store: &dyn ConversationStore<Writer = ConversationWriter>,
+    id: ConversationId,
+    wait: &Wait,
+) -> Result<Vec<norte_core::Message>, StoreError> {
+    let mut messages = Vec::new();
+    let mut after = None;
+    loop {
+        let Some(head) = store.head(id, wait)? else {
+            return Ok(messages);
+        };
+        let page = store.read(
+            ReadRequest {
+                snapshot: head,
+                after,
+                limit: PageLimit::new(64).map_err(|_| StoreError::InvalidConfig)?,
+            },
+            wait,
+        )?;
+        for entry in &page.entries {
+            messages.push(entry.message.clone());
+        }
+        match page.next {
+            Some(next) => after = Some(next),
+            None => return Ok(messages),
+        }
+    }
 }

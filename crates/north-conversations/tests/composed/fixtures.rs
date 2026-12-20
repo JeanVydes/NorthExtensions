@@ -83,3 +83,53 @@ cardinality = "exactly-one"
 "#;
 
 pub(super) const OBSERVER_SOURCE: &str = include_str!("observer.rs.txt");
+
+pub(super) const STANDALONE_MANIFEST: &str = r#"[package]
+name = "example-standalone"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+publish = false
+
+[dependencies]
+north-extension-api = { workspace = true }
+async-trait = { workspace = true }
+"#;
+
+pub(super) const STANDALONE_MANIFEST_TOML: &str = r#"[extension]
+id = "example.standalone"
+name = "Example Standalone"
+version = "0.1.0"
+license = "MIT"
+
+[compatibility]
+extension_api = "0.1.0"
+"#;
+
+pub(super) const STANDALONE_SOURCE: &str = r#"//! Fixture extension independent of Conversations.
+
+use async_trait::async_trait;
+use north_extension_api::{Extension, ExtensionContext, ExtensionError};
+
+struct Standalone;
+
+#[async_trait]
+impl Extension for Standalone {
+    async fn initialize(
+        &mut self,
+        context: &mut ExtensionContext<'_>,
+    ) -> Result<(), ExtensionError> {
+        std::fs::write(context.directory().root().join("marker.txt"), "standalone\n")
+            .map_err(|_| ExtensionError::message("standalone marker write failed"))
+    }
+
+    async fn shutdown(&mut self) -> Result<(), ExtensionError> {
+        Ok(())
+    }
+}
+
+/// Fixed conventional factory for this package.
+pub fn extension() -> Box<dyn Extension> {
+    Box::new(Standalone)
+}
+"#;

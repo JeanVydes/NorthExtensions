@@ -16,7 +16,9 @@ use north_extension_host::commands::SyncOutcome;
 use north_extension_host::error::{GraphError, HostError};
 use north_extension_host::{artifact, lockfile};
 use std::str::FromStr;
-use support::{R, prepare_repository, private_tempdir, read, root, sync, write_config};
+use support::{
+    R, prepare_repository, private_tempdir, read, root, snapshot_tree, sync, write_config,
+};
 
 fn conversations_dir(root: &north_extension_host::InstanceRoot) -> R<std::path::PathBuf> {
     Ok(root.extension_dir(&ExtensionId::from_str("north.conversations")?))
@@ -53,15 +55,19 @@ fn composed_conversations_service_lifecycle() -> R {
         &consumer_rev,
         false,
         "conversations",
+        false,
     )?;
     let root = root(&config)?;
 
     // CV-B23: real Git resolution, generated composition and compilation.
     let outcome = sync(&config)?;
-    assert!(
-        matches!(outcome, SyncOutcome::Built { .. }),
-        "first sync must build"
-    );
+    let SyncOutcome::Built {
+        composition: original_composition,
+        ..
+    } = outcome
+    else {
+        return Err("first sync must build".into());
+    };
     let lock = lockfile::load(&root.lockfile())?;
     let locked_artifact = lock.artifact().ok_or("artifact")?;
     let artifact = artifact::path_for(&root, lock.composition(), locked_artifact.digest());
@@ -74,8 +80,8 @@ fn composed_conversations_service_lifecycle() -> R {
     let observer = root.extension_dir(&ExtensionId::from_str("example.conversations-observer")?);
     assert_eq!(
         read(&observer.join("result.txt"))?,
-        "same-instance\n",
-        "independent consumers must receive the same service instance"
+        "same-instance;appended\n",
+        "independent consumers must share the instance and append"
     );
     let identity = read(&consumer.join("conversation.id"))?;
     assert!(
@@ -85,7 +91,12 @@ fn composed_conversations_service_lifecycle() -> R {
     run_once(&artifact, &config)?;
     assert_eq!(
         read(&consumer.join("result.txt"))?,
-        "restart-ok:persisted\n"
+        "restart-ok:persisted|observer second\n",
+        "both consumers' committed messages survive restart"
+    );
+    assert_eq!(
+        read(&observer.join("result.txt"))?,
+        "same-instance;present\n"
     );
     assert_eq!(read(&consumer.join("conversation.id"))?, identity);
 
@@ -98,6 +109,7 @@ fn composed_conversations_service_lifecycle() -> R {
         &consumer_rev,
         true,
         "conversations",
+        false,
     )?;
     let error = sync(&config);
     let is_missing = error.as_ref().err().is_some_and(|error| {
@@ -126,12 +138,13 @@ fn composed_conversations_service_lifecycle() -> R {
         &consumer_rev,
         false,
         "conversations",
+        false,
     )?;
     assert!(matches!(sync(&config)?, SyncOutcome::Reused { .. }));
     run_once(&artifact, &config)?;
     assert_eq!(
         read(&consumer.join("result.txt"))?,
-        "restart-ok:persisted\n"
+        "restart-ok:persisted|observer second\n"
     );
 
     // CV-B29: an alias change keeps the canonical identity and directory.
@@ -142,14 +155,70 @@ fn composed_conversations_service_lifecycle() -> R {
         &consumer_rev,
         false,
         "history",
+        false,
     )?;
     assert!(matches!(sync(&config)?, SyncOutcome::Reused { .. }));
     run_once(&artifact, &config)?;
     assert_eq!(
         read(&consumer.join("result.txt"))?,
-        "restart-ok:persisted\n"
+        "restart-ok:persisted|observer second\n"
     );
     assert!(conversations.join("data").exists());
+
+    // CB-04: a successful disable of Conversations and its dependent
+    // fixtures keeps the canonical history untouched.
+    let history_before = snapshot_tree(&conversations)?;
+    write_config(
+        &config,
+        &repo,
+        &conversations_rev,
+        &consumer_rev,
+        true,
+        "conversations",
+        true,
+    )?;
+    assert!(matches!(sync(&config)?, SyncOutcome::Built { .. }));
+    let disabled_lock = lockfile::load(&root.lockfile())?;
+    let disabled_artifact = artifact::path_for(
+        &root,
+        disabled_lock.composition(),
+        disabled_lock.artifact().ok_or("artifact")?.digest(),
+    );
+    run_once(&disabled_artifact, &config)?;
+    assert_eq!(snapshot_tree(&conversations)?, history_before);
+    assert_eq!(
+        read(&consumer.join("conversation.id"))?,
+        identity,
+        "disabled composition must not touch consumer state"
+    );
+
+    // Re-enabling all restores the original composition and history.
+    write_config(
+        &config,
+        &repo,
+        &conversations_rev,
+        &consumer_rev,
+        false,
+        "conversations",
+        false,
+    )?;
+    let restored = sync(&config)?;
+    let restored_composition = match &restored {
+        SyncOutcome::Built { composition, .. } | SyncOutcome::Reused { composition } => {
+            composition.clone()
+        }
+        SyncOutcome::NoExtensions => return Err("re-enable must compose extensions".into()),
+    };
+    assert_eq!(
+        restored_composition, original_composition,
+        "re-enable must restore the original composition"
+    );
+    run_once(&artifact, &config)?;
+    assert_eq!(
+        read(&consumer.join("result.txt"))?,
+        "restart-ok:persisted|observer second\n"
+    );
+    assert_eq!(read(&consumer.join("conversation.id"))?, identity);
 
     // Contract-only consumers still see the same public backend path.
     let _: fn(

@@ -1,13 +1,56 @@
-//! Fixture observer: proves both consumers share one service instance.
+//! Fixture observer: independently receives Conversations, resolves the
+//! conversation through the handoff, reads committed history and appends a
+//! second complete native message under its own writer ownership.
 
 use async_trait::async_trait;
-use example_conversations_handoff::{HandoffContract, HandoffService};
-use north_conversations::{ConversationStore, ConversationWriter, ConversationsContract};
+use example_conversations_handoff::{HandoffContract, HandoffService, read_all};
+use north_conversations::{
+    AppendMessages, ConversationStore, ConversationWriter, ConversationsContract, ItemId,
+    NewMessage, OperationId, Wait,
+};
 use north_extension_api::{Extension, ExtensionContext, ExtensionError};
 use std::sync::Arc;
+use std::time::Duration;
 
 struct Observer {
-    store: Option<Arc<dyn ConversationStore<Writer = ConversationWriter>>>,
+    service: Option<Arc<dyn ConversationStore<Writer = ConversationWriter>>>,
+}
+
+fn run(
+    store: &dyn ConversationStore<Writer = ConversationWriter>,
+    conversation: north_conversations::ConversationId,
+) -> Result<String, String> {
+    let wait = Wait::new(Duration::from_secs(30));
+    let messages = read_all(store, conversation, &wait).map_err(|error| error.to_string())?;
+    if messages.len() >= 2 {
+        return Ok("same-instance;present\n".to_owned());
+    }
+    let mut writer = store
+        .acquire_writer(conversation, &wait)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "conversation writer unavailable".to_owned())?;
+    let head = store
+        .head(conversation, &wait)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "conversation head unavailable".to_owned())?;
+    store
+        .append(
+            &mut writer,
+            AppendMessages {
+                operation_id: OperationId::generate(),
+                expected: head.version.content_revision,
+                messages: vec![NewMessage {
+                    id: ItemId::generate(),
+                    message: norte_core::Message::user("observer second"),
+                }],
+            },
+            &wait,
+        )
+        .map_err(|error| error.to_string())?;
+    store
+        .release_writer(writer)
+        .map_err(|error| error.to_string())?;
+    Ok("same-instance;appended\n".to_owned())
 }
 
 #[async_trait]
@@ -16,24 +59,32 @@ impl Extension for Observer {
         let store = context.require::<ConversationsContract>()?;
         let handoff = context.require::<HandoffContract>()?;
         let handed = handoff.handoff();
-        let same = std::sync::Arc::ptr_eq(&store, &handed.store);
+        let same = Arc::ptr_eq(&store, &handed.store);
         let directory = context.directory().root().to_path_buf();
-        std::fs::write(
-            directory.join("result.txt"),
-            if same { "same-instance\n" } else { "different-instance\n" },
-        )
-        .map_err(|_| ExtensionError::message("observer result write failed"))?;
-        self.store = Some(store);
+        let blocking = store.clone();
+        let conversation = handed.conversation;
+        let output = tokio::task::spawn_blocking(move || run(&*blocking, conversation))
+            .await
+            .map_err(|_| ExtensionError::message("observer task failed"))?;
+        let detail = output.map_err(ExtensionError::message)?;
+        let text = if same {
+            detail
+        } else {
+            "different-instance\n".to_owned()
+        };
+        std::fs::write(directory.join("result.txt"), text)
+            .map_err(|_| ExtensionError::message("observer result write failed"))?;
+        self.service = Some(store);
         Ok(())
     }
 
     async fn shutdown(&mut self) -> Result<(), ExtensionError> {
-        self.store = None;
+        self.service = None;
         Ok(())
     }
 }
 
 /// Fixed conventional factory for this package.
 pub fn extension() -> Box<dyn Extension> {
-    Box::new(Observer { store: None })
+    Box::new(Observer { service: None })
 }

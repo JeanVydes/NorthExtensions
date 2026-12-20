@@ -1,12 +1,12 @@
 //! Fixture consumer: creates or reopens one conversation through the
-//! injected Conversations service. Never opens the backend directly.
+//! injected Conversations service and hands that service to the observer.
 
 use async_trait::async_trait;
+use example_conversations_handoff::{Handoff, HandoffService, read_all};
 use north_conversations::{
     ConversationId, ConversationName, ConversationStore, ConversationWriter, ConversationsContract,
-    CreateConversation, ItemId, NewMessage, OperationId, PageLimit, ReadRequest, Wait,
+    CreateConversation, ItemId, NewMessage, OperationId, Wait,
 };
-use example_conversations_handoff::{Handoff, HandoffContract, HandoffService};
 use north_extension_api::{Extension, ExtensionContext, ExtensionError};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -16,7 +16,6 @@ type Service = Arc<dyn ConversationStore<Writer = ConversationWriter>>;
 
 struct Consumer {
     service: Option<Service>,
-    directory: Option<PathBuf>,
     handoff: Option<Arc<HandoffValue>>,
 }
 
@@ -42,22 +41,9 @@ fn run(store: &dyn ConversationStore<Writer = ConversationWriter>, dir: &Path) -
             .trim()
             .parse()
             .map_err(|_| "stored conversation identity is invalid".to_owned())?;
-        let head = store
-            .head(id, &wait)
-            .map_err(|error| error.to_string())?
-            .ok_or_else(|| "stored conversation is absent".to_owned())?;
-        let page = store
-            .read(
-                ReadRequest {
-                    snapshot: head,
-                    after: None,
-                    limit: PageLimit::new(10).map_err(|error| error.to_string())?,
-                },
-                &wait,
-            )
-            .map_err(|error| error.to_string())?;
-        let first = page.entries.first().ok_or("stored conversation is empty")?;
-        return Ok(format!("restart-ok:{}\n", first.message.text()));
+        let messages = read_all(store, id, &wait).map_err(|error| error.to_string())?;
+        let texts: Vec<String> = messages.iter().map(|message| message.text()).collect();
+        return Ok(format!("restart-ok:{}\n", texts.join("|")));
     }
     let id = ConversationId::generate();
     store
@@ -101,16 +87,15 @@ impl Extension for Consumer {
             store: service.clone(),
             conversation,
         });
-        context.publish::<HandoffContract>(handoff.clone())?;
+        context.publish::<example_conversations_handoff::HandoffContract>(handoff.clone())?;
         self.handoff = Some(handoff);
         self.service = Some(service);
-        self.directory = Some(directory);
         Ok(())
     }
 
     async fn shutdown(&mut self) -> Result<(), ExtensionError> {
         self.service = None;
-        let _ = &self.directory;
+        self.handoff = None;
         Ok(())
     }
 }
@@ -119,7 +104,6 @@ impl Extension for Consumer {
 pub fn extension() -> Box<dyn Extension> {
     Box::new(Consumer {
         service: None,
-        directory: None,
         handoff: None,
     })
 }
