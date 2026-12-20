@@ -17,6 +17,12 @@ use std::sync::Arc;
 
 struct Echo(&'static str);
 
+impl std::fmt::Debug for Echo {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_tuple("Echo").field(&self.0).finish()
+    }
+}
+
 #[async_trait]
 impl AnyFunction for Echo {
     fn name(&self) -> &str {

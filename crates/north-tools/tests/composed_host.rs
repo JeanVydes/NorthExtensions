@@ -22,7 +22,13 @@ async fn composed_tool_contributions() -> R {
     let config = dir.join("north.toml");
     write_config(&config, &repo, &rev)?;
     let root = root(&config)?;
-    assert!(matches!(sync(&config)?, SyncOutcome::Built { .. }));
+    let synced = sync(&config);
+    if synced.is_err() {
+        eprintln!("DEBUG preserved instance at {}", dir.display());
+        std::mem::forget(_tmp);
+        return Err(format!("sync failed: {synced:?}").into());
+    }
+    assert!(matches!(synced?, SyncOutcome::Built { .. }));
     let lock = lockfile::load(&root.lockfile())?;
     let published = lock.artifact().ok_or("artifact")?;
     let artifact = artifact::path_for(&root, lock.composition(), published.digest());
