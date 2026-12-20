@@ -1109,13 +1109,15 @@ dependencies = [
 [[package]]
 name = "north-daemon"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/North?rev=9302fa6bebc90bbdb2a09f0476833db3b2091201#9302fa6bebc90bbdb2a09f0476833db3b2091201"
+source = "git+https://github.com/JeanVydes/North?rev=b46d30da3a283b7fa012943e0ec3923bf0f443e0#b46d30da3a283b7fa012943e0ec3923bf0f443e0"
 dependencies = [
  "async-trait",
  "axum",
  "icr",
  "jiff",
  "norte",
+ "north-extension-api",
+ "north-extension-host",
  "north-runtime",
  "north-selection",
  "north-store-memory",
@@ -1123,6 +1125,7 @@ dependencies = [
  "raep-ports",
  "raep-server",
  "raep-types",
+ "semver",
  "serde",
  "serde_json",
  "sha2",
@@ -1135,9 +1138,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "north-extension-api"
+version = "0.1.0"
+source = "git+https://github.com/JeanVydes/North?rev=b46d30da3a283b7fa012943e0ec3923bf0f443e0#b46d30da3a283b7fa012943e0ec3923bf0f443e0"
+dependencies = [
+ "async-trait",
+ "semver",
+ "serde",
+ "thiserror",
+]
+
+[[package]]
+name = "north-extension-host"
+version = "0.1.0"
+source = "git+https://github.com/JeanVydes/North?rev=b46d30da3a283b7fa012943e0ec3923bf0f443e0#b46d30da3a283b7fa012943e0ec3923bf0f443e0"
+dependencies = [
+ "north-extension-api",
+ "rustix",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "toml",
+ "url",
+]
+
+[[package]]
 name = "north-runtime"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/North?rev=9302fa6bebc90bbdb2a09f0476833db3b2091201#9302fa6bebc90bbdb2a09f0476833db3b2091201"
+source = "git+https://github.com/JeanVydes/North?rev=b46d30da3a283b7fa012943e0ec3923bf0f443e0#b46d30da3a283b7fa012943e0ec3923bf0f443e0"
 dependencies = [
  "futures-util",
  "norte-core",
@@ -1165,7 +1195,7 @@ dependencies = [
 [[package]]
 name = "north-selection"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/North?rev=9302fa6bebc90bbdb2a09f0476833db3b2091201#9302fa6bebc90bbdb2a09f0476833db3b2091201"
+source = "git+https://github.com/JeanVydes/North?rev=b46d30da3a283b7fa012943e0ec3923bf0f443e0#b46d30da3a283b7fa012943e0ec3923bf0f443e0"
 dependencies = [
  "raep-types",
  "serde",
@@ -1176,7 +1206,7 @@ dependencies = [
 [[package]]
 name = "north-store-memory"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/North?rev=9302fa6bebc90bbdb2a09f0476833db3b2091201#9302fa6bebc90bbdb2a09f0476833db3b2091201"
+source = "git+https://github.com/JeanVydes/North?rev=b46d30da3a283b7fa012943e0ec3923bf0f443e0#b46d30da3a283b7fa012943e0ec3923bf0f443e0"
 dependencies = [
  "norte-core",
  "north-runtime",
@@ -1826,6 +1856,16 @@ checksum = "6ce2691df843ecc5d231c0b14ece2acc3efb62c0a398c7e1d875f3983ce020e3"
 dependencies = [
  "core-foundation-sys",
  "libc",
+]
+
+[[package]]
+name = "semver"
+version = "1.0.28"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
+dependencies = [
+ "serde",
+ "serde_core",
 ]
 
 [[package]]

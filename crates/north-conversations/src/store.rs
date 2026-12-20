@@ -70,6 +70,22 @@ pub trait ConversationStore: Send + Sync {
         wait: &Wait,
     ) -> Result<Option<ConversationSnapshot>, StoreError>;
 
+    /// Returns the published information of one segment belonging to the
+    /// conversation, or `None` when the conversation or segment is absent.
+    ///
+    /// Only committed successor segments are visible; prepared but
+    /// unpublished files are never exposed.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Corrupt` when the published chain is invalid.
+    fn segment_info(
+        &self,
+        id: ConversationId,
+        segment: SegmentId,
+        wait: &Wait,
+    ) -> Result<Option<ConversationInfo>, StoreError>;
+
     /// Reads one bounded page through a snapshot.
     ///
     /// # Errors

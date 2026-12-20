@@ -9,7 +9,7 @@ FIXTURE = ROOT / "fixtures" / "savant"
 REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
 NEUTRAL = {"norte-core", "norte-types", "norte-macros", "norte-tools"}
 NORTE_REV = "e9a9aebf177cfa7b9b7362bec2ae09851ef3a54d"
-NORTH_REV = "9302fa6bebc90bbdb2a09f0476833db3b2091201"
+NORTH_REV = "b46d30da3a283b7fa012943e0ec3923bf0f443e0"
 RAEP_REV = "5c42b87a85cf28968bc4d3cbe611d9690a373d70"
 
 
@@ -33,6 +33,7 @@ def verify(info, identities, fixture):
             expected = {
                 "north-runtime": NORTH_REV,
                 "north-store-memory": NORTH_REV,
+                "north-extension-api": NORTH_REV,
             }.get(name)
             if expected and not str(package["source"]).startswith(
                 f"git+https://github.com/JeanVydes/North?rev={expected}"
@@ -82,7 +83,6 @@ def production(info):
     forbidden = {
         "north-daemon",
         "north-store-memory",
-        "north-conversations-jsonl",
         "norte",
         "url",
     }
@@ -93,51 +93,66 @@ def production(info):
         )
     if not {"norte-core", "norte-tools", "north-runtime"} <= direct:
         raise SystemExit("north-agent-host: missing neutral SDK/runtime dependencies")
-    # Conversations boundaries: the domain crate is storage- and
-    # serialization-free; the JSONL backend talks only to the domain
-    # contract and neutral native message types. Neither may pull the
-    # runtime, daemon, stores, agent crates, RAEP, ICR, or inference
-    # clients/transports into the production graph.
+    # Conversations boundaries: one production package owns the contract,
+    # the JSONL backend and the native extension. It talks only to the
+    # neutral native message types and the extension composition API; it must
+    # not pull the runtime, daemon, extension host, stores, agent crates,
+    # RAEP, ICR, or inference clients/transports into its production graph.
     by_name = {package["name"]: package for package in packages.values()}
-    for crate_name, extra_forbidden in {
-        "north-conversations": {
-            "north-conversations-jsonl", "serde", "serde_json", "toml",
-        },
-        "north-conversations-jsonl": {
-            "north-agent-host", "north-agent-loop",
-        },
-    }.items():
-        crate = by_name.get(crate_name)
-        if crate is None:
-            raise SystemExit(f"{crate_name}: workspace member missing")
-        direct_names = {
-            edge["name"]
-            for edge in crate["dependencies"]
-            if edge["kind"] is None or edge["kind"] == "build"
-        }
-        forbidden_names = {
-            name
-            for name in direct_names
-            if name in extra_forbidden
-            or name in {"north-runtime", "north-daemon", "icr"}
-            or name.startswith("north-store-")
-            or name.startswith("raep-")
-            or name.split("-")[0] == "norte"
-            and name not in NEUTRAL
-        }
-        if forbidden_names:
-            raise SystemExit(
-                f"{crate_name}: forbidden dependencies: "
-                + ", ".join(sorted(forbidden_names))
-            )
+    conversation_packages = sorted(
+        name for name in by_name if name.startswith("north-conversations")
+    )
+    if conversation_packages != ["north-conversations"]:
+        raise SystemExit(
+            "Exactly one Conversations package is allowed: "
+            + ", ".join(conversation_packages)
+        )
     conversations = by_name["north-conversations"]
-    conversation_direct = {
+    direct_names = {
         edge["name"]
         for edge in conversations["dependencies"]
-        if edge["kind"] is None
+        if edge["kind"] is None or edge["kind"] == "build"
     }
-    if "norte-core" not in conversation_direct:
-        raise SystemExit("north-conversations: missing norte-core dependency")
+    forbidden_names = {
+        name
+        for name in direct_names
+        if name in {
+            "north-daemon", "north-extension-host", "north-runtime",
+            "north-agent-host", "north-agent-loop",
+        }
+        or name.startswith("north-store-")
+        or name.startswith("raep-")
+        or (name.split("-")[0] == "norte" and name not in NEUTRAL)
+    }
+    if forbidden_names:
+        raise SystemExit(
+            "north-conversations: forbidden dependencies: "
+            + ", ".join(sorted(forbidden_names))
+        )
+    if not {"norte-core", "north-extension-api"} <= direct_names:
+        raise SystemExit(
+            "north-conversations: missing norte-core or north-extension-api"
+        )
+    features = conversations.get("features", {})
+    if features.get("default") != ["jsonl"]:
+        raise SystemExit("north-conversations: default feature must be jsonl")
+    if "jsonl" not in features:
+        raise SystemExit("north-conversations: missing jsonl feature")
+    # The contract-only configuration must not pull the backend dependencies.
+    contract_only = metadata(ROOT, ("--no-default-features",))
+    contract_packages = {pkg["id"]: pkg for pkg in contract_only["packages"]}
+    contract_nodes = {node["id"]: node for node in contract_only["resolve"]["nodes"]}
+    member = next(
+        pkg for pkg in contract_packages.values() if pkg["name"] == "north-conversations"
+    )
+    for edge in contract_nodes[member["id"]]["deps"]:
+        if not any(kind["kind"] is None for kind in edge["dep_kinds"]):
+            continue
+        name = contract_packages[edge["pkg"]]["name"]
+        if name in {"serde", "serde_json", "sha2", "toml", "tokio", "async-trait"}:
+            raise SystemExit(
+                f"north-conversations contract-only pulled backend dependency: {name}"
+            )
 if __name__ == "__main__":
     identities = {}
     for mode in ((), ("--all-features",), ("--no-default-features",)):

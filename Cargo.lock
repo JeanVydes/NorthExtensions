@@ -1028,31 +1028,54 @@ dependencies = [
 name = "north-conversations"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "jiff",
  "norte-core",
- "thiserror",
- "tokio-util",
- "uuid",
-]
-
-[[package]]
-name = "north-conversations-jsonl"
-version = "0.1.0"
-dependencies = [
- "jiff",
- "norte-core",
- "north-conversations",
+ "north-extension-api",
+ "north-extension-host",
+ "semver",
  "serde",
  "serde_json",
  "sha2",
  "tempfile",
+ "thiserror",
+ "tokio",
+ "tokio-util",
  "toml",
+ "uuid",
+]
+
+[[package]]
+name = "north-extension-api"
+version = "0.1.0"
+source = "git+https://github.com/JeanVydes/North?rev=b46d30da3a283b7fa012943e0ec3923bf0f443e0#b46d30da3a283b7fa012943e0ec3923bf0f443e0"
+dependencies = [
+ "async-trait",
+ "semver",
+ "serde",
+ "thiserror",
+]
+
+[[package]]
+name = "north-extension-host"
+version = "0.1.0"
+source = "git+https://github.com/JeanVydes/North?rev=b46d30da3a283b7fa012943e0ec3923bf0f443e0#b46d30da3a283b7fa012943e0ec3923bf0f443e0"
+dependencies = [
+ "north-extension-api",
+ "rustix",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "toml",
+ "url",
 ]
 
 [[package]]
 name = "north-runtime"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/North?rev=9302fa6bebc90bbdb2a09f0476833db3b2091201#9302fa6bebc90bbdb2a09f0476833db3b2091201"
+source = "git+https://github.com/JeanVydes/North?rev=b46d30da3a283b7fa012943e0ec3923bf0f443e0#b46d30da3a283b7fa012943e0ec3923bf0f443e0"
 dependencies = [
  "futures-util",
  "norte-core",
@@ -1064,7 +1087,7 @@ dependencies = [
 [[package]]
 name = "north-store-memory"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/North?rev=9302fa6bebc90bbdb2a09f0476833db3b2091201#9302fa6bebc90bbdb2a09f0476833db3b2091201"
+source = "git+https://github.com/JeanVydes/North?rev=b46d30da3a283b7fa012943e0ec3923bf0f443e0#b46d30da3a283b7fa012943e0ec3923bf0f443e0"
 dependencies = [
  "norte-core",
  "north-runtime",
@@ -1690,6 +1713,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "semver"
+version = "1.0.28"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
+dependencies = [
+ "serde",
+ "serde_core",
+]
+
+[[package]]
 name = "serde"
 version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2035,9 +2068,9 @@ dependencies = [
 
 [[package]]
 name = "toml"
-version = "1.2.2+spec-1.1.0"
+version = "1.1.8+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5426cb1b964690d913f6c5c1a1ae0b42f428ec506bb4d452876d7a209c9bca3b"
+checksum = "20489e00e4d8741d6be680764cc12e270655e375a20d1011e844a9c3379e678d"
 dependencies = [
  "indexmap",
  "serde_core",
@@ -2202,6 +2235,7 @@ dependencies = [
  "idna",
  "percent-encoding",
  "serde",
+ "serde_derive",
 ]
 
 [[package]]

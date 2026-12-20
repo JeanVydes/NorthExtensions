@@ -1,0 +1,98 @@
+//! Shared bridge and helpers for the injected-service acceptance tests.
+#![allow(
+    dead_code,
+    reason = "each test binary uses a subset of the shared helpers"
+)]
+
+use north_conversations::{ConversationStore, ConversationWriter, ConversationsContract};
+use north_extension_api::{
+    CompositionAccess, CompositionError, Extension, ExtensionContext, ExtensionDirectory,
+    ResolveMode, ServiceId,
+};
+use std::any::{Any, TypeId};
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+pub type Check<T = ()> = Result<T, Box<dyn std::error::Error>>;
+pub type Erased = Arc<dyn Any + Send + Sync>;
+pub type Service = Arc<dyn ConversationStore<Writer = ConversationWriter>>;
+
+#[derive(Default)]
+pub struct Bridge {
+    published: BTreeMap<ServiceId, Vec<Erased>>,
+}
+
+impl CompositionAccess for Bridge {
+    fn publish(
+        &mut self,
+        service: &ServiceId,
+        _contract_type: TypeId,
+        _service_type: TypeId,
+        _version: &str,
+        value: Erased,
+    ) -> Result<(), CompositionError> {
+        self.published
+            .entry(service.clone())
+            .or_default()
+            .push(value);
+        Ok(())
+    }
+
+    fn resolve(
+        &mut self,
+        service: &ServiceId,
+        _contract_type: TypeId,
+        _service_type: TypeId,
+        mode: ResolveMode,
+    ) -> Result<Vec<Erased>, CompositionError> {
+        let values = self.published.get(service).cloned().unwrap_or_default();
+        match mode {
+            ResolveMode::Single => {
+                if values.len() == 1 {
+                    Ok(values)
+                } else {
+                    Err(CompositionError::MissingService(service.clone()))
+                }
+            }
+            ResolveMode::Optional => Ok(values.into_iter().take(1).collect()),
+            ResolveMode::All => Ok(values),
+        }
+    }
+}
+
+pub fn wait() -> north_conversations::Wait {
+    north_conversations::Wait::new(Duration::from_secs(30))
+}
+
+pub fn directory(path: &Path) -> Check<ExtensionDirectory> {
+    Ok(ExtensionDirectory::new(path.to_path_buf())?)
+}
+
+pub async fn initialize(bridge: &mut Bridge, path: &Path) -> Check<Box<dyn Extension>> {
+    let mut extension = north_conversations::extension();
+    let mut context = ExtensionContext::new(directory(path)?, bridge);
+    extension.initialize(&mut context).await?;
+    Ok(extension)
+}
+
+pub fn require(bridge: &mut Bridge, path: &Path) -> Check<Service> {
+    let mut context = ExtensionContext::new(directory(path)?, bridge);
+    Ok(context.require::<ConversationsContract>()?)
+}
+
+pub fn message(text: &str) -> north_conversations::NewMessage {
+    north_conversations::NewMessage {
+        id: north_conversations::ItemId::generate(),
+        message: norte_core::Message::user(text),
+    }
+}
+
+pub fn name(text: &str) -> Check<north_conversations::ConversationName> {
+    Ok(north_conversations::ConversationName::new(text)?)
+}
+
+pub fn page(limit: usize) -> Check<north_conversations::PageLimit> {
+    Ok(north_conversations::PageLimit::new(limit)?)
+}

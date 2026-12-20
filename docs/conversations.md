@@ -5,27 +5,28 @@ agents or inferences, choose models, manage tool grants, or own execution
 lifecycle. Those remain with the agent behavior, North supervision, and the
 Norte SDK respectively (see [architecture](../ARCHITECTURE.md)).
 
-Two crates implement this capability:
+One production package implements this capability: `north-conversations`.
+Its modules separate the public contract, the JSONL storage backend and the
+native extension lifecycle; the `jsonl` Cargo feature (enabled by default)
+selects the backend and the concrete extension. The contract alone is usable
+with `default-features = false`.
 
-- `north-conversations` — the canonical contract: identities, metadata,
-  records, commits, reads, mutations, writer waiting, and typed errors. It
-  has no Serde, filesystem, runtime, RAEP, or ICR dependency.
-- `north-conversations-jsonl` — a transactional JSONL backend implementing
-  `ConversationStore`. It is the only crate that serializes records.
+Consumers declare the service requirement in their manifest:
 
-Consumers depend on the trait and select the backend in trusted composition:
+```toml
+[requires."north.conversations.store"]
+version = "0.1.0"
+cardinality = "exactly-one"
+```
+
+and receive the typed service from the native extension context:
 
 ```rust
-use north_conversations::{ConversationStore, CreateConversation, Wait};
-use north_conversations_jsonl::{read_config, JsonlStore};
+use north_conversations::{ConversationsContract, CreateConversation, Wait};
 use std::time::Duration;
 
-// Explicit directory from composition; no environment lookup occurs inside.
-let plugin_directory = std::path::Path::new("/var/lib/harness/conversations-plugin");
-let config = read_config(plugin_directory)?.storage;
-let store = JsonlStore::open(plugin_directory, config)?;
-
-let receipt = store.create(
+let conversations = context.require::<ConversationsContract>()?;
+let receipt = conversations.create(
     CreateConversation {
         id: north_conversations::ConversationId::generate(),
         operation_id: north_conversations::OperationId::generate(),
@@ -37,6 +38,57 @@ let receipt = store.create(
 let _ = receipt;
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
+
+Consumers never open the backend, read its configuration or decide its
+filesystem location. The JSONL backend remains available for explicit
+standalone use as `north_conversations::storage::jsonl::JsonlStore` when the
+feature is enabled.
+
+An asynchronous consumer runs these blocking operations as owned blocking
+work and waits for completion; cancelling the caller is not proof that an
+already-started commit was cancelled:
+
+```rust,ignore
+let store = conversations.clone();
+let result = tokio::task::spawn_blocking(move || store.head(id, &wait)).await??;
+```
+
+## Installation as a native extension
+
+Declare the package in the North configuration with an exact Git revision:
+
+```toml
+[extensions.conversations]
+git = "https://github.com/JeanVydes/NorthExtensions"
+rev = "EXACT_40_CHARACTER_COMMIT"
+package = "north-conversations"
+disabled = false
+```
+
+Then synchronize and start:
+
+```bash
+northd extensions sync --config north.toml --north-rev "$NORTH_REV"
+northd extensions list --config north.toml
+northd extensions graph --config north.toml
+northd --config north.toml
+```
+
+The canonical extension identity `north.conversations` owns the persistent
+root `north.toml.extensions/plugins/north.conversations/`; the local alias is
+only configuration. Renaming the alias, disabling or re-enabling the extension
+never discards `config.toml`, `data/`, `locks/`, `staging/` or `retired/`.
+Plugin-local configuration is the `[storage]` table described below; North
+never parses it. Installation executes trusted native Rust code in the daemon
+process: this is not a sandbox.
+
+## Writer ownership
+
+`ConversationWriter` is opaque, non-clonable and backend-independent. It
+represents actually acquired logical ownership; the service adapter validates
+that a handle belongs to the issuing instance and rejects foreign handles with
+`InvalidWriter` before touching history. Releasing or deleting consumes the
+writer. Dropping it releases the underlying resources.
 
 ## Identities and revisions
 
@@ -186,3 +238,23 @@ detection of a full rollback to a consistent older snapshot without an
 external authority, no session/agent configuration, and no repair of
 interrupted tool calls: a pending `ToolCall` without its result is valid
 history that only a consumer may complete.
+
+## Historical navigation
+
+`get` returns active information. `snapshot` returns the commit position of
+one segment. `segment_info(conversation, segment, wait)` returns the published
+metadata of any committed segment, so a consumer can start at
+`SegmentId::root(conversation)` and follow `metadata.next` to inspect the whole
+published chain; the active segment is the final segment without a successor.
+Absent conversations or segments are `Ok(None)`; corruption stays typed.
+
+Prepared but unpublished successor files are never exposed. Historical
+`MessageRef` values remain resolvable through `resolve` while their segment is
+published, and a missing reference is `Ok(None)`, not a failure.
+
+## Later consumers
+
+Agent Loop, Compaction, Multiagent and other extensions consume the same
+typed service: they decide when to compact or which messages remain operative
+and call `transition` with the replacement history they prepared. Conversations
+performs no summarization, model selection or agent decisions.
