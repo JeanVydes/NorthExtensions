@@ -17,7 +17,7 @@ use support::{R, prepare_repository, private_tempdir, read, root, sync, write_co
 
 #[tokio::test]
 async fn composed_tool_contributions() -> R {
-    let (_tmp, dir) = private_tempdir()?;
+    let (tmp, dir) = private_tempdir()?;
     let (repo, rev) = prepare_repository(&dir)?;
     let config = dir.join("north.toml");
     write_config(&config, &repo, &rev)?;
@@ -25,7 +25,7 @@ async fn composed_tool_contributions() -> R {
     let synced = sync(&config);
     if synced.is_err() {
         eprintln!("DEBUG preserved instance at {}", dir.display());
-        std::mem::forget(_tmp);
+        std::mem::forget(tmp);
         return Err(format!("sync failed: {synced:?}").into());
     }
     assert!(matches!(synced?, SyncOutcome::Built { .. }));
