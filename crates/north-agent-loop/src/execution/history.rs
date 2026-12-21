@@ -7,9 +7,17 @@ use crate::persistence::Storage;
 use crate::service::LoopService;
 use norte_core::Message;
 use north_conversations::{
-    AppendMessages, ConversationWriter, MessageRef, NewMessage, PageLimit, ReadRequest, Sequence,
-    Wait,
+    AppendMessages, ConversationWriter, MessageProvenance, MessageRef, NewMessage, PageLimit,
+    ReadRequest, Sequence, Wait,
 };
+use north_extension_api::ExtensionId;
+
+/// Application provenance for records synthesized locally by this extension.
+pub(super) fn loop_provenance() -> Result<MessageProvenance, LoopError> {
+    ExtensionId::new("north.agent-loop")
+        .map(MessageProvenance::Extension)
+        .map_err(|_| LoopError::InvalidInput)
+}
 
 /// Loads every page of the active segment through one immutable snapshot.
 pub(super) async fn load(
@@ -102,6 +110,7 @@ pub(super) async fn commit_user(
             evidence: north_conversations::MessageEvidence::default(),
             id: request.item,
             message: message.clone(),
+            provenance: MessageProvenance::User,
         }],
     };
     let (writer, result) = storage.append(writer, append, wait.clone()).await;
@@ -123,14 +132,23 @@ pub(super) async fn commit_assistant(
     evidence: north_conversations::MessageEvidence,
     wait: &Wait,
 ) -> Result<MessageRef, LoopError> {
-    commit_message_with(storage, state, message, evidence, wait).await
+    commit_message_with(
+        storage,
+        state,
+        message,
+        MessageProvenance::Model,
+        evidence,
+        wait,
+    )
+    .await
 }
 
-/// Commits a message and its evidence in the same transaction.
+/// Commits a message, its semantic provenance, and its evidence in one transaction.
 pub(super) async fn commit_message_with(
     storage: &Storage,
     state: &mut RunState,
     message: Message,
+    provenance: MessageProvenance,
     evidence: north_conversations::MessageEvidence,
     wait: &Wait,
 ) -> Result<MessageRef, LoopError> {
@@ -143,6 +161,7 @@ pub(super) async fn commit_message_with(
             evidence: evidence.clone(),
             id: item,
             message: message.clone(),
+            provenance,
         }],
     };
     let (writer, result) = storage.append(writer, append, wait.clone()).await;

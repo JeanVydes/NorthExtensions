@@ -10,4 +10,4 @@ repository = "https://github.com/JeanVydes/NorthExtensions"
 extension_api = "0.1.0"
 
 [provides."north.conversations.store"]
-version = "0.1.0"
+version = "0.2.0"

@@ -228,18 +228,15 @@ impl Fixture {
         )?)
     }
 
-    /// Every committed native message of the consumer conversation.
-    ///
-    /// # Errors
-    /// Returns a storage or pagination failure.
-    pub fn history(&self) -> R<Vec<norte_core::Message>> {
+    /// Every committed entry (including provenance and evidence).
+    #[allow(dead_code, reason = "shared fixture used by several test targets")]
+    pub fn entries(&self) -> R<Vec<north_conversations::MessageEntry>> {
         let store = self.read_store()?;
         let wait = north_conversations::Wait::new(std::time::Duration::from_secs(5));
         let Some(snapshot) = store.head(self.conversation()?, &wait)? else {
             return Ok(Vec::new());
         };
-        let mut after = None;
-        let mut messages = Vec::new();
+        let (mut after, mut entries) = (None, Vec::new());
         loop {
             let page = store.read(
                 north_conversations::ReadRequest {
@@ -251,12 +248,17 @@ impl Fixture {
             )?;
             for entry in page.entries {
                 after = Some(entry.sequence);
-                messages.push(entry.message);
+                entries.push(entry);
             }
             if page.next.is_none() {
-                return Ok(messages);
+                return Ok(entries);
             }
         }
+    }
+
+    /// Every committed native message of the consumer conversation.
+    pub fn history(&self) -> R<Vec<norte_core::Message>> {
+        Ok(self.entries()?.into_iter().map(|e| e.message).collect())
     }
 
     /// A read-only handle over the same JSONL storage.

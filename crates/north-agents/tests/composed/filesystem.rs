@@ -53,6 +53,23 @@ group = "filesystem"
 fn history(instance: &InstanceRoot, conversation: &str) -> R {
     let entries = loop_e2e::entries(&plugin_dir(instance, "north.conversations")?, conversation)?;
     assert_eq!(entries.len(), 10);
+    assert_eq!(
+        entries.first().ok_or("user entry")?.provenance,
+        north_conversations::MessageProvenance::User
+    );
+    for index in [1, 3, 5, 7, 9] {
+        assert_eq!(
+            entries.get(index).ok_or("model entry")?.provenance,
+            north_conversations::MessageProvenance::Model
+        );
+    }
+    let fs_ext = north_extension_api::ExtensionId::new("north.filesystem")?;
+    for index in [2, 4, 6, 8] {
+        assert_eq!(
+            entries.get(index).ok_or("tool entry")?.provenance,
+            north_conversations::MessageProvenance::Extension(fs_ext.clone())
+        );
+    }
     let calls = entries
         .iter()
         .flat_map(|e| e.message.tool_calls())

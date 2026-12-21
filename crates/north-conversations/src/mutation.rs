@@ -12,6 +12,8 @@ pub struct NewMessage {
     pub id: ItemId,
     /// Complete native message, stored without transformation.
     pub message: norte_core::Message,
+    /// Mandatory semantic application origin of this message.
+    pub provenance: crate::MessageProvenance,
     /// Optional evidence committed with this message.
     pub evidence: crate::MessageEvidence,
 }

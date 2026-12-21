@@ -216,7 +216,7 @@ pub(crate) fn build_and_publish(
         let record = ConversationRecord {
             id: message.id,
             sequence,
-            data: ConversationItem::message(message.message, message.evidence),
+            data: ConversationItem::message(message.message, message.provenance, message.evidence),
         };
         builder.push(&record)?;
         sequence = sequence.incremented()?;

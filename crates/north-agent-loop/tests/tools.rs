@@ -81,6 +81,18 @@ async fn a_tool_batch_executes_and_feeds_the_next_inference() -> R {
         committed,
         "the second inference must see the committed result"
     );
+    let entries = fixture.entries()?;
+    let provenances: Vec<_> = entries.iter().map(|entry| &entry.provenance).collect();
+    let provider = north_extension_api::ExtensionId::new("example.tool-provider-a")?;
+    assert_eq!(
+        provenances,
+        vec![
+            &north_conversations::MessageProvenance::User,
+            &north_conversations::MessageProvenance::Model,
+            &north_conversations::MessageProvenance::Extension(provider),
+            &north_conversations::MessageProvenance::Model,
+        ]
+    );
     fixture.stop().await?;
     Ok(())
 }
@@ -115,6 +127,18 @@ async fn an_unavailable_tool_is_closed_with_a_safe_result() -> R {
             .parts
             .iter()
             .any(|part| matches!(part, Part::Text(text) if text.text.contains("unavailable")))
+    );
+    let entries = fixture.entries()?;
+    let provenances: Vec<_> = entries.iter().map(|entry| &entry.provenance).collect();
+    let loop_ext = north_extension_api::ExtensionId::new("north.agent-loop")?;
+    assert_eq!(
+        provenances,
+        vec![
+            &north_conversations::MessageProvenance::User,
+            &north_conversations::MessageProvenance::Model,
+            &north_conversations::MessageProvenance::Extension(loop_ext),
+            &north_conversations::MessageProvenance::Model,
+        ]
     );
     fixture.stop().await?;
     Ok(())

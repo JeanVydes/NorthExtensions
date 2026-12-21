@@ -94,6 +94,7 @@ pub fn message(text: &str) -> north_conversations::NewMessage {
         evidence: north_conversations::MessageEvidence::default(),
         id: north_conversations::ItemId::generate(),
         message: norte_core::Message::user(text),
+        provenance: north_conversations::MessageProvenance::User,
     }
 }
 

@@ -90,21 +90,16 @@ pub(crate) fn kind_shape_valid(
     items: &[ConversationItem],
 ) -> Result<(), crate::CorruptionReason> {
     use crate::CorruptionReason;
-    let all_messages = items.iter().all(|item| {
-        matches!(
-            item,
-            ConversationItem::Message(_) | ConversationItem::MessageWithEvidence(..)
-        )
-    });
+    let all_messages = items
+        .iter()
+        .all(|item| matches!(item, ConversationItem::Message { .. }));
     match kind {
         CommitKind::Create | CommitKind::Seed { .. } => {
             let first_ok = matches!(items.first(), Some(ConversationItem::Metadata(_)));
-            let rest_ok = items.iter().skip(1).all(|item| {
-                matches!(
-                    item,
-                    ConversationItem::Message(_) | ConversationItem::MessageWithEvidence(..)
-                )
-            });
+            let rest_ok = items
+                .iter()
+                .skip(1)
+                .all(|item| matches!(item, ConversationItem::Message { .. }));
             if first_ok && rest_ok {
                 Ok(())
             } else {
@@ -134,6 +129,7 @@ pub(crate) struct ScannedEntry {
     pub item_id: ItemId,
     pub sequence: Sequence,
     pub message: norte_core::Message,
+    pub provenance: crate::MessageProvenance,
     pub evidence: crate::MessageEvidence,
     pub byte_len: usize,
 }

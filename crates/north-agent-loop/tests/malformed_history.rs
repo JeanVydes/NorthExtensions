@@ -63,10 +63,25 @@ async fn malformed_causal_histories_are_rejected_without_inference() -> R {
                 name: ConversationName::new("malformed")?,
                 messages: history
                     .into_iter()
-                    .map(|message| NewMessage {
-                        evidence: north_conversations::MessageEvidence::default(),
-                        id: ItemId::generate(),
-                        message,
+                    .map(|message| {
+                        let provenance = match message.role {
+                            norte_core::Role::Assistant => {
+                                north_conversations::MessageProvenance::Model
+                            }
+                            norte_core::Role::Tool => {
+                                north_conversations::MessageProvenance::Extension(
+                                    north_extension_api::ExtensionId::new("example.provider")
+                                        .expect("valid extension id"),
+                                )
+                            }
+                            _ => north_conversations::MessageProvenance::User,
+                        };
+                        NewMessage {
+                            evidence: north_conversations::MessageEvidence::default(),
+                            id: ItemId::generate(),
+                            message,
+                            provenance,
+                        }
                     })
                     .collect(),
             },

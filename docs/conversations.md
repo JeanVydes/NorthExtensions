@@ -15,7 +15,7 @@ Consumers declare the service requirement in their manifest:
 
 ```toml
 [requires."north.conversations.store"]
-version = "0.1.0"
+version = "0.2.0"
 cardinality = "exactly-one"
 ```
 
@@ -118,24 +118,58 @@ never used as path components.
 `initialize_config` creates defaults only when absent; `read_config`
 rejects invalid files rather than inventing fallbacks.
 
-## JSONL format v1
+## Application provenance and trust boundary
+
+Every `NewMessage` requires a `MessageProvenance` (`User`, `Model`, or
+`Extension(ExtensionId)`), persisted atomically alongside the native
+`norte_core::Message` and optional `MessageEvidence`.
+
+- **Distinct from native `Role`**: a native `Role::User` message may carry
+  `MessageProvenance::Extension(_)` (for example, future external inputs).
+  Conversations never alters `Role` or injects textual origin labels into
+  model requests.
+- **Distinct from native `MessageOrigin`**: `MessageOrigin` records provider
+  generation metadata inside the native `Message`; `MessageProvenance` records
+  application-level semantic origin.
+- **Distinct from writer identity**: the extension holding `ConversationWriter`
+  (for example `north.agent-loop`) may commit `User`, `Model`, or `Extension`
+  messages on behalf of their semantic producers.
+- **Distinct from evidence**: `MessageEvidence` continues to store
+  `ContinuityProof` and `ToolDisclosures` (authentic `ToolId` + `CallId`)
+  independently of `MessageProvenance`.
+- **Trust boundary**: `ConversationStore` records the provenance supplied
+  through an authorized writer handle. It does not independently authenticate
+  human authorship, model generation, or extension origin. A stored
+  `ExtensionId` is semantic metadata, not an authorization grant. Future
+  external-input admission must derive extension provenance from authentic host
+  origin before constructing a `NewMessage`.
+
+## JSONL format v2
 
 One UTF-8 JSON object per line, LF-terminated, no pretty printing:
 
 ```json
 {"id":"<uuid>","sequence":0,"type":"metadata","data":{...}}
-{"id":"<uuid>","sequence":1,"type":"message","data":{...native Message...}}
+{"id":"<uuid>","sequence":1,"type":"message","data":{"message":{...native Message...},"provenance":{"kind":"user"}}}
 {"id":"<uuid>","sequence":2,"type":"commit","data":{...}}
 ```
 
 `type` is the adjacently tagged `ConversationItem` variant
-(`metadata` | `message` | `commit`). Message payloads are the complete
-native `norte_core::Message` values — every part, origin, usage, and cache
-class is preserved exactly. Metadata and commit DTOs use canonical scalar
-spellings (lowercase hyphenated UUIDs, RFC 3339 UTC timestamps, lowercase
-hex digests, typed enums). Decoding re-encodes the record and compares
-bytes exactly, so unknown fields and non-canonical spellings are
-corruption rather than input.
+(`metadata` | `message` | `commit`). Every `message` payload wraps the
+complete native `norte_core::Message`, mandatory tagged `provenance`
+(`{"kind":"user"}` | `{"kind":"model"}` | `{"kind":"extension","id":"<extension-id>"}`),
+and optional non-empty `evidence`. Empty `evidence` objects are rejected as
+non-canonical.
+
+Pre-provenance format v1 conversations (`schema_version = 1`) are explicitly
+rejected with `StoreError::UnsupportedFormat { version: 1 }`. Existing bytes
+are preserved untouched and never deleted, rewritten, or silently treated as
+`User`.
+
+Metadata and commit DTOs use canonical scalar spellings (lowercase hyphenated
+UUIDs, RFC 3339 UTC timestamps, lowercase hex digests, typed enums). Decoding
+re-encodes the record and compares bytes exactly, so unknown fields and
+non-canonical spellings are corruption rather than input.
 
 ## Commits, digests, and idempotency
 
@@ -145,7 +179,7 @@ synchronized. `record_count` excludes the commit record itself.
 `kind` is one of `Create`, `Append`, `Rename`, `Transition`, or `Seed`.
 Seed and Transition are one logical modification spanning two files.
 
-Commit digest (SHA-256, domain `north-conversations/commit/v1`): update
+Commit digest (SHA-256, domain `north-conversations/commit/v2`): update
 with the domain string, then length-frame (`u64` little-endian length
 prefix) each of: conversation UUID bytes, segment UUID bytes, commit
 record UUID bytes, commit sequence (`u64` LE framed), operation UUID
@@ -154,11 +188,14 @@ committed-at RFC 3339 bytes, record count (`u64` LE framed), canonical
 kind JSON bytes, request-digest hex bytes, and finally each transaction
 record's exact line bytes including LF, framed in order.
 
-Request digest (SHA-256, domain `north-conversations/request/v1`): framed
+Request digest (SHA-256, domain `north-conversations/request/v2`): framed
 modification kind tag, operation UUID, target conversation/segment/successor
 UUIDs, expected content revision where applicable, name or message-ref and
 boundary bytes where applicable, and for each supplied message its item
-UUID plus its canonical `serde_json` bytes. Timestamps and physical
+UUID, canonical `serde_json` message bytes, domain-tagged canonical
+`provenance` bytes (`north:message-provenance:v1`), and optional evidence bytes.
+Two requests reusing an `OperationId` with identical messages but different
+provenance produce `StoreError::OperationConflict`. Timestamps and physical
 sequences are excluded, so a retry after a crash recomputes the same digest.
 
 Transition `seed_digest` is the plain SHA-256 of the complete initial
@@ -193,10 +230,12 @@ without duplication or omission. Segments are never concatenated during
 reads: after a transition, the successor is the operative history.
 
 Fork copies a message prefix (per `MessageBoundary`) into a new root
-segment with fresh item identities and `SegmentOrigin::Fork` provenance;
+segment with fresh item identities, preserved `MessageProvenance` and
+`MessageEvidence`, and `SegmentOrigin::Fork` provenance;
 it works after the source is deleted. Revert publishes such a prefix as a
 successor segment inside the same conversation (`SegmentOrigin::Revert`),
-leaving all earlier segments untouched. Delete records a durable retired
+preserving `MessageProvenance` and `MessageEvidence` and leaving all earlier
+segments untouched. Delete records a durable retired
 marker, renames the folder into staging, and removes it; the identity can
 never be recreated, and interrupted deletions complete on next open.
 Corrupt conversations can still be deleted by identity.

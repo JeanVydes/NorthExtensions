@@ -51,6 +51,8 @@ pub struct MessageEntry {
     pub sequence: Sequence,
     /// The complete native message.
     pub message: norte_core::Message,
+    /// Semantic application origin committed with the native message.
+    pub provenance: crate::MessageProvenance,
     /// Evidence committed with the native message.
     pub evidence: crate::MessageEvidence,
 }

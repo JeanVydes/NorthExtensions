@@ -19,9 +19,45 @@ pub(crate) struct RecordWire {
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
 pub(crate) enum ItemWire {
     Metadata(MetadataWire),
-    Message(norte_core::Message),
-    MessageWithEvidence(norte_core::Message, crate::MessageEvidence),
+    Message(MessageWire),
     Commit(CommitWire),
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct MessageWire {
+    pub message: norte_core::Message,
+    pub provenance: ProvenanceWire,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<crate::MessageEvidence>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "kind", content = "id", rename_all = "snake_case")]
+pub(crate) enum ProvenanceWire {
+    User,
+    Model,
+    Extension(String),
+}
+
+impl ProvenanceWire {
+    pub(crate) fn from_provenance(provenance: &crate::MessageProvenance) -> Self {
+        match provenance {
+            crate::MessageProvenance::User => Self::User,
+            crate::MessageProvenance::Model => Self::Model,
+            crate::MessageProvenance::Extension(id) => Self::Extension(id.as_str().to_owned()),
+        }
+    }
+
+    pub(crate) fn into_provenance(self) -> Result<crate::MessageProvenance, CodecError> {
+        match self {
+            Self::User => Ok(crate::MessageProvenance::User),
+            Self::Model => Ok(crate::MessageProvenance::Model),
+            Self::Extension(id) => north_extension_api::ExtensionId::new(id)
+                .map(crate::MessageProvenance::Extension)
+                .map_err(|_| CodecError::InvalidRecord),
+        }
+    }
 }
 
 impl RecordWire {
@@ -33,10 +69,15 @@ impl RecordWire {
                 ConversationItem::Metadata(metadata) => {
                     ItemWire::Metadata(MetadataWire::from_metadata(metadata))
                 }
-                ConversationItem::Message(message) => ItemWire::Message(message.clone()),
-                ConversationItem::MessageWithEvidence(message, evidence) => {
-                    ItemWire::MessageWithEvidence(message.clone(), evidence.clone())
-                }
+                ConversationItem::Message {
+                    message,
+                    provenance,
+                    evidence,
+                } => ItemWire::Message(MessageWire {
+                    message: message.as_ref().clone(),
+                    provenance: ProvenanceWire::from_provenance(provenance),
+                    evidence: (!evidence.is_empty()).then(|| evidence.clone()),
+                }),
                 ConversationItem::Commit(commit) => {
                     ItemWire::Commit(CommitWire::from_commit(commit))
                 }
@@ -55,9 +96,18 @@ impl TryFrom<RecordWire> for ConversationRecord {
                 crate::ConversationMetadata::try_from(metadata)
                     .map_err(|_| CodecError::InvalidMetadata)?,
             ),
-            ItemWire::Message(message) => ConversationItem::Message(message),
-            ItemWire::MessageWithEvidence(message, evidence) => {
-                ConversationItem::MessageWithEvidence(message, evidence)
+            ItemWire::Message(message_wire) => {
+                let provenance = message_wire.provenance.into_provenance()?;
+                let evidence = match message_wire.evidence {
+                    None => crate::MessageEvidence::default(),
+                    Some(evidence) if !evidence.is_empty() => evidence,
+                    Some(_) => return Err(CodecError::NonCanonical),
+                };
+                ConversationItem::Message {
+                    message: Box::new(message_wire.message),
+                    provenance,
+                    evidence,
+                }
             }
             ItemWire::Commit(commit) => ConversationItem::Commit(
                 crate::Commit::try_from(commit).map_err(|_| CodecError::InvalidCommit)?,

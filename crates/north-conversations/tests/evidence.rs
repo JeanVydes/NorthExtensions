@@ -8,19 +8,14 @@ use common::{Check, name, read_all, temp_store, wait};
 use norte_core::{CallId, Message, Part, ToolResultPart};
 use north_conversations::{
     ConversationId, ConversationStore, CreateConversation, ForkConversation, MessageBoundary,
-    MessageEvidence, MessageRef, NewMessage, OperationId, RevertConversation, SegmentId,
-    ToolDisclosure, ToolDisclosures, TransitionConversation,
+    MessageEvidence, MessageProvenance, MessageRef, NewMessage, OperationId, RevertConversation,
+    SegmentId, ToolDisclosure, ToolDisclosures, TransitionConversation,
 };
 use north_inference_api::ContinuityProof;
 use north_tools::ToolId;
 
-#[test]
-fn evidence_survives_fork_revert_and_source_deletion() -> Check {
-    let (_directory, store) = temp_store()?;
-    let source = ConversationId::generate();
-    let item = north_conversations::ItemId::generate();
-    let call = CallId::new();
-    let evidence = MessageEvidence {
+fn sample_evidence(call: CallId) -> Check<MessageEvidence> {
+    Ok(MessageEvidence {
         continuity: Some(serde_json::from_slice::<ContinuityProof>(
             &serde_json::to_vec(&[7_u8; 32])?,
         )?),
@@ -31,7 +26,16 @@ fn evidence_survives_fork_revert_and_source_deletion() -> Check {
                 name: norte_core::ToolName::new("read")?,
             }),
         }])?,
-    };
+    })
+}
+
+#[test]
+fn evidence_survives_fork_revert_and_source_deletion() -> Check {
+    let (_directory, store) = temp_store()?;
+    let source = ConversationId::generate();
+    let item = north_conversations::ItemId::generate();
+    let call = CallId::new();
+    let evidence = sample_evidence(call)?;
     let message = Message::tool(vec![ToolResultPart::text(call, "result")]);
     store.create(
         CreateConversation {
@@ -41,6 +45,9 @@ fn evidence_survives_fork_revert_and_source_deletion() -> Check {
             messages: vec![NewMessage {
                 id: item,
                 message: message.clone(),
+                provenance: MessageProvenance::Extension(north_extension_api::ExtensionId::new(
+                    "example.provider",
+                )?),
                 evidence: evidence.clone(),
             }],
         },
@@ -97,15 +104,21 @@ fn evidence_survives_fork_revert_and_source_deletion() -> Check {
             .is_some()
     );
     let entries = read_all(&store, source, reverted)?;
+    let reverted_entry = entries.first().ok_or("reverted message")?;
+    assert_eq!(reverted_entry.evidence, evidence);
     assert_eq!(
-        entries.first().ok_or("reverted message")?.evidence,
-        evidence
+        reverted_entry.provenance,
+        MessageProvenance::Extension(north_extension_api::ExtensionId::new("example.provider")?)
     );
     store.delete(writer, &wait())?;
     let entries = read_all(&store, fork, SegmentId::root(fork))?;
     let entry = entries.first().ok_or("forked message")?;
     assert_eq!(entry.message, message);
     assert_eq!(entry.evidence, evidence);
+    assert_eq!(
+        entry.provenance,
+        MessageProvenance::Extension(north_extension_api::ExtensionId::new("example.provider")?)
+    );
     assert!(
         entry
             .message

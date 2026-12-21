@@ -113,7 +113,7 @@ fn mutate(fixture: &Fixture, change: &str) -> Check {
             copy.replace_range(pos..end, &(replacement as char).to_string());
             copy
         }
-        "schema" => text.replacen("\"schema_version\":1", "\"schema_version\":99", 1),
+        "schema" => text.replacen("\"schema_version\":2", "\"schema_version\":99", 1),
         "role" => text.replacen("\"role\":\"user\"", "\"role\":123", 1),
         "duplicate-line" => {
             let mut lines: Vec<String> = text.lines().map(ToOwned::to_owned).collect();

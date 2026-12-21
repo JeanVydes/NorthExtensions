@@ -199,7 +199,7 @@ pub(super) fn prepare_loop_repository(dir: &Path) -> R<(PathBuf, String)> {
         + "north-conversations = { path = \"../../../crates/north-conversations\" }\ntokio = { workspace = true }\n";
     write(&root.join("Cargo.toml"), &manifest)?;
     let extension = fixtures::PROVIDER_A_MANIFEST_TOML.to_owned()
-        + "\n[requires.\"north.conversations.store\"]\nversion = \"0.1.0\"\ncardinality = \"exactly-one\"\n";
+        + "\n[requires.\"north.conversations.store\"]\nversion = \"0.2.0\"\ncardinality = \"exactly-one\"\n";
     write(&root.join("extension.toml"), &extension)?;
     write(&root.join("src/lib.rs"), include_str!("loop_tool.rs.txt"))?;
     git(&repo, &["add", "-A"])?;

@@ -63,6 +63,7 @@ fn frame_message(
     hasher: &mut Sha256,
     id: ItemId,
     message: &norte_core::Message,
+    provenance: &crate::MessageProvenance,
     evidence: &crate::MessageEvidence,
 ) -> Result<(), StoreError> {
     frame(hasher, id.as_uuid().as_bytes());
@@ -73,6 +74,17 @@ fn frame_message(
         })
     })?;
     frame(hasher, &bytes);
+    frame(hasher, b"north:message-provenance:v1");
+    let provenance_bytes = serde_json::to_vec(
+        &crate::storage::jsonl::codec::record::ProvenanceWire::from_provenance(provenance),
+    )
+    .map_err(|error| {
+        StoreError::Backend(BackendFailure {
+            operation: StorageOperation::Write,
+            source: Box::new(error),
+        })
+    })?;
+    frame(hasher, &provenance_bytes);
     if !evidence.is_empty() {
         frame(hasher, b"north:message-evidence:v1");
         let encoded = serde_json::to_vec(evidence).map_err(|error| {
@@ -88,7 +100,7 @@ fn frame_message(
 
 fn request_hasher(tag: &[u8]) -> Sha256 {
     let mut hasher = Sha256::new();
-    hasher.update(b"north-conversations/request/v1");
+    hasher.update(b"north-conversations/request/v2");
     frame(&mut hasher, tag);
     hasher
 }
@@ -105,7 +117,13 @@ pub(crate) fn digest_create(
     frame(&mut hasher, conversation.as_uuid().as_bytes());
     frame(&mut hasher, name.as_str().as_bytes());
     for message in messages {
-        frame_message(&mut hasher, message.id, &message.message, &message.evidence)?;
+        frame_message(
+            &mut hasher,
+            message.id,
+            &message.message,
+            &message.provenance,
+            &message.evidence,
+        )?;
     }
     digest_of(hasher)
 }
@@ -122,7 +140,13 @@ pub(crate) fn digest_append(
     frame(&mut hasher, conversation.as_uuid().as_bytes());
     frame_u64(&mut hasher, expected.get());
     for message in messages {
-        frame_message(&mut hasher, message.id, &message.message, &message.evidence)?;
+        frame_message(
+            &mut hasher,
+            message.id,
+            &message.message,
+            &message.provenance,
+            &message.evidence,
+        )?;
     }
     digest_of(hasher)
 }
@@ -154,7 +178,13 @@ pub(crate) fn digest_transition(
     frame_u64(&mut hasher, expected.get());
     frame(&mut hasher, successor.as_uuid().as_bytes());
     for message in messages {
-        frame_message(&mut hasher, message.id, &message.message, &message.evidence)?;
+        frame_message(
+            &mut hasher,
+            message.id,
+            &message.message,
+            &message.provenance,
+            &message.evidence,
+        )?;
     }
     digest_of(hasher)
 }

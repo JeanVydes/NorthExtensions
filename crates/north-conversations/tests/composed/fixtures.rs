@@ -29,7 +29,7 @@ extension_api = "0.1.0"
 version = "0.1.0"
 
 [requires."north.conversations.store"]
-version = "0.1.0"
+version = "0.2.0"
 cardinality = "exactly-one"
 "#;
 
@@ -76,7 +76,7 @@ license = "MIT"
 extension_api = "0.1.0"
 
 [requires."north.conversations.store"]
-version = "0.1.0"
+version = "0.2.0"
 cardinality = "exactly-one"
 
 [requires."example.handoff"]

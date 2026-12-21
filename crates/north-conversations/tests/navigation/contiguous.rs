@@ -54,6 +54,7 @@ fn page_budget_keeps_a_contiguous_prefix_across_pages() -> Check {
                     evidence: north_conversations::MessageEvidence::default(),
                     id: ItemId::generate(),
                     message: norte_core::Message::user(text),
+                    provenance: north_conversations::MessageProvenance::User,
                 }],
             },
             &wait(),

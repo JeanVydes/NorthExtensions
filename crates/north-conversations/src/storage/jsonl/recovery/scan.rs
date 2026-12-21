@@ -144,9 +144,7 @@ pub(crate) fn scan_segment_each(
                 }
                 group.bytes = 0;
             }
-            ConversationItem::Metadata(_)
-            | ConversationItem::Message(_)
-            | ConversationItem::MessageWithEvidence(..) => {
+            ConversationItem::Metadata(_) | ConversationItem::Message { .. } => {
                 buffer_item(
                     record,
                     line,

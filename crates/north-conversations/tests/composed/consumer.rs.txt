@@ -56,6 +56,7 @@ fn run(store: &dyn ConversationStore<Writer = ConversationWriter>, dir: &Path) -
                     evidence: north_conversations::MessageEvidence::default(),
                     id: ItemId::generate(),
                     message: norte_core::Message::user("persisted"),
+                    provenance: north_conversations::MessageProvenance::User,
                 }],
             },
             &wait,

@@ -18,7 +18,7 @@ use std::str::FromStr;
 /// Why a physical line cannot become a domain record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CodecError {
-    /// The line is not a well-formed version-1 record.
+    /// The line is not a well-formed version-2 record.
     InvalidRecord,
     /// The metadata payload is invalid.
     InvalidMetadata,
@@ -94,7 +94,7 @@ pub(crate) fn commit_hasher(
     commit: &Commit,
 ) -> Result<Sha256, crate::StoreError> {
     let mut hasher = Sha256::new();
-    hasher.update(b"north-conversations/commit/v1");
+    hasher.update(b"north-conversations/commit/v2");
     frame(&mut hasher, conversation.as_uuid().as_bytes());
     frame(&mut hasher, segment.as_uuid().as_bytes());
     frame(&mut hasher, commit_id.as_uuid().as_bytes());
