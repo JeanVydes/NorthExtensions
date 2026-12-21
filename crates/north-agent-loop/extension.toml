@@ -1,0 +1,31 @@
+[extension]
+id = "north.agent-loop"
+name = "Agent Loop"
+version = "0.1.0"
+description = "Conversational agent execution over agents, conversations, tools and inference"
+
+[compatibility]
+extension_api = "0.1.0"
+
+[provides."north.agent-loop.execute"]
+version = "0.1.0"
+
+[requires."north.agents.registry"]
+version = "0.1.0"
+cardinality = "exactly-one"
+
+[requires."north.conversations.store"]
+version = "0.1.0"
+cardinality = "exactly-one"
+
+[requires."north.inference.catalog"]
+version = "1.0.0"
+cardinality = "exactly-one"
+
+[requires."north.inference.execute"]
+version = "1.0.0"
+cardinality = "exactly-one"
+
+[requires."north.tools.provider"]
+version = "1.0.0"
+cardinality = "zero-or-more"

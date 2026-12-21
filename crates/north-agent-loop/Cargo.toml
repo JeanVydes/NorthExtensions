@@ -18,6 +18,7 @@ north-extension-api = { workspace = true }
 north-inference-api = { workspace = true }
 north-tools = { path = "../north-tools", version = "=0.1.0" }
 norte-core = { workspace = true }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
 tokio-util = { workspace = true }
 

@@ -22,7 +22,22 @@ mod error;
 #[cfg(feature = "native")]
 mod config;
 #[cfg(feature = "native")]
+mod disclosure;
+#[cfg(feature = "native")]
+mod execution;
+#[cfg(feature = "native")]
+mod extension;
+#[cfg(feature = "native")]
 mod limits;
+#[cfg(feature = "native")]
+mod persistence;
+#[cfg(feature = "native")]
+mod projection;
+#[cfg(feature = "native")]
+mod service;
+
+#[cfg(feature = "native")]
+pub use extension::extension;
 mod outcome;
 mod request;
 

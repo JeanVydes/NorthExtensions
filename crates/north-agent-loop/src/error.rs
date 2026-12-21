@@ -74,6 +74,9 @@ pub enum LoopError {
     /// Supervised inference failed.
     #[error("inference failed")]
     Inference(#[source] north_inference_api::InferenceError),
+    /// A native tool executor failed.
+    #[error("tool execution failed")]
+    ToolExecution(#[source] norte_core::Error),
     /// Conversation storage failed.
     #[error("conversation storage failed")]
     Storage(#[source] north_conversations::StoreError),
@@ -103,6 +106,7 @@ impl fmt::Debug for LoopError {
             Self::Resolution(_) => "Resolution",
             Self::Discovery(_) => "Discovery",
             Self::Inference(_) => "Inference",
+            Self::ToolExecution(_) => "ToolExecution",
             Self::Storage(_) => "Storage",
         };
         formatter

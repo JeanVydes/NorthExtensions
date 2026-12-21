@@ -1,0 +1,33 @@
+//! Native request projection.
+//!
+//! The selected agent's instructions are applied once per request as a native
+//! system message. They are never appended to the persistent conversation and
+//! never accumulate across iterations.
+
+use crate::limits::LoopLimits;
+use north_agents::ResolvedAgent;
+use north_inference_api::InferenceRequest;
+use norte_core::{Message, ModelRequest};
+
+/// Builds one native inference request from the resolved agent and the
+/// committed-plus-current history.
+pub(crate) fn inference_request(
+    resolved: &ResolvedAgent,
+    history: &[Message],
+    limits: &LoopLimits,
+) -> InferenceRequest {
+    let definition = resolved.definition();
+    let binding = resolved.binding();
+    let mut messages = Vec::with_capacity(history.len().saturating_add(1));
+    messages.push(Message::system(definition.instructions.as_str()));
+    messages.extend(history.iter().cloned());
+    let mut request = ModelRequest::new(binding.model.clone(), messages);
+    request.params = definition.generation.clone();
+    request.reasoning = definition.reasoning;
+    request.tools = resolved.tools().registry().specs();
+    request.limits = limits.stream_limits();
+    InferenceRequest {
+        binding: binding.alias.clone(),
+        request,
+    }
+}

@@ -40,9 +40,9 @@ impl LoopLimits {
     /// Largest accepted tool calls per run.
     pub(crate) const TOOL_CALLS_MAX: u32 = 10_000;
     /// Largest accepted run deadline.
-    pub(crate) const TIMEOUT_MAX: Duration = Duration::from_secs(24 * 60 * 60);
+    pub(crate) const TIMEOUT_MAX: Duration = Duration::from_hours(24);
     /// Largest accepted writer wait.
-    pub(crate) const WRITER_WAIT_MAX: Duration = Duration::from_secs(60 * 60);
+    pub(crate) const WRITER_WAIT_MAX: Duration = Duration::from_hours(1);
     /// Largest accepted message count.
     pub(crate) const MESSAGES_MAX: usize = 1_000_000;
     /// Largest accepted aggregate history size.

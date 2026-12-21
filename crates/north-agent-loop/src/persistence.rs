@@ -1,0 +1,93 @@
+//! Owned blocking conversation storage.
+//!
+//! Every store operation is synchronous by contract, so it runs as owned
+//! blocking work. The writer is moved into the closure and returned with the
+//! result so ownership survives every ordinary error. An unexpected task
+//! failure is reported as an unknown outcome, never as a rollback.
+
+use crate::LoopError;
+use north_conversations::{
+    AppendMessages, CommitReceipt, ConversationId, ConversationSnapshot, ConversationStore,
+    ConversationWriter, MessagePage, ReadRequest, Wait,
+};
+use std::sync::Arc;
+
+/// Blocking conversation operations of one loop instance.
+pub(crate) struct Storage {
+    store: Arc<dyn ConversationStore<Writer = ConversationWriter>>,
+}
+
+impl Storage {
+    pub(crate) fn new(store: Arc<dyn ConversationStore<Writer = ConversationWriter>>) -> Self {
+        Self { store }
+    }
+
+    /// Acquires the logical writer, waiting under the caller's policy.
+    pub(crate) async fn acquire_writer(
+        &self,
+        id: ConversationId,
+        wait: Wait,
+    ) -> Result<Option<ConversationWriter>, LoopError> {
+        let store = Arc::clone(&self.store);
+        tokio::task::spawn_blocking(move || store.acquire_writer(id, &wait))
+            .await
+            .map_err(|_| LoopError::OutcomeUnknown)?
+            .map_err(LoopError::Storage)
+    }
+
+    /// Releases a writer without modifying history.
+    pub(crate) async fn release_writer(&self, writer: ConversationWriter) -> Result<(), LoopError> {
+        let store = Arc::clone(&self.store);
+        tokio::task::spawn_blocking(move || store.release_writer(writer))
+            .await
+            .map_err(|_| LoopError::OutcomeUnknown)?
+            .map_err(LoopError::Storage)
+    }
+
+    /// Reads the active segment head.
+    pub(crate) async fn head(
+        &self,
+        id: ConversationId,
+        wait: Wait,
+    ) -> Result<Option<ConversationSnapshot>, LoopError> {
+        let store = Arc::clone(&self.store);
+        tokio::task::spawn_blocking(move || store.head(id, &wait))
+            .await
+            .map_err(|_| LoopError::OutcomeUnknown)?
+            .map_err(LoopError::Storage)
+    }
+
+    /// Reads one bounded page through a snapshot.
+    pub(crate) async fn read(
+        &self,
+        request: ReadRequest,
+        wait: Wait,
+    ) -> Result<MessagePage, LoopError> {
+        let store = Arc::clone(&self.store);
+        tokio::task::spawn_blocking(move || store.read(request, &wait))
+            .await
+            .map_err(|_| LoopError::OutcomeUnknown)?
+            .map_err(LoopError::Storage)
+    }
+
+    /// Appends one commit, returning the writer together with the result.
+    ///
+    /// A task failure loses the moved writer; the caller receives an unknown
+    /// outcome and must not assume the mutation did not happen.
+    pub(crate) async fn append(
+        &self,
+        mut writer: ConversationWriter,
+        request: AppendMessages,
+        wait: Wait,
+    ) -> (Option<ConversationWriter>, Result<CommitReceipt, LoopError>) {
+        let store = Arc::clone(&self.store);
+        let task = tokio::task::spawn_blocking(move || {
+            let result = store.append(&mut writer, request, &wait);
+            (writer, result)
+        });
+        match task.await {
+            Ok((writer, result)) => (Some(writer), result.map_err(LoopError::Storage)),
+            Err(_) => (None, Err(LoopError::OutcomeUnknown)),
+        }
+    }
+}

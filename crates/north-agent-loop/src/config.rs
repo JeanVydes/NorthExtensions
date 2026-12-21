@@ -6,6 +6,7 @@
 
 use crate::limits::{InvalidLimit, LoopLimits};
 use serde::Deserialize;
+use std::io::Read;
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::path::Path;
 use std::time::Duration;
@@ -61,6 +62,10 @@ struct HistoryDocument {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+#[allow(
+    clippy::struct_field_names,
+    reason = "field names mirror the documented TOML keys"
+)]
 struct InferenceDocument {
     max_part_bytes: Option<usize>,
     max_total_bytes: Option<usize>,
@@ -70,6 +75,10 @@ struct InferenceDocument {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+#[allow(
+    clippy::struct_field_names,
+    reason = "field names mirror the documented TOML keys"
+)]
 struct ToolsDocument {
     max_output_bytes: Option<usize>,
     max_total_output_bytes: Option<usize>,
@@ -91,8 +100,8 @@ fn bounded_u32(value: Option<u32>, default: u32) -> Result<NonZeroU32, ConfigErr
     NonZeroU32::new(value.unwrap_or(default)).ok_or(ConfigError::InvalidLimit)
 }
 
-fn millis(value: Option<u64>, default: u64) -> Result<Duration, ConfigError> {
-    Ok(Duration::from_millis(value.unwrap_or(default)))
+fn millis(value: Option<u64>, default: u64) -> Duration {
+    Duration::from_millis(value.unwrap_or(default))
 }
 
 impl ConfigDocument {
@@ -124,8 +133,8 @@ impl ConfigDocument {
             max_concurrent_runs: positive(execution.max_concurrent_runs, 8)?,
             max_inferences: bounded_u32(execution.max_inferences, 32)?,
             max_tool_calls: bounded_u32(execution.max_tool_calls, 64)?,
-            timeout: millis(execution.timeout_ms, 300_000)?,
-            writer_wait: millis(execution.writer_wait_ms, 30_000)?,
+            timeout: millis(execution.timeout_ms, 300_000),
+            writer_wait: millis(execution.writer_wait_ms, 30_000),
             page_size: positive(history.page_size, 64)?,
             max_messages: positive(history.max_messages, 4_096)?,
             max_history_bytes: positive(history.max_bytes, 16 * 1024 * 1024)?,
@@ -184,7 +193,6 @@ pub(crate) fn load(directory: &Path) -> Result<LoopLimits, ConfigError> {
     }
     let file = std::fs::File::open(&path).map_err(|_| ConfigError::Io)?;
     let mut bytes = Vec::new();
-    use std::io::Read;
     file.take(u64::try_from(CONFIG_BYTES.saturating_add(1)).unwrap_or(u64::MAX))
         .read_to_end(&mut bytes)
         .map_err(|_| ConfigError::Io)?;
