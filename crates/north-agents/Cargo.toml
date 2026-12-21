@@ -20,7 +20,7 @@ native = [
 north-extension-api = { workspace = true }
 north-inference-api = { workspace = true }
 north-selection = { workspace = true }
-north-tools = { path = "../north-tools" }
+north-tools = { path = "../north-tools", version = "=0.1.0" }
 norte-core = { workspace = true }
 thiserror = { workspace = true }
 
