@@ -162,6 +162,13 @@ pub(super) fn prepare_repository(dir: &Path) -> R<(PathBuf, String)> {
     }
     package(
         &repo,
+        "fixtures/consumers/example-loop-consumer",
+        &fixtures::loop_consumer_manifest(),
+        fixtures::LOOP_CONSUMER_MANIFEST_TOML,
+        fixtures::LOOP_CONSUMER_SOURCE,
+    )?;
+    package(
+        &repo,
         "fixtures/consumers/example-standalone",
         &fixtures::standalone_manifest(),
         fixtures::STANDALONE_MANIFEST_TOML,

@@ -1,0 +1,71 @@
+//! Fixture consumer of the installed agent loop.
+//!
+//! It proves that an independent extension resolves the published
+//! `AgentLoopContract` through ordinary host injection and that the service
+//! executes a cancelled run without inference.
+
+use async_trait::async_trait;
+use north_agent_loop::{AgentLoopContract, RunRequest};
+use north_conversations::{
+    ConversationId, ConversationName, ConversationsContract, CreateConversation, ItemId,
+    OperationId, Wait,
+};
+use north_extension_api::{Extension, ExtensionContext, ExtensionError};
+use norte_core::Message;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio_util::sync::CancellationToken;
+
+struct LoopConsumer;
+
+#[async_trait]
+impl Extension for LoopConsumer {
+    async fn initialize(
+        &mut self,
+        context: &mut ExtensionContext<'_>,
+    ) -> Result<(), ExtensionError> {
+        let service = context.require::<AgentLoopContract>()?;
+        let conversations = context.require::<ConversationsContract>()?;
+        let conversation = ConversationId::generate();
+        let store = Arc::clone(&conversations);
+        tokio::task::spawn_blocking(move || {
+            store.create(
+                CreateConversation {
+                    id: conversation,
+                    operation_id: OperationId::generate(),
+                    name: ConversationName::new("composed")?,
+                    messages: Vec::new(),
+                },
+                &Wait::new(Duration::from_secs(5)),
+            )
+        })
+        .await
+        .map_err(|_| ExtensionError::message("conversation task failed"))?
+        .map_err(|_| ExtensionError::message("conversation creation failed"))?;
+        let cancellation = CancellationToken::new();
+        cancellation.cancel();
+        let request = RunRequest {
+            conversation,
+            agent: None,
+            operation: OperationId::generate(),
+            item: ItemId::generate(),
+            message: Message::user("composed"),
+        };
+        let marker = match service.run(request, cancellation).await {
+            Err(_) => "loop=cancelled\n",
+            Ok(_) => "loop=unexpected\n",
+        };
+        std::fs::write(context.directory().root().join("marker.txt"), marker)
+            .map_err(|_| ExtensionError::message("marker write failed"))
+    }
+
+    async fn shutdown(&mut self) -> Result<(), ExtensionError> {
+        Ok(())
+    }
+}
+
+/// Fixed conventional factory for this fixture package.
+#[must_use]
+pub fn extension() -> Box<dyn Extension> {
+    Box::new(LoopConsumer)
+}

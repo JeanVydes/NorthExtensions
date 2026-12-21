@@ -2,16 +2,12 @@
 
 use super::inference::Scripted;
 use super::operations::Operations;
-use super::{R, agents, models};
-use north_agents::{AgentRegistry, AgentsContract};
-use north_extension_api::ProvidedServiceRef;
-use north_extension_api::{ExtensionId, ServiceContract};
+use super::{agents, models};
+use north_agents::AgentsContract;
+use north_extension_api::ExtensionId;
 use north_extension_host::{HostError, HostServiceDeclaration, HostServiceSet, HostServiceSource};
-use north_inference_api::{
-    InferenceContract, InferenceService, ModelCatalog, ModelCatalogContract,
-};
-use north_operation_api::{OperationContract, OperationContributor};
-use north_tools::ToolProviderContract;
+use north_inference_api::{InferenceContract, ModelCatalogContract};
+use north_operation_api::OperationContract;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 

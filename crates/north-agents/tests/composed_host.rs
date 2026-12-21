@@ -15,7 +15,7 @@ mod icr;
 #[path = "composed/support.rs"]
 mod support;
 
-use config::{write_config, write_service_config};
+use config::{write_config, write_loop_config, write_loop_service_config, write_service_config};
 use daemon::spawn;
 use north_extension_api::ExtensionId;
 use north_extension_host::commands::SyncOutcome;
@@ -167,5 +167,28 @@ fn composed_agents_registry_and_consumer_resolution() -> R {
             .join("config.toml")
             .is_file()
     );
+    Ok(())
+}
+
+#[test]
+fn composed_loop_service_reaches_an_independent_consumer() -> R {
+    let (_tmp, dir) = private_tempdir()?;
+    let (repo, rev) = prepare_repository(&dir)?;
+    let config_path = dir.join("north.toml");
+    write_loop_config(&config_path, &repo, &rev)?;
+    assert!(matches!(sync(&config_path)?, SyncOutcome::Built { .. }));
+    let instance = root(&config_path)?;
+    let lock = lockfile::load(&instance.lockfile())?;
+    let digest = lock.artifact().ok_or("artifact")?.digest();
+    let artifact = artifact::path_for(&instance, lock.composition(), digest);
+    let registry = icr::registry_of(&artifact::cargo_lock_path_for(
+        &instance,
+        lock.composition(),
+        digest,
+    ))?;
+    write_loop_service_config(&config_path, &repo, &rev, &registry)?;
+    run_once(&artifact, &config_path)?;
+    let marker = read_at(&plugin_dir(&instance, "example.loop-consumer")?.join("marker.txt"))?;
+    assert_eq!(marker, "loop=cancelled\n");
     Ok(())
 }
