@@ -49,20 +49,46 @@ pub(super) async fn execute(
         let result = match resolved.tools().identity(&call.name) {
             None => ToolResultPart::error(call.call_id, UNAVAILABLE),
             Some(_identity) => {
-                let scoped = base.clone().with_call(call.call_id);
-                let executed = tokio::select! {
-                    biased;
-                    () = context.cancellation.cancelled() => return Err(context.stopped()),
-                    result = registry.execute(&scoped, &call.name, call.arguments.clone()) => result,
+                let call_id = call.call_id;
+                let tool_name = call.name;
+                let scoped = base.clone().with_call(call_id);
+                let mut executed =
+                    std::pin::pin!(registry.execute(&scoped, &tool_name, call.arguments));
+                // On stop, keep awaiting the same future instead of abandoning
+                // it: capacity and authority stay held until the executor
+                // settles. A cooperative executor observes the tool context
+                // cancellation; an uncooperative one bounds shutdown.
+                let mut stopped = false;
+                let settled = loop {
+                    tokio::select! {
+                        biased;
+                        () = context.cancellation.cancelled(), if !stopped => stopped = true,
+                        result = executed.as_mut() => break result,
+                    }
                 };
-                match executed {
+                if stopped {
+                    if let Ok(output) = settled {
+                        let result = disclosure::result(
+                            &service.limits,
+                            &mut state.output_budget,
+                            call_id,
+                            output,
+                        )?;
+                        state.tool_calls = state
+                            .tool_calls
+                            .checked_add(1)
+                            .ok_or(LoopError::RequestLimit)?;
+                        commit_message(storage, state, Message::tool(vec![result]), wait).await?;
+                    }
+                    return Err(context.stopped());
+                }
+                match settled {
                     Ok(output) => disclosure::result(
                         &service.limits,
                         &mut state.output_budget,
-                        call.call_id,
+                        call_id,
                         output,
                     )?,
-                    Err(_) if context.cancellation.is_cancelled() => return Err(context.stopped()),
                     Err(error) => return Err(LoopError::ToolExecution(error)),
                 }
             }

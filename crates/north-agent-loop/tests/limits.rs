@@ -175,7 +175,6 @@ async fn an_invalid_configuration_rejects_initialization() -> R {
 
 #[tokio::test]
 async fn the_deadline_governs_a_blocking_tool() -> R {
-    let started = std::time::Instant::now();
     let fixture = host::Fixture::start(host::Options {
         agents: registry(echo_selector()?)?,
         models: catalog()?,
@@ -190,10 +189,10 @@ async fn the_deadline_governs_a_blocking_tool() -> R {
     .await?;
     let result = fixture.result()?;
     assert!(result.contains("DeadlineExceeded"), "{result}");
-    assert!(
-        started.elapsed() < std::time::Duration::from_secs(4),
-        "the run waited for the tool instead of its deadline"
-    );
+    // The executor observed the run token and settled before capacity was
+    // released; the loop never abandoned the in-flight tool future.
+    let calls = support::tools::calls(&fixture.root, "example.tool-provider-a")?;
+    assert_eq!(calls, vec!["observed".to_owned()]);
     fixture.stop().await?;
     Ok(())
 }

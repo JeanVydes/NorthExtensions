@@ -176,8 +176,22 @@ impl AnyFunction for Echo {
                 .map_err(|_| norte_core::Error::InvalidInput("call record failed".to_owned()))?;
             return Ok(ToolOutput::text("cancelled"));
         }
-        if !self.delay_ms.checked_mul(0).is_some_and(|_| false) && self.delay_ms > 0 {
-            tokio::time::sleep(std::time::Duration::from_millis(self.delay_ms)).await;
+        if self.delay_ms > 0 {
+            let duration = std::time::Duration::from_millis(self.delay_ms);
+            let cancellation = context.cancellation();
+            tokio::select! {
+                () = cancellation.cancelled() => {
+                    let mut record = self.calls.lock().map_err(|_| {
+                        norte_core::Error::InvalidInput("call record poisoned".to_owned())
+                    })?;
+                    writeln!(record, "observed")
+                        .map_err(|_| norte_core::Error::InvalidInput("call record failed".to_owned()))?;
+                    return Err(norte_core::Error::InvalidInput(
+                        "the run stopped".to_owned(),
+                    ));
+                }
+                () = tokio::time::sleep(duration) => {}
+            }
         }
         let text = arguments
             .get("text")

@@ -48,6 +48,14 @@ pub(crate) struct RunContext {
     _watcher: Watched,
 }
 
+impl Drop for RunContext {
+    fn drop(&mut self) {
+        // Dropping the caller future must not leave admitted work without a
+        // cancellation signal.
+        self.cancellation.cancel();
+    }
+}
+
 impl RunContext {
     /// Classifies why the run token fired.
     pub(crate) fn stopped(&self) -> LoopError {

@@ -239,6 +239,23 @@ asynchronous but does not expose token-by-token streaming. Tool progress
 available through the native `ToolContext` remains the tool provider's
 concern. The loop does not fabricate streaming by splitting completed text.
 
+## Authority model
+
+North's daemon is explicitly single-owner. One `Owner` (principal and scope)
+is configured per instance, and one bearer credential authenticates as
+exactly that principal: the RAEP access adapter holds a single principal and a
+single credential, and its authorizer requires the authenticated principal to
+equal the configured one. Operation behavior admission re-checks that the
+invocation principal is the host owner and rejects any tenant-qualified
+principal.
+
+Conversations has no per-conversation principal or session association. Its
+store instance is created once inside the daemon's extension directory and is
+therefore scoped to that owner. Every authorized session of the owner shares
+the same conversation space by design; there is no second authority inside one
+instance to mix. A future per-conversation ACL would be a new Conversations
+ownership contract, not an implicit guarantee of this loop.
+
 ## The RAEP operation
 
 The loop contributes its own `north.agent-loop.execute` RAEP operation through
