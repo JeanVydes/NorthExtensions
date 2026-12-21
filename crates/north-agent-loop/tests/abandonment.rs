@@ -2,7 +2,7 @@
 #![cfg(feature = "native")]
 mod support;
 
-use north_agent_loop::{AgentLoop, LoopError, RunRequest};
+use north_agent_loop::{AgentLoop, DeliveryPolicy, InputId, LoopError, SubmitRequest, WakePolicy};
 use north_conversations::{
     ConversationId, ConversationName, ConversationStore, CreateConversation, ItemId, OperationId,
     StoreError, Wait,
@@ -76,12 +76,15 @@ impl Setup {
         })
     }
 
-    fn request(&self) -> RunRequest {
-        RunRequest {
+    fn request(&self) -> SubmitRequest {
+        SubmitRequest {
             conversation: self.conversation,
             agent: None,
             operation: OperationId::generate(),
             item: ItemId::generate(),
+            input: InputId::generate(),
+            delivery: DeliveryPolicy::Submit,
+            wake: WakePolicy::WakeIfIdle,
             message: norte_core::Message::user("hello"),
         }
     }
@@ -197,11 +200,14 @@ async fn shutdown_drains_an_abandoned_run() -> R {
         loop {
             let result = service
                 .run(
-                    RunRequest {
+                    SubmitRequest {
                         conversation: request.conversation,
                         agent: request.agent.clone(),
                         operation: request.operation,
                         item: request.item,
+                        input: InputId::generate(),
+                        delivery: DeliveryPolicy::Submit,
+                        wake: WakePolicy::WakeIfIdle,
                         message: request.message.clone(),
                     },
                     CancellationToken::new(),

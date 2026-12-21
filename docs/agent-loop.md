@@ -60,7 +60,13 @@ It requires the following services:
 - `north.tools.provider` 1.0.0, zero or more.
 - `north.operations.contribute` 0.1.0, exactly one (host-provided).
 
-It provides `north.agent-loop.execute` 0.1.0.
+It provides:
+
+- `north.agent-loop.execute` `0.2.0` (`AgentLoopContract`, shared, also exposed as
+  a supervised RAEP operation of the same name and version).
+- `north.agent-loop.external-input` `0.1.0` (`ExternalInputContract`, published
+  via `ExtensionContext::publish_scoped` so each consuming extension is bound
+  permanently to its host-authenticated `ExtensionId`).
 
 The host inference grants are ordinary extension grants, for example:
 
@@ -84,6 +90,7 @@ max_inferences = 32
 max_tool_calls = 64
 timeout_ms = 300000
 writer_wait_ms = 30000
+settlement_timeout_ms = 10000
 
 [history]
 page_size = 64
@@ -100,6 +107,19 @@ max_continuity_bytes = 1048576
 max_output_bytes = 1048576
 max_total_output_bytes = 4194304
 max_output_parts = 128
+
+[queue]
+max_pending_per_conversation = 32
+max_total_pending = 512
+
+[observation]
+max_retained_executions = 256
+max_events_per_execution = 512
+
+[retry]
+max_retries = 3
+base_delay_ms = 1000
+max_delay_ms = 30000
 ```
 
 Limits are validated at startup: zero is rejected where a positive value is
@@ -118,24 +138,34 @@ absence of the file uses defaults and needs no writable directory.
 Another extension requires the contract during initialization:
 
 ```rust
-use north_agent_loop::{AgentLoopContract, RunRequest};
+use north_agent_loop::{
+    AgentLoopContract, DeliveryPolicy, InputId, SubmitRequest, WakePolicy,
+};
 use north_conversations::{ConversationId, ItemId, OperationId};
 use norte_core::Message;
 
 let loop_service = context.require::<AgentLoopContract>()?;
-let outcome = loop_service
-    .run(
-        RunRequest {
-            conversation: ConversationId::from_str("...")?,
-            agent: None,
-            operation: OperationId::generate(),
-            item: ItemId::generate(),
-            message: Message::user("hello"),
-        },
-        cancellation,
-    )
+let receipt = loop_service
+    .submit(SubmitRequest {
+        conversation: ConversationId::from_str("...")?,
+        agent: None,
+        input: InputId::generate(),
+        operation: OperationId::generate(),
+        item: ItemId::generate(),
+        message: Message::user("hello"),
+        delivery: DeliveryPolicy::Submit,
+        wake: WakePolicy::WakeIfIdle,
+    })
     .await?;
 ```
+
+Independent extensions delivering background or external inputs (such as future
+Shell or multiagent extensions) require `ExternalInputContract` (`0.1.0`) and
+receive an `Arc<dyn ExternalInput>` bound by North to their authentic
+`ExtensionId`. Committed messages always stamp
+`MessageProvenance::Extension(authenticated_id)` while preserving native
+`Role::User`; callers cannot forge human, model, or another extension's
+provenance.
 
 The caller creates the conversation through Conversations first. `operation`
 and `item` are caller-owned stable identities for the initial user-message

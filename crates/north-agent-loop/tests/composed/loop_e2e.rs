@@ -2,7 +2,7 @@
 use super::support::R;
 use super::{
     daemon,
-    loop_client::{attach, connect, invoke},
+    loop_client::{active, attach, connect, invoke, observe},
     loop_setup::{Witness, prepare},
 };
 use north_conversations::{
@@ -126,6 +126,17 @@ async fn composed_loop_executes_through_raep_and_reopens_after_process_restart()
     assert_eq!(outcome.termination, "completed");
     assert_eq!(outcome.inferences, 2);
     assert_eq!(outcome.tool_calls, 1);
+    let page = observe(&mut client, &binding, &outcome.execution).await?;
+    assert_eq!(page.phase, "terminal");
+    assert!(page.events.iter().any(|e| e.event == "inference-started"));
+    assert!(page.events.iter().any(|e| e.event == "tool-settled"));
+    assert!(page.events.iter().any(|e| e.event == "terminal"));
+    assert!(
+        active(&mut client, &binding, &conversation)
+            .await?
+            .execution
+            .is_none()
+    );
     verify_first(&witness, &conversations, &tool, &conversation)?;
     let mut second_client = connect(address).await?;
     let other = attach(&mut second_client).await?;
@@ -154,7 +165,9 @@ async fn composed_loop_executes_through_raep_and_reopens_after_process_restart()
     let requests = witness.requests()?;
     assert_eq!(requests.len(), 4);
     assert!(
-        requests[3]
+        requests
+            .get(3)
+            .ok_or("fourth request")?
             .messages
             .iter()
             .any(|m| m.content.as_deref() == Some("answer-2"))

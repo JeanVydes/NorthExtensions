@@ -3,7 +3,7 @@
 mod support;
 
 use norte_core::{CallId, Message, Part, Role, ToolCallPart, ToolName, ToolResultPart};
-use north_agent_loop::{LoopError, RunRequest};
+use north_agent_loop::{DeliveryPolicy, InputId, LoopError, SubmitRequest, WakePolicy};
 use north_conversations::{
     ConversationId, ConversationName, ConversationStore, CreateConversation, ItemId, NewMessage,
     OperationId, Wait,
@@ -89,11 +89,14 @@ async fn malformed_causal_histories_are_rejected_without_inference() -> R {
         )?;
         let result = service
             .run(
-                RunRequest {
+                SubmitRequest {
                     conversation,
                     agent: None,
                     operation: OperationId::generate(),
                     item: ItemId::generate(),
+                    input: InputId::generate(),
+                    delivery: DeliveryPolicy::Submit,
+                    wake: WakePolicy::WakeIfIdle,
                     message: Message::user("continue"),
                 },
                 CancellationToken::new(),

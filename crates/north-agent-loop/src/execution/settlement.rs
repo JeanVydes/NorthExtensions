@@ -1,16 +1,169 @@
-//! Settlement of one run's committed state.
+//! Bounded terminal settlement separated from ordinary execution cancellation.
+//!
+//! When an execution stops (due to cancellation, interrupt, deadline, or tool
+//! budget exhaustion) after an assistant tool-call batch was committed, every
+//! remaining committed tool call must be settled honestly without executing
+//! unstarted tools, using a bounded settlement `Wait` detached from ordinary
+//! execution cancellation.
 
 use super::RunState;
-use crate::{RunOutcome, RunTermination};
+use super::history::{commit_message_with, loop_provenance};
+use crate::LoopError;
+use crate::observe::{ObservationEvent, ToolSettlementKind};
+use crate::outcome::{ExecutionPhase, RunOutcome, RunTermination};
+use crate::persistence::Storage;
+use crate::service::{LoopService, RunContext};
+use norte_core::{CallId, Message, ToolCallPart, ToolResultPart};
+use north_conversations::{MessageEvidence, ToolDisclosure, ToolDisclosures, Wait};
 
-/// Builds the outcome from committed state only.
-pub(super) fn settle(state: &RunState, termination: RunTermination) -> RunOutcome {
+/// Honest explanation committed when a started tool call is stopped by
+/// cancellation or deadline before disclosing output.
+pub(super) const TOOL_CANCELLED: &str = "The tool execution was cancelled before completion. Its outcome is unknown and it was not retried.";
+
+/// Honest explanation committed when tool disclosure was denied by revocation.
+pub(super) const TOOL_DISCLOSURE_DENIED: &str =
+    "The tool output was not authorized for disclosure.";
+
+/// Honest explanation committed when a committed tool call was never started.
+pub(super) const TOOL_NOT_EXECUTED_CANCELLED: &str =
+    "The tool call was not executed because the execution was cancelled.";
+
+/// Honest explanation committed when a committed tool call exceeded the run deadline.
+pub(super) const TOOL_NOT_EXECUTED_DEADLINE: &str =
+    "The tool call was not executed because the execution deadline elapsed.";
+
+/// Honest explanation committed when a committed tool call exceeded the tool-call budget.
+pub(super) const TOOL_NOT_EXECUTED_LIMIT: &str =
+    "The tool call was not executed because the tool-call budget was exhausted.";
+
+/// Honest explanation committed when an earlier call in the batch failed.
+pub(super) const TOOL_NOT_EXECUTED_ABORTED: &str =
+    "The tool call was not executed because an earlier tool call in the batch failed.";
+
+/// Builds a bounded storage `Wait` for terminal settlement.
+///
+/// Detached from `context.cancellation` so ordinary cancellation never blocks
+/// required settlement commits, while still bounded by `settlement_timeout`
+/// and daemon `shutdown`.
+pub(super) fn settlement_wait(service: &LoopService, _context: &RunContext) -> Wait {
+    Wait::new(service.inner.limits.settlement_timeout)
+}
+
+/// Builds the settled outcome from committed state only.
+pub(super) fn settle(
+    context: &RunContext,
+    state: &RunState,
+    termination: RunTermination,
+) -> RunOutcome {
     RunOutcome {
+        execution: context.execution,
         conversation: state.snapshot.conversation_id,
         revision: state.revision,
         last_assistant: state.last_assistant,
         termination,
         inferences: state.inferences,
         tool_calls: state.tool_calls,
+        usage: state.usage.clone(),
     }
+}
+
+/// Commits honest terminal error results for one or more committed tool calls
+/// using the bounded settlement `Wait`.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "settles a committed tool batch atomically without re-executing tools"
+)]
+pub(super) async fn settle_calls(
+    service: &LoopService,
+    storage: &Storage,
+    state: &mut RunState,
+    calls: &[ToolCallPart],
+    reason: &str,
+    kind: ToolSettlementKind,
+    context: &RunContext,
+) -> Result<(), LoopError> {
+    if calls.is_empty() {
+        return Ok(());
+    }
+    context.record.set_phase(ExecutionPhase::Settling);
+    let results: Vec<ToolResultPart> = calls
+        .iter()
+        .map(|call| ToolResultPart::error(call.call_id, reason))
+        .collect();
+    let disclosures: Vec<ToolDisclosure> = calls
+        .iter()
+        .map(|call| ToolDisclosure {
+            call: call.call_id,
+            tool: None,
+        })
+        .collect();
+    let evidence = MessageEvidence {
+        continuity: None,
+        disclosures: ToolDisclosures::try_from(disclosures)
+            .map_err(|_| LoopError::InvalidHistory)?,
+    };
+    let wait = settlement_wait(service, context);
+    commit_message_with(
+        service,
+        storage,
+        state,
+        Message::tool(results),
+        loop_provenance()?,
+        evidence,
+        &wait,
+        context,
+        false,
+    )
+    .await?;
+    for call in calls {
+        context.record.emit(ObservationEvent::ToolSettled {
+            call_id: call.call_id,
+            status: kind,
+        });
+    }
+    Ok(())
+}
+
+/// Commits one settled error result for a single tool call using the bounded
+/// settlement `Wait`.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "settles one started tool call with honest provenance and observation"
+)]
+pub(super) async fn settle_one(
+    service: &LoopService,
+    storage: &Storage,
+    state: &mut RunState,
+    call_id: CallId,
+    reason: &str,
+    kind: ToolSettlementKind,
+    context: &RunContext,
+) -> Result<(), LoopError> {
+    context.record.set_phase(ExecutionPhase::Settling);
+    let evidence = MessageEvidence {
+        continuity: None,
+        disclosures: ToolDisclosures::try_from(vec![ToolDisclosure {
+            call: call_id,
+            tool: None,
+        }])
+        .map_err(|_| LoopError::InvalidHistory)?,
+    };
+    let wait = settlement_wait(service, context);
+    commit_message_with(
+        service,
+        storage,
+        state,
+        Message::tool(vec![ToolResultPart::error(call_id, reason)]),
+        loop_provenance()?,
+        evidence,
+        &wait,
+        context,
+        false,
+    )
+    .await?;
+    context.record.emit(ObservationEvent::ToolSettled {
+        call_id,
+        status: kind,
+    });
+    Ok(())
 }

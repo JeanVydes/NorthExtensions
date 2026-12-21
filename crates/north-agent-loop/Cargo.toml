@@ -16,7 +16,6 @@ native = [
     "dep:sha2",
     "dep:tokio",
     "dep:toml",
-    "dep:uuid",
 ]
 
 [dependencies]
@@ -31,17 +30,20 @@ norte-core = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 tokio-util = { workspace = true }
+uuid = { workspace = true }
 
 schemars = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"], optional = true }
 sha2 = { workspace = true, optional = true }
 serde_ignored = { workspace = true, optional = true }
-tokio = { workspace = true, features = ["sync"], optional = true }
+tokio = { workspace = true, features = ["sync", "time"], optional = true }
 toml = { workspace = true, optional = true }
-uuid = { workspace = true, optional = true }
 
 [dev-dependencies]
 norte-tools.workspace = true
+raep-client = { git = "https://github.com/JeanVydes/RAEP", rev = "5c42b87a85cf28968bc4d3cbe611d9690a373d70", version = "=0.2.0" }
+raep-net = { git = "https://github.com/JeanVydes/RAEP", rev = "5c42b87a85cf28968bc4d3cbe611d9690a373d70", version = "=0.2.0" }
+raep-types = { git = "https://github.com/JeanVydes/RAEP", rev = "5c42b87a85cf28968bc4d3cbe611d9690a373d70", version = "=0.2.0" }
 rustix = { version = "=1.1.6", features = ["fs"] }
 north-conversations = { path = "../north-conversations", version = "=0.1.0", features = ["jsonl"] }
 north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "7bc10dc16a3d7f957211fb69cb74c925f10691be", version = "=0.1.0" }

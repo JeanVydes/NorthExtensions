@@ -2,7 +2,7 @@
 #![cfg(feature = "native")]
 mod support;
 
-use north_agent_loop::{LoopError, RunRequest};
+use north_agent_loop::{DeliveryPolicy, InputId, LoopError, SubmitRequest, WakePolicy};
 use north_conversations::{
     ConversationId, ConversationName, CreateConversation, ItemId, OperationId, Wait,
 };
@@ -120,11 +120,14 @@ async fn committed_results_require_live_original_provider_on_every_dispatch() ->
         &north_extension_api::ExtensionId::new("example.tool-provider-a")?,
     ))?;
     let service = fixture.take_service()?;
-    let request = || RunRequest {
+    let request = || SubmitRequest {
         conversation,
         agent: None,
         operation: OperationId::generate(),
         item: ItemId::generate(),
+        input: InputId::generate(),
+        delivery: DeliveryPolicy::Submit,
+        wake: WakePolicy::WakeIfIdle,
         message: norte_core::Message::user("hello"),
     };
     let first = request();

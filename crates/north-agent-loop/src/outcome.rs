@@ -1,9 +1,110 @@
-//! The typed result of one loop execution.
+//! Execution lifecycle states, usage accounting, and settled outcomes.
 
+use crate::identity::LoopExecutionId;
+use norte_core::Usage;
 use north_conversations::{ContentRevision, ConversationId, MessageRef};
+use north_inference_api::ExecutionId;
 
-/// Where the run committed its result and why it terminated.
+/// Explicit lifecycle phase of one admitted Agent Loop execution.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ExecutionPhase {
+    /// Queued awaiting dispatch or conversation availability.
+    Pending,
+    /// Admitted and holding execution ownership.
+    Admitted,
+    /// Loading committed conversation history.
+    Loading,
+    /// Reconciling interrupted historical tool calls.
+    Recovering,
+    /// Preparing the next inference request or committing pending inputs.
+    Preparing,
+    /// Driving a supervised streaming inference attempt.
+    Inferring,
+    /// Executing committed native tool calls.
+    ExecutingTools,
+    /// Waiting to retry a transient provider failure.
+    RetryWaiting,
+    /// Settling outstanding tool calls and final persistence before exit.
+    Settling,
+    /// All physical work and required settlement have completed.
+    Terminal,
+}
+
+/// Terminal status of one supervised inference attempt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum AttemptStatus {
+    /// Inference completed normally with a materialized assistant message.
+    Completed,
+    /// Inference failed (transient or terminal provider/stream failure).
+    Failed,
+    /// Inference was cancelled before completion.
+    Cancelled,
+}
+
+/// Correlated record of one supervised inference attempt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InferenceAttemptRecord {
+    /// Host execution identity returned by `InferenceService`.
+    pub execution: ExecutionId,
+    /// One-based inference attempt ordinal within the loop execution.
+    pub attempt: u32,
+    /// Retry index when this attempt retried a prior transient failure.
+    pub retry_attempt: u32,
+    /// Settled attempt status.
+    pub status: AttemptStatus,
+    /// Native usage observed during this attempt (retained on failure/cancel).
+    pub usage: Usage,
+    /// Committed assistant message reference, when one was committed.
+    pub committed_message: Option<MessageRef>,
+}
+
+/// Aggregated usage and attempt correlation for one loop execution.
+///
+/// Each inference attempt contributes its final (or recovered partial) usage
+/// snapshot once; repeated cumulative events within one stream are never
+/// double-counted.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ExecutionUsage {
+    /// Sum of observed token counts across all attempts (completed, failed,
+    /// and cancelled).
+    pub total: Usage,
+    /// Per-attempt correlation records in execution order.
+    pub attempts: Vec<InferenceAttemptRecord>,
+}
+
+impl ExecutionUsage {
+    /// Records one completed, failed, or cancelled inference attempt and folds
+    /// its observed usage into `total` without double-counting.
+    pub fn record(&mut self, record: InferenceAttemptRecord) {
+        add_usage(&mut self.total, &record.usage);
+        self.attempts.push(record);
+    }
+}
+
+fn add_opt(acc: &mut Option<u64>, delta: Option<u64>) {
+    if let Some(value) = delta {
+        *acc = Some(acc.unwrap_or(0).saturating_add(value));
+    }
+}
+
+fn add_usage(total: &mut Usage, delta: &Usage) {
+    add_opt(&mut total.input_tokens, delta.input_tokens);
+    add_opt(&mut total.output_tokens, delta.output_tokens);
+    add_opt(&mut total.reasoning_tokens, delta.reasoning_tokens);
+    add_opt(&mut total.cache_read_tokens, delta.cache_read_tokens);
+    add_opt(&mut total.cache_write_tokens, delta.cache_write_tokens);
+    add_opt(&mut total.audio_input_tokens, delta.audio_input_tokens);
+    add_opt(&mut total.audio_output_tokens, delta.audio_output_tokens);
+}
+
+/// Where the execution committed its result, its correlated usage, and why it
+/// terminated.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RunOutcome {
+    /// Stable identity of this Agent Loop execution.
+    pub execution: LoopExecutionId,
     /// Conversation the run mutated.
     pub conversation: ConversationId,
     /// Content revision after the last committed mutation.
@@ -12,16 +113,15 @@ pub struct RunOutcome {
     pub last_assistant: Option<MessageRef>,
     /// Why the run terminated.
     pub termination: RunTermination,
-    /// Supervised inferences performed.
+    /// Supervised inferences completed.
     pub inferences: u32,
-    /// Tool calls executed or explicitly closed as failed.
+    /// Tool calls executed or explicitly settled.
     pub tool_calls: u32,
+    /// Correlated inference attempts and observed usage across the execution.
+    pub usage: ExecutionUsage,
 }
 
-/// Known settled reason for a run that committed sufficient state.
-///
-/// Failures that prevent reliable execution or determination of the outcome
-/// are [`crate::LoopError`] values instead.
+/// Known settled reason for an execution that committed sufficient state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum RunTermination {
@@ -37,10 +137,14 @@ pub enum RunTermination {
     InferenceLimit,
     /// The configured tool-call budget was exhausted.
     ToolCallLimit,
+    /// The configured aggregate conversation history limit was reached.
+    HistoryLimit,
     /// The absolute run deadline elapsed.
     DeadlineExceeded,
-    /// The caller or the loop cancelled the run.
+    /// The caller, an interrupt, or shutdown cancelled the execution.
     Cancelled,
     /// An effect or commit was interrupted without a trustworthy outcome.
     Interrupted,
+    /// Inference or execution failed cleanly after settling committed state.
+    Failed,
 }

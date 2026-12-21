@@ -1,0 +1,214 @@
+//! Command decoding, deterministic identity derivation, and service dispatch
+//! for the Agent Loop RAEP operation.
+
+use super::project::{
+    project_cancel, project_outcome, project_page, project_receipt, project_remove,
+};
+use super::wire::{WireCommand, WireDelivery, WireResponse, WireWake};
+use crate::{
+    AgentLoop, CancelTarget, DeliveryPolicy, InputId, LoopError, LoopExecutionId,
+    ObservationCursor, ObserveRequest, SubmitRequest, WakePolicy,
+};
+use norte_core::Message;
+use north_agents::AgentId;
+use north_conversations::{ConversationId, ItemId, OperationId};
+use north_operation_api::{InvocationView, RuntimeError};
+use sha2::{Digest, Sha256};
+use std::str::FromStr;
+use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
+
+pub(super) async fn dispatch(
+    service: &dyn AgentLoop,
+    invocation: &InvocationView,
+    cancellation: CancellationToken,
+    command: WireCommand,
+) -> Result<WireResponse, RuntimeError> {
+    match command {
+        WireCommand::Run {
+            conversation,
+            agent,
+            task,
+            delivery,
+            wake,
+            input_id,
+        } => {
+            let req = build_request(
+                invocation,
+                &conversation,
+                agent.as_deref(),
+                task,
+                delivery,
+                wake,
+                input_id.as_deref(),
+            )?;
+            let outcome = service.run(req, cancellation).await.map_err(failure)?;
+            Ok(WireResponse::Outcome(project_outcome(&outcome)))
+        }
+        WireCommand::Submit {
+            conversation,
+            agent,
+            task,
+            delivery,
+            wake,
+            input_id,
+        } => {
+            let req = build_request(
+                invocation,
+                &conversation,
+                agent.as_deref(),
+                task,
+                delivery,
+                wake,
+                input_id.as_deref(),
+            )?;
+            let receipt = service.submit(req).await.map_err(failure)?;
+            Ok(WireResponse::Receipt(project_receipt(&receipt)))
+        }
+        other => dispatch_control(service, other).await,
+    }
+}
+
+async fn dispatch_control(
+    service: &dyn AgentLoop,
+    command: WireCommand,
+) -> Result<WireResponse, RuntimeError> {
+    match command {
+        WireCommand::Cancel {
+            execution,
+            conversation,
+        } => {
+            let target = match (execution, conversation) {
+                (Some(exec), None) => CancelTarget::Execution(
+                    LoopExecutionId::from_str(&exec)
+                        .map_err(|_| RuntimeError::InvalidIdentifier)?,
+                ),
+                (None, Some(conv)) => CancelTarget::ActiveConversation(
+                    ConversationId::from_str(&conv).map_err(|_| RuntimeError::InvalidIdentifier)?,
+                ),
+                _ => return Err(RuntimeError::InvalidIdentifier),
+            };
+            let outcome = service.cancel(target).await.map_err(failure)?;
+            Ok(WireResponse::Cancel(project_cancel(outcome)))
+        }
+        WireCommand::RemovePending {
+            conversation,
+            input_id,
+        } => {
+            let conv = ConversationId::from_str(&conversation)
+                .map_err(|_| RuntimeError::InvalidIdentifier)?;
+            let input =
+                InputId::from_str(&input_id).map_err(|_| RuntimeError::InvalidIdentifier)?;
+            let outcome = service.remove_pending(conv, input).await.map_err(failure)?;
+            Ok(WireResponse::RemovePending {
+                status: project_remove(outcome),
+            })
+        }
+        WireCommand::Observe {
+            execution,
+            after,
+            limit,
+        } => {
+            let exec = LoopExecutionId::from_str(&execution)
+                .map_err(|_| RuntimeError::InvalidIdentifier)?;
+            let page = service
+                .observe(ObserveRequest {
+                    execution: exec,
+                    after: after.map(ObservationCursor::new),
+                    limit: limit.unwrap_or(64),
+                })
+                .await
+                .map_err(failure)?;
+            Ok(WireResponse::Observation(project_page(&page)))
+        }
+        WireCommand::Active { conversation } => {
+            let conv = ConversationId::from_str(&conversation)
+                .map_err(|_| RuntimeError::InvalidIdentifier)?;
+            let active = service.active_execution(conv).await.map_err(failure)?;
+            Ok(WireResponse::Active {
+                execution: active.map(|id| id.to_string()),
+            })
+        }
+        WireCommand::Await { execution } => {
+            let exec = LoopExecutionId::from_str(&execution)
+                .map_err(|_| RuntimeError::InvalidIdentifier)?;
+            let outcome = service.await_execution(exec).await.map_err(failure)?;
+            Ok(WireResponse::Outcome(project_outcome(&outcome)))
+        }
+        WireCommand::Run { .. } | WireCommand::Submit { .. } => {
+            Err(RuntimeError::InvalidIdentifier)
+        }
+    }
+}
+
+fn build_request(
+    context: &InvocationView,
+    conversation: &str,
+    agent: Option<&str>,
+    task: String,
+    delivery: Option<WireDelivery>,
+    wake: Option<WireWake>,
+    input_id: Option<&str>,
+) -> Result<SubmitRequest, RuntimeError> {
+    if task.is_empty() || task.len() > 4096 || task.trim().is_empty() {
+        return Err(RuntimeError::InvalidIdentifier);
+    }
+    let conversation =
+        ConversationId::from_str(conversation).map_err(|_| RuntimeError::InvalidIdentifier)?;
+    let agent = agent
+        .map(AgentId::new)
+        .transpose()
+        .map_err(|_| RuntimeError::InvalidIdentifier)?;
+    let input = match input_id {
+        Some(raw) => InputId::from_str(raw).map_err(|_| RuntimeError::InvalidIdentifier)?,
+        None => InputId::from_uuid(identity(context, b"north.agent-loop.input/v2")),
+    };
+    Ok(SubmitRequest {
+        conversation,
+        agent,
+        input,
+        operation: OperationId::from_uuid(identity(context, b"north.agent-loop.operation/v1"))
+            .map_err(|_| RuntimeError::InvalidIdentifier)?,
+        item: ItemId::from_uuid(identity(context, b"north.agent-loop.item/v1"))
+            .map_err(|_| RuntimeError::InvalidIdentifier)?,
+        message: Message::user(task),
+        delivery: delivery.map_or(DeliveryPolicy::Submit, DeliveryPolicy::from),
+        wake: wake.map_or(WakePolicy::WakeIfIdle, WakePolicy::from),
+    })
+}
+
+fn identity(context: &InvocationView, domain: &[u8]) -> Uuid {
+    let mut hash = Sha256::new();
+    hash.update(domain);
+    hash.update(context.invocation().as_str().as_bytes());
+    let digest = hash.finalize();
+    let mut bytes = [0_u8; 16];
+    if let Some(head) = digest.get(..16) {
+        for (target, source) in bytes.iter_mut().zip(head) {
+            *target = *source;
+        }
+    }
+    for (index, byte) in bytes.iter_mut().enumerate() {
+        match index {
+            6 => *byte = (*byte & 0x0f) | 0x70,
+            8 => *byte = (*byte & 0x3f) | 0x80,
+            _ => {}
+        }
+    }
+    Uuid::from_bytes(bytes)
+}
+
+fn failure(error: LoopError) -> RuntimeError {
+    match error {
+        LoopError::UnknownAgent
+        | LoopError::ConversationNotFound
+        | LoopError::ExecutionNotFound => RuntimeError::NotFound,
+        LoopError::OutcomeUnknown => RuntimeError::OutcomeUnknown {
+            message: "the agent loop outcome is unknown".to_owned(),
+        },
+        other => RuntimeError::Failed {
+            message: other.to_string(),
+            retryable: false,
+        },
+    }
+}

@@ -1,7 +1,8 @@
 //! The native Agent Loop extension lifecycle.
 
 use crate::config::load;
-use crate::contract::AgentLoopContract;
+use crate::contract::{AgentLoopContract, ExternalInputContract};
+use crate::external::ScopedExternalInput;
 use crate::service::{LoopService, Services};
 use north_agents::AgentsContract;
 use north_conversations::ConversationsContract;
@@ -52,6 +53,13 @@ impl Extension for AgentLoopExtension {
             .contribute(source)
             .map_err(|error| ExtensionError::message(format!("agent loop operation: {error}")))?;
         context.publish::<AgentLoopContract>(Arc::clone(&service) as Arc<dyn crate::AgentLoop>)?;
+        let inner = Arc::clone(&service.inner);
+        context.publish_scoped::<ExternalInputContract, _>(move |consumer| {
+            Arc::new(ScopedExternalInput::new(
+                consumer.clone(),
+                Arc::clone(&inner),
+            ))
+        })?;
         self.service = Some(service);
         Ok(())
     }

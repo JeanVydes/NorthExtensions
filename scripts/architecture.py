@@ -248,8 +248,8 @@ def production(info):
             "north-agents: forbidden production dependencies: "
             + ", ".join(sorted(offending(agent_normal)))
         )
-    # The composed E2E drives the generated daemon over the RAEP wire.
-    allowed_test = {"north-extension-host", "north-conversations", "raep-client", "raep-net", "raep-types"}
+    # Composed host tests build the generated daemon to verify Agents integration.
+    allowed_test = {"north-extension-host"}
     if offending(agent_dev) - allowed_test:
         raise SystemExit(
             "north-agents: forbidden dev dependencies: "

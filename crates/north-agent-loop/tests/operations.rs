@@ -27,7 +27,7 @@ async fn the_loop_contributes_one_authorized_operation() -> R {
     assert_eq!(sources.len(), 1);
     let id = OperationContractId {
         name: ExtensionName::new("north.agent-loop.execute")?,
-        version: ContractVersion::new("0.1.0")?,
+        version: ContractVersion::new("0.2.0")?,
     };
     let discovery = ScopeCheck {
         scope: Scope::Standard(StandardScope::Discover),

@@ -17,32 +17,28 @@ const CONFIG_BYTES: usize = 64 * 1024;
 /// The loop configuration could not be loaded.
 #[derive(Debug)]
 pub(crate) enum ConfigError {
-    /// Reading the file failed.
     Io,
-    /// The entry is not a regular file.
     NotRegular,
-    /// The file exceeds its bound.
     TooLarge,
-    /// The file is not UTF-8.
     NotUtf8,
-    /// TOML is syntactically invalid or violates its DTO.
     InvalidDocument,
-    /// A field no contract consumes was present.
     UnknownField,
-    /// A validated bound was rejected.
     InvalidLimit,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ConfigDocument {
     execution: Option<ExecutionDocument>,
     history: Option<HistoryDocument>,
     inference: Option<InferenceDocument>,
     tools: Option<ToolsDocument>,
+    queue: Option<QueueDocument>,
+    observation: Option<ObservationDocument>,
+    retry: Option<RetryDocument>,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ExecutionDocument {
     max_concurrent_runs: Option<usize>,
@@ -50,9 +46,10 @@ struct ExecutionDocument {
     max_tool_calls: Option<u32>,
     timeout_ms: Option<u64>,
     writer_wait_ms: Option<u64>,
+    settlement_timeout_ms: Option<u64>,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct HistoryDocument {
     page_size: Option<usize>,
@@ -60,7 +57,7 @@ struct HistoryDocument {
     max_bytes: Option<usize>,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[allow(
     clippy::struct_field_names,
@@ -73,7 +70,7 @@ struct InferenceDocument {
     max_continuity_bytes: Option<usize>,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[allow(
     clippy::struct_field_names,
@@ -83,6 +80,28 @@ struct ToolsDocument {
     max_output_bytes: Option<usize>,
     max_total_output_bytes: Option<usize>,
     max_output_parts: Option<usize>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct QueueDocument {
+    max_pending_per_conversation: Option<usize>,
+    max_total_pending: Option<usize>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ObservationDocument {
+    max_retained_executions: Option<usize>,
+    max_events_per_execution: Option<usize>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RetryDocument {
+    max_retries: Option<u32>,
+    base_delay_ms: Option<u64>,
+    max_delay_ms: Option<u64>,
 }
 
 fn positive<T>(value: Option<T>, default: usize) -> Result<NonZeroUsize, ConfigError>
@@ -106,35 +125,25 @@ fn millis(value: Option<u64>, default: u64) -> Duration {
 
 impl ConfigDocument {
     fn into_limits(self) -> Result<LoopLimits, ConfigError> {
-        let execution = self.execution.unwrap_or(ExecutionDocument {
-            max_concurrent_runs: None,
-            max_inferences: None,
-            max_tool_calls: None,
-            timeout_ms: None,
-            writer_wait_ms: None,
-        });
-        let history = self.history.unwrap_or(HistoryDocument {
-            page_size: None,
-            max_messages: None,
-            max_bytes: None,
-        });
-        let inference = self.inference.unwrap_or(InferenceDocument {
-            max_part_bytes: None,
-            max_total_bytes: None,
-            max_parts: None,
-            max_continuity_bytes: None,
-        });
-        let tools = self.tools.unwrap_or(ToolsDocument {
-            max_output_bytes: None,
-            max_total_output_bytes: None,
-            max_output_parts: None,
-        });
+        let execution = self.execution.unwrap_or_default();
+        let history = self.history.unwrap_or_default();
+        let inference = self.inference.unwrap_or_default();
+        let tools = self.tools.unwrap_or_default();
+        let queue = self.queue.unwrap_or_default();
+        let observation = self.observation.unwrap_or_default();
+        let retry = self.retry.unwrap_or_default();
+        let writer_wait = millis(execution.writer_wait_ms, 30_000);
+        let default_settlement = writer_wait.min(Duration::from_secs(10));
+        let settlement_timeout = execution
+            .settlement_timeout_ms
+            .map_or(default_settlement, Duration::from_millis);
         LoopLimits {
             max_concurrent_runs: positive(execution.max_concurrent_runs, 8)?,
             max_inferences: bounded_u32(execution.max_inferences, 32)?,
             max_tool_calls: bounded_u32(execution.max_tool_calls, 64)?,
             timeout: millis(execution.timeout_ms, 300_000),
-            writer_wait: millis(execution.writer_wait_ms, 30_000),
+            writer_wait,
+            settlement_timeout,
             page_size: positive(history.page_size, 64)?,
             max_messages: positive(history.max_messages, 4_096)?,
             max_history_bytes: positive(history.max_bytes, 16 * 1024 * 1024)?,
@@ -145,6 +154,13 @@ impl ConfigDocument {
             max_tool_output_bytes: positive(tools.max_output_bytes, 1024 * 1024)?,
             max_total_tool_output_bytes: positive(tools.max_total_output_bytes, 4 * 1024 * 1024)?,
             max_tool_output_parts: positive(tools.max_output_parts, 128)?,
+            max_pending_per_conversation: positive(queue.max_pending_per_conversation, 32)?,
+            max_total_pending: positive(queue.max_total_pending, 512)?,
+            max_retained_executions: positive(observation.max_retained_executions, 256)?,
+            max_observations_per_execution: positive(observation.max_events_per_execution, 512)?,
+            max_retries: retry.max_retries.unwrap_or(3),
+            retry_base_delay: millis(retry.base_delay_ms, 1_000),
+            retry_max_delay: millis(retry.max_delay_ms, 30_000),
         }
         .validate()
         .map_err(|InvalidLimit| ConfigError::InvalidLimit)
@@ -175,13 +191,7 @@ pub(crate) fn load(directory: &Path) -> Result<LoopLimits, ConfigError> {
     let metadata = match std::fs::symlink_metadata(&path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return ConfigDocument {
-                execution: None,
-                history: None,
-                inference: None,
-                tools: None,
-            }
-            .into_limits();
+            return ConfigDocument::default().into_limits();
         }
         Err(_) => return Err(ConfigError::Io),
     };

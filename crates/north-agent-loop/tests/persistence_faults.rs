@@ -2,7 +2,7 @@
 #![cfg(feature = "native")]
 mod support;
 
-use north_agent_loop::{LoopError, RunRequest};
+use north_agent_loop::{DeliveryPolicy, InputId, LoopError, SubmitRequest, WakePolicy};
 use north_conversations::{
     ConversationId, ConversationName, CreateConversation, ItemId, OperationId, Wait,
 };
@@ -73,11 +73,14 @@ async fn exercise(fault: Fault) -> R {
     })
     .await?;
     let service = fixture.take_service()?;
-    let request = || RunRequest {
+    let request = || SubmitRequest {
         conversation,
         agent: None,
         operation: OperationId::generate(),
         item: ItemId::generate(),
+        input: InputId::generate(),
+        delivery: DeliveryPolicy::Submit,
+        wake: WakePolicy::WakeIfIdle,
         message: norte_core::Message::user("hello"),
     };
     let result = service.run(request(), CancellationToken::new()).await;

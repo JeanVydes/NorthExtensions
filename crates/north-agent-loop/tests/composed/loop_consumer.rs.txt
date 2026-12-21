@@ -5,7 +5,7 @@
 //! executes a cancelled run without inference.
 
 use async_trait::async_trait;
-use north_agent_loop::{AgentLoopContract, RunRequest};
+use north_agent_loop::{AgentLoopContract, DeliveryPolicy, InputId, SubmitRequest, WakePolicy};
 use north_conversations::{
     ConversationId, ConversationName, ConversationsContract, CreateConversation, ItemId,
     OperationId, Wait,
@@ -49,12 +49,15 @@ impl Extension for LoopConsumer {
         .map_err(|_| ExtensionError::message("conversation creation failed"))?;
         let cancellation = CancellationToken::new();
         cancellation.cancel();
-        let request = RunRequest {
+        let request = SubmitRequest {
             conversation,
             agent: None,
+            input: InputId::generate(),
             operation: OperationId::generate(),
             item: ItemId::generate(),
             message: Message::user("composed"),
+            delivery: DeliveryPolicy::Submit,
+            wake: WakePolicy::WakeIfIdle,
         };
         let marker = match service.run(request, cancellation).await {
             Err(_) => "loop=cancelled\n",

@@ -8,6 +8,9 @@ description = "Conversational agent execution over agents, conversations, tools 
 extension_api = "0.1.0"
 
 [provides."north.agent-loop.execute"]
+version = "0.2.0"
+
+[provides."north.agent-loop.external-input"]
 version = "0.1.0"
 
 [requires."north.agents.registry"]

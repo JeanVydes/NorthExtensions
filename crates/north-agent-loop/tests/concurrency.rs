@@ -2,7 +2,7 @@
 #![cfg(feature = "native")]
 mod support;
 
-use north_agent_loop::{AgentLoop, LoopError, RunRequest};
+use north_agent_loop::{AgentLoop, DeliveryPolicy, InputId, LoopError, SubmitRequest, WakePolicy};
 use north_conversations::{
     ConversationId, ConversationName, CreateConversation, ItemId, OperationId, Wait,
 };
@@ -92,11 +92,14 @@ impl Setup {
         tokio::spawn(async move {
             service
                 .run(
-                    RunRequest {
+                    SubmitRequest {
                         conversation,
                         agent: None,
                         operation: OperationId::generate(),
                         item: ItemId::generate(),
+                        input: InputId::generate(),
+                        delivery: DeliveryPolicy::Submit,
+                        wake: WakePolicy::WakeIfIdle,
                         message: norte_core::Message::user("hello"),
                     },
                     token,
@@ -140,12 +143,38 @@ async fn writers_for_the_same_conversation_serialize() -> R {
     let setup = Setup::new().await?;
     let first = setup.start(setup.first, CancellationToken::new());
     setup.started().await?;
-    let second = setup.start(setup.first, CancellationToken::new());
-    tokio::time::timeout(Duration::from_secs(5), setup.acquiring.notified()).await?;
+    let second_input = InputId::generate();
+    let receipt = setup
+        .service
+        .submit(SubmitRequest {
+            conversation: setup.first,
+            agent: None,
+            operation: OperationId::generate(),
+            item: ItemId::generate(),
+            input: second_input,
+            delivery: DeliveryPolicy::Enqueue,
+            wake: WakePolicy::WakeIfIdle,
+            message: norte_core::Message::user("second"),
+        })
+        .await?;
+    assert!(matches!(
+        receipt.disposition,
+        north_agent_loop::SubmitDisposition::Queued { active: Some(_) }
+    ));
     assert_eq!(setup.fixture.inference.requests()?.len(), 1);
     setup.gate.release.notify_one();
     tokio::time::timeout(Duration::from_secs(5), first).await???;
-    tokio::time::timeout(Duration::from_secs(5), second).await???;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if setup.fixture.inference.requests()?.len() == 2
+                && setup.service.active_execution(setup.first).await?.is_none()
+            {
+                break Ok::<(), Box<dyn std::error::Error>>(());
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await??;
     let requests = setup.fixture.inference.requests()?;
     let [_, second] = requests.as_slice() else {
         return Err("expected two inferences".into());

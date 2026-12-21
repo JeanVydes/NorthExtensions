@@ -1,19 +1,18 @@
-//! Per-run agent selection and bounded tool discovery.
+//! Per-execution agent selection and bounded tool discovery.
 
 use crate::LoopError;
-use crate::RunRequest;
 use crate::service::{LoopService, RunContext};
-use north_agents::ResolvedAgent;
+use north_agents::{AgentId, ResolvedAgent};
 use north_tools::{DiscoveryLimits, ToolSnapshot};
 
-/// Resolves exactly one effective agent and tool snapshot for this run.
+/// Resolves exactly one effective agent and tool snapshot for this execution.
 pub(super) async fn agent(
     service: &LoopService,
-    request: &RunRequest,
+    agent: Option<&AgentId>,
     context: &RunContext,
 ) -> Result<(ResolvedAgent, ToolSnapshot), LoopError> {
     let agents = &service.inner.services.agents;
-    let definition = match request.agent.as_ref() {
+    let definition = match agent {
         Some(id) => agents.get(id).ok_or(LoopError::UnknownAgent)?,
         None => agents
             .default_agent()

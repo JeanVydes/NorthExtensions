@@ -1,38 +1,34 @@
-//! Scripted supervised inference fixture.
-//!
-//! Every request is recorded as an owned projection and each call consumes
-//! exactly one scripted response. Exhaustion is an explicit failure, never an
-//! invented answer.
+//! Scripted supervised inference fixture supporting both blocking `infer` and
+//! live streaming `infer_stream` with partial usage recovery.
 #![expect(
     clippy::disallowed_types,
     reason = "native SDK tool arguments are dynamic JSON by contract"
 )]
 
 use super::R;
+use super::inference_stream::build_stream;
 use norte_core::{
     Accumulated, FinishReason, GenerationParams, Message, ModelRef, Part, ReasoningRequest,
-    ToolCallPart, ToolSpec, Usage,
+    StreamEvent, ToolSpec, Usage,
 };
-use north_inference_api::{InferenceError, InferenceRequest, InferenceService};
+use north_inference_api::{
+    InferenceError, InferenceRequest, InferenceResult, InferenceService, InferenceStream,
+};
 use north_runtime::ExecutionId;
 use std::collections::VecDeque;
-use std::sync::Arc;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use tokio::sync::Notify;
 
 /// Controls an inference future without relying on wall-clock delays.
 #[derive(Default)]
 pub struct Gate {
-    /// The provider entered inference.
     pub started: Notify,
-    /// The provider future was dropped or completed.
     pub finished: Notify,
-    /// Allows the provider to complete.
     pub release: Notify,
 }
 
-struct ObserveDrop(Arc<Gate>);
+pub(super) struct ObserveDrop(pub(super) Arc<Gate>);
 
 impl Drop for ObserveDrop {
     fn drop(&mut self) {
@@ -42,52 +38,45 @@ impl Drop for ObserveDrop {
 
 /// One scripted provider settlement.
 pub enum Response {
-    /// A completed assistant text.
     Text(String),
-    /// A completed native response whose evidence could not be issued.
+    TextWithUsage(String, Usage),
     EvidenceFailure(Vec<Part>),
-    /// An assistant requesting the given tools.
     Calls(Vec<Call>),
-    /// A completed assistant with an arbitrary terminal reason.
     Finish(FinishReason),
-    /// Raw native parts with a tool-call finish.
     Parts(Vec<Part>),
-    /// Native parts with a specified finish reason.
     Native(Vec<Part>, FinishReason),
-    /// Wait until the test releases this inference.
     Gate(Arc<Gate>),
-    /// A settled response without terminal finish information.
+    GateWithUsage {
+        gate: Arc<Gate>,
+        partial_usage: Usage,
+        text: String,
+    },
     NoFinish,
-    /// A delayed text response.
     Delay(std::time::Duration, String),
-    /// A supervised inference failure.
     Error(InferenceError),
+    ErrorWithUsage(InferenceError, Usage),
+    StreamEvents {
+        events: Vec<StreamEvent>,
+        result: Accumulated,
+        gap: bool,
+    },
 }
 
 /// One requested tool call.
 pub struct Call {
-    /// Model-facing tool name.
     pub name: String,
-    /// Native arguments document.
     pub arguments: serde_json::Value,
 }
 
 /// Owned projection of one received request.
 #[derive(Clone)]
 pub struct Recorded {
-    /// Binding alias the loop selected.
     pub binding: north_selection::BindingAlias,
-    /// Effective model identity.
     pub model: ModelRef,
-    /// Complete projected messages.
     pub messages: Vec<Message>,
-    /// Tool declarations offered to the model.
     pub tools: Vec<ToolSpec>,
-    /// Effective generation parameters.
     pub params: GenerationParams,
-    /// Effective reasoning request.
     pub reasoning: ReasoningRequest,
-    /// Effective native stream limits.
     pub limits: norte_core::StreamLimits,
 }
 
@@ -99,7 +88,6 @@ pub struct Scripted {
 }
 
 impl Scripted {
-    /// A service with exactly the given scripted responses.
     #[must_use]
     pub fn new(responses: Vec<Response>) -> Self {
         Self {
@@ -109,16 +97,31 @@ impl Scripted {
         }
     }
 
-    /// Every request received so far.
-    ///
-    /// # Errors
-    /// Returns a diagnostic when the record is poisoned.
     pub fn requests(&self) -> R<Vec<Recorded>> {
         Ok(self
             .requests
             .lock()
             .map_err(|_| "inference record poisoned")?
             .clone())
+    }
+
+    fn record_request(&self, request: &InferenceRequest) -> Result<ExecutionId, InferenceError> {
+        let mut requests = self
+            .requests
+            .lock()
+            .map_err(|_| InferenceError::execution(std::io::Error::other("scripted inference")))?;
+        requests.push(Recorded {
+            binding: request.binding.clone(),
+            model: request.request.model.clone(),
+            messages: request.request.messages.clone(),
+            tools: request.request.tools.clone(),
+            params: request.request.params.clone(),
+            reasoning: request.request.reasoning,
+            limits: request.request.limits,
+        });
+        let ordinal = self.executions.fetch_add(1, Ordering::Relaxed);
+        ExecutionId::new(format!("test-inference-{ordinal}"))
+            .map_err(|_| InferenceError::execution(std::io::Error::other("scripted inference")))
     }
 
     fn next(&self) -> Result<Response, InferenceError> {
@@ -134,80 +137,18 @@ impl Scripted {
 
 #[async_trait::async_trait]
 impl InferenceService for Scripted {
-    async fn infer(
+    async fn infer(&self, request: InferenceRequest) -> Result<InferenceResult, InferenceError> {
+        let mut stream = self.infer_stream(request).await?;
+        while stream.next_event().await.is_some() {}
+        stream.finish().await.map_err(|failed| failed.error)
+    }
+
+    async fn infer_stream(
         &self,
         request: InferenceRequest,
-    ) -> Result<north_inference_api::InferenceResult, InferenceError> {
-        {
-            let mut requests = self.requests.lock().map_err(|_| {
-                InferenceError::execution(std::io::Error::other("scripted inference"))
-            })?;
-            requests.push(Recorded {
-                binding: request.binding,
-                model: request.request.model.clone(),
-                messages: request.request.messages.clone(),
-                tools: request.request.tools.clone(),
-                params: request.request.params.clone(),
-                reasoning: request.request.reasoning,
-                limits: request.request.limits,
-            });
-        }
+    ) -> Result<InferenceStream, InferenceError> {
+        let execution = self.record_request(&request)?;
         let response = self.next()?;
-        let ordinal = self.executions.fetch_add(1, Ordering::Relaxed);
-        let execution = ExecutionId::new(format!("test-inference-{ordinal}"))
-            .map_err(|_| InferenceError::execution(std::io::Error::other("scripted inference")))?;
-        let mut continuity = Ok(None);
-        let accumulated = match response {
-            Response::EvidenceFailure(parts) => {
-                continuity = Err(north_inference_api::EvidenceError);
-                settled(parts, FinishReason::ToolCalls)
-            }
-            Response::Text(text) => settled(vec![Part::text(text)], FinishReason::Stop),
-            Response::Calls(calls) => {
-                let mut parts = Vec::with_capacity(calls.len());
-                for call in calls {
-                    parts.push(Part::ToolCall(ToolCallPart {
-                        call_id: norte_core::CallId::new(),
-                        name: norte_core::ToolName::new(call.name)
-                            .map_err(|_| InferenceError::InvalidRequest)?,
-                        arguments: call.arguments,
-                        continuity: None,
-                    }));
-                }
-                settled(parts, FinishReason::ToolCalls)
-            }
-            Response::Finish(reason) => settled(vec![Part::text("settled")], reason),
-            Response::Parts(parts) => settled(parts, FinishReason::ToolCalls),
-            Response::Native(parts, reason) => settled(parts, reason),
-            Response::Gate(gate) => {
-                let _observer = ObserveDrop(Arc::clone(&gate));
-                gate.started.notify_one();
-                gate.release.notified().await;
-                settled(vec![Part::text("released")], FinishReason::Stop)
-            }
-            Response::Delay(delay, text) => {
-                tokio::time::sleep(delay).await;
-                settled(vec![Part::text(text)], FinishReason::Stop)
-            }
-            Response::NoFinish => Accumulated {
-                parts: vec![Part::text("unfinished")],
-                finish_reason: None,
-                usage: Usage::default(),
-            },
-            Response::Error(error) => return Err(error),
-        };
-        Ok(north_inference_api::InferenceResult {
-            execution,
-            accumulated,
-            continuity,
-        })
-    }
-}
-
-fn settled(parts: Vec<Part>, finish_reason: FinishReason) -> Accumulated {
-    Accumulated {
-        parts,
-        finish_reason: Some(finish_reason),
-        usage: Usage::default(),
+        build_stream(execution, response)
     }
 }

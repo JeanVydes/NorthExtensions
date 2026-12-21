@@ -16,6 +16,7 @@ pub(crate) struct LoopLimits {
     pub(crate) max_tool_calls: NonZeroU32,
     pub(crate) timeout: Duration,
     pub(crate) writer_wait: Duration,
+    pub(crate) settlement_timeout: Duration,
     pub(crate) page_size: NonZeroUsize,
     pub(crate) max_messages: NonZeroUsize,
     pub(crate) max_history_bytes: NonZeroUsize,
@@ -26,6 +27,13 @@ pub(crate) struct LoopLimits {
     pub(crate) max_tool_output_bytes: NonZeroUsize,
     pub(crate) max_total_tool_output_bytes: NonZeroUsize,
     pub(crate) max_tool_output_parts: NonZeroUsize,
+    pub(crate) max_pending_per_conversation: NonZeroUsize,
+    pub(crate) max_total_pending: NonZeroUsize,
+    pub(crate) max_retained_executions: NonZeroUsize,
+    pub(crate) max_observations_per_execution: NonZeroUsize,
+    pub(crate) max_retries: u32,
+    pub(crate) retry_base_delay: Duration,
+    pub(crate) retry_max_delay: Duration,
 }
 
 /// A limit is outside its accepted range.
@@ -43,6 +51,8 @@ impl LoopLimits {
     pub(crate) const TIMEOUT_MAX: Duration = Duration::from_hours(24);
     /// Largest accepted writer wait.
     pub(crate) const WRITER_WAIT_MAX: Duration = Duration::from_hours(1);
+    /// Largest accepted settlement timeout.
+    pub(crate) const SETTLEMENT_TIMEOUT_MAX: Duration = Duration::from_mins(5);
     /// Largest accepted message count.
     pub(crate) const MESSAGES_MAX: usize = 1_000_000;
     /// Largest accepted aggregate history size.
@@ -61,20 +71,24 @@ impl LoopLimits {
     pub(crate) const TOTAL_TOOL_OUTPUT_BYTES_MAX: usize = 64 * 1024 * 1024;
     /// Largest accepted tool output part count.
     pub(crate) const TOOL_OUTPUT_PARTS_MAX: usize = 4_096;
+    /// Largest accepted pending queue per conversation.
+    pub(crate) const PENDING_PER_CONVERSATION_MAX: usize = 1_024;
+    /// Largest accepted global pending queue across conversations.
+    pub(crate) const TOTAL_PENDING_MAX: usize = 16_384;
+    /// Largest accepted retained terminal execution entries.
+    pub(crate) const RETAINED_EXECUTIONS_MAX: usize = 8_192;
+    /// Largest accepted retained observation events per execution.
+    pub(crate) const OBSERVATIONS_PER_EXECUTION_MAX: usize = 8_192;
+    /// Largest accepted transient retry count per inference step.
+    pub(crate) const RETRIES_MAX: u32 = 10;
+    /// Largest accepted retry base delay.
+    pub(crate) const RETRY_BASE_DELAY_MAX: Duration = Duration::from_secs(60);
+    /// Largest accepted retry maximum delay.
+    pub(crate) const RETRY_MAX_DELAY_MAX: Duration = Duration::from_mins(5);
 
-    /// Validates every bound and the cross-field ordering.
+    /// Validates every bound and cross-field ordering invariant.
     pub(crate) fn validate(self) -> Result<Self, InvalidLimit> {
-        let runs = self.max_concurrent_runs.get();
-        let messages = self.max_messages.get();
-        let history = self.max_history_bytes.get();
-        let part = self.max_part_bytes.get();
-        let total = self.max_total_bytes.get();
-        let parts = self.max_parts.get();
-        let continuity = self.max_continuity_bytes.get();
-        let output = self.max_tool_output_bytes.get();
-        let output_total = self.max_total_tool_output_bytes.get();
-        let output_parts = self.max_tool_output_parts.get();
-        let valid = runs <= Self::RUNS_MAX
+        let core_ok = self.max_concurrent_runs.get() <= Self::RUNS_MAX
             && self.max_inferences.get() <= Self::INFERENCES_MAX
             && self.max_tool_calls.get() <= Self::TOOL_CALLS_MAX
             && !self.timeout.is_zero()
@@ -82,20 +96,39 @@ impl LoopLimits {
             && !self.writer_wait.is_zero()
             && self.writer_wait <= Self::WRITER_WAIT_MAX
             && self.writer_wait <= self.timeout
-            && self.page_size.get() <= north_conversations::PageLimit::MAX
-            && messages <= Self::MESSAGES_MAX
-            && history <= Self::HISTORY_BYTES_MAX
-            && part <= Self::PART_BYTES_MAX
-            && total <= Self::TOTAL_BYTES_MAX
-            && part <= total
-            && parts <= Self::PARTS_MAX
-            && continuity <= Self::CONTINUITY_BYTES_MAX
-            && continuity <= total
-            && output <= Self::TOOL_OUTPUT_BYTES_MAX
-            && output_total <= Self::TOTAL_TOOL_OUTPUT_BYTES_MAX
-            && output <= output_total
-            && output_parts <= Self::TOOL_OUTPUT_PARTS_MAX;
-        if valid { Ok(self) } else { Err(InvalidLimit) }
+            && !self.settlement_timeout.is_zero()
+            && self.settlement_timeout <= Self::SETTLEMENT_TIMEOUT_MAX
+            && self.settlement_timeout <= self.writer_wait;
+        let payload_ok = self.page_size.get() <= north_conversations::PageLimit::MAX
+            && self.max_messages.get() <= Self::MESSAGES_MAX
+            && self.max_history_bytes.get() <= Self::HISTORY_BYTES_MAX
+            && self.max_part_bytes.get() <= Self::PART_BYTES_MAX
+            && self.max_total_bytes.get() <= Self::TOTAL_BYTES_MAX
+            && self.max_part_bytes.get() <= self.max_total_bytes.get()
+            && self.max_parts.get() <= Self::PARTS_MAX
+            && self.max_continuity_bytes.get() <= Self::CONTINUITY_BYTES_MAX
+            && self.max_continuity_bytes.get() <= self.max_total_bytes.get()
+            && self.max_tool_output_bytes.get() <= Self::TOOL_OUTPUT_BYTES_MAX
+            && self.max_total_tool_output_bytes.get() <= Self::TOTAL_TOOL_OUTPUT_BYTES_MAX
+            && self.max_tool_output_bytes.get() <= self.max_total_tool_output_bytes.get()
+            && self.max_tool_output_parts.get() <= Self::TOOL_OUTPUT_PARTS_MAX;
+        let lifecycle_ok = self.max_pending_per_conversation.get()
+            <= Self::PENDING_PER_CONVERSATION_MAX
+            && self.max_total_pending.get() <= Self::TOTAL_PENDING_MAX
+            && self.max_pending_per_conversation.get() <= self.max_total_pending.get()
+            && self.max_retained_executions.get() <= Self::RETAINED_EXECUTIONS_MAX
+            && self.max_observations_per_execution.get() <= Self::OBSERVATIONS_PER_EXECUTION_MAX
+            && self.max_retries <= Self::RETRIES_MAX
+            && !self.retry_base_delay.is_zero()
+            && self.retry_base_delay <= Self::RETRY_BASE_DELAY_MAX
+            && !self.retry_max_delay.is_zero()
+            && self.retry_max_delay <= Self::RETRY_MAX_DELAY_MAX
+            && self.retry_base_delay <= self.retry_max_delay;
+        if core_ok && payload_ok && lifecycle_ok {
+            Ok(self)
+        } else {
+            Err(InvalidLimit)
+        }
     }
 
     /// Native request stream limits derived from the same bounds.
