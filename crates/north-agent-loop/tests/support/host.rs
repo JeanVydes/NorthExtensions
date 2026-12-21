@@ -66,7 +66,7 @@ pub struct Fixture {
     conversations_dir: PathBuf,
     consumer: ExtensionId,
     running: Option<RunningExtensions>,
-    _temp: TempDir,
+    temp: TempDir,
 }
 
 impl Fixture {
@@ -75,7 +75,18 @@ impl Fixture {
     /// # Errors
     /// Returns the host's typed composition or initialization failure.
     pub async fn start(options: Options) -> R<Self> {
-        let temp = tempfile::tempdir()?;
+        Self::open(options, tempfile::tempdir()?).await
+    }
+
+    /// Shut down all extensions and reopen the same on-disk instance.
+    pub async fn restart(mut self, options: Options) -> R<Self> {
+        if let Some(running) = self.running.take() {
+            running.shutdown().await?;
+        }
+        Self::open(options, self.temp).await
+    }
+
+    async fn open(options: Options, temp: TempDir) -> R<Self> {
         let dir = temp.path().to_path_buf();
         let config = dir.join("north.toml");
         std::fs::write(&config, "")?;
@@ -164,7 +175,7 @@ impl Fixture {
             consumer: consumer_id,
             running: Some(running),
             conversations_dir,
-            _temp: temp,
+            temp,
         })
     }
 

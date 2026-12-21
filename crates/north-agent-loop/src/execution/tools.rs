@@ -20,8 +20,17 @@ use std::collections::BTreeSet;
 pub(super) const UNAVAILABLE: &str = "The requested tool is unavailable for this execution.";
 
 /// Validates the batch shape and returns it in model order.
-pub(super) fn calls(assistant: &Message) -> Result<Vec<ToolCallPart>, LoopError> {
-    let mut seen = BTreeSet::new();
+pub(super) fn calls(
+    assistant: &Message,
+    seen: &mut BTreeSet<norte_core::CallId>,
+) -> Result<Vec<ToolCallPart>, LoopError> {
+    if assistant
+        .parts
+        .iter()
+        .any(|part| matches!(part, norte_core::Part::ToolResult(_)))
+    {
+        return Err(LoopError::InvalidModelResponse);
+    }
     let mut calls = Vec::new();
     for call in assistant.tool_calls() {
         if !seen.insert(call.call_id) {

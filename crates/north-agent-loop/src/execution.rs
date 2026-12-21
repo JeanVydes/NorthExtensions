@@ -93,7 +93,7 @@ async fn execute(
     context: &RunContext,
 ) -> Result<crate::RunOutcome, LoopError> {
     let (resolved, authority) = resolution;
-    recovery::repair(storage, state, wait).await?;
+    let mut seen = recovery::repair(storage, state, wait).await?;
     history::commit_user(storage, request, state, wait).await?;
     let limits = &service.inner.limits;
     loop {
@@ -126,7 +126,9 @@ async fn execute(
             .as_ref()
             .map(|origin| origin.finish_reason.clone())
             .ok_or(LoopError::InvalidModelResponse)?;
-        let calls = tools::calls(&assistant);
+        // Reject malformed batches before they can make future recovery fail.
+        let calls = tools::calls(&assistant, &mut seen)?;
+        let decision = classify(&finish, calls.is_empty())?;
         let evidence = north_conversations::MessageEvidence {
             continuity: continuity.as_ref().ok().and_then(Clone::clone),
             ..Default::default()
@@ -135,8 +137,6 @@ async fn execute(
             history::commit_assistant(storage, state, assistant, evidence, wait).await?;
         continuity.map_err(LoopError::ContinuityEvidence)?;
         state.last_assistant = Some(reference);
-        let calls = calls?;
-        let decision = classify(&finish, calls.is_empty())?;
         match decision {
             Decision::Terminal(termination) => return Ok(settlement::settle(state, termination)),
             Decision::Tools => {

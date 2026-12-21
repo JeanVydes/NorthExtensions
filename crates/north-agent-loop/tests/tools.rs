@@ -162,8 +162,8 @@ async fn duplicate_call_identifiers_never_execute_twice() -> R {
     let calls = tools::calls(&fixture.root, "example.tool-provider-a")?;
     assert_eq!(calls, Vec::<String>::new());
     let history = fixture.history()?;
-    let assistant = history.last().ok_or("missing completed native result")?;
-    assert_eq!(assistant.tool_calls().len(), 2);
+    assert_eq!(history.len(), 1);
+    assert_eq!(history.first().ok_or("user")?.role, norte_core::Role::User);
     fixture.stop().await?;
     Ok(())
 }
@@ -232,3 +232,6 @@ async fn the_tool_context_carries_the_run_cancellation() -> R {
     fixture.stop().await?;
     Ok(())
 }
+
+#[path = "support/rejected_responses.rs"]
+mod rejected_responses;

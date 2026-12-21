@@ -16,7 +16,7 @@ use std::collections::BTreeSet;
 pub(super) const INTERRUPTED: &str =
     "The tool execution was interrupted. Its outcome is unknown and it was not retried.";
 
-/// Repairs every outstanding call of the committed history.
+/// Repairs outstanding calls and returns all identities reserved by this history.
 ///
 /// The operation is idempotent: committed results are never duplicated and a
 /// second pass finds nothing to repair.
@@ -24,7 +24,7 @@ pub(super) async fn repair(
     storage: &Storage,
     state: &mut RunState,
     wait: &Wait,
-) -> Result<(), LoopError> {
+) -> Result<BTreeSet<CallId>, LoopError> {
     // Causal scan: a result must follow its unique call and appear once.
     let mut order: Vec<CallId> = Vec::new();
     let mut calls: BTreeSet<CallId> = BTreeSet::new();
@@ -53,7 +53,7 @@ pub(super) async fn repair(
         .map(|id| ToolResultPart::error(id, INTERRUPTED))
         .collect();
     if repairs.is_empty() {
-        return Ok(());
+        return Ok(calls);
     }
     let disclosures = repairs
         .iter()
@@ -75,5 +75,5 @@ pub(super) async fn repair(
         wait,
     )
     .await?;
-    Ok(())
+    Ok(calls)
 }

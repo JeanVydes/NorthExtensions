@@ -44,6 +44,8 @@ impl Drop for ObserveDrop {
 pub enum Response {
     /// A completed assistant text.
     Text(String),
+    /// A completed native response whose evidence could not be issued.
+    EvidenceFailure(Vec<Part>),
     /// An assistant requesting the given tools.
     Calls(Vec<Call>),
     /// A completed assistant with an arbitrary terminal reason.
@@ -154,7 +156,12 @@ impl InferenceService for Scripted {
         let ordinal = self.executions.fetch_add(1, Ordering::Relaxed);
         let execution = ExecutionId::new(format!("test-inference-{ordinal}"))
             .map_err(|_| InferenceError::execution(std::io::Error::other("scripted inference")))?;
+        let mut continuity = Ok(None);
         let accumulated = match response {
+            Response::EvidenceFailure(parts) => {
+                continuity = Err(north_inference_api::EvidenceError);
+                settled(parts, FinishReason::ToolCalls)
+            }
             Response::Text(text) => settled(vec![Part::text(text)], FinishReason::Stop),
             Response::Calls(calls) => {
                 let mut parts = Vec::with_capacity(calls.len());
@@ -192,7 +199,7 @@ impl InferenceService for Scripted {
         Ok(north_inference_api::InferenceResult {
             execution,
             accumulated,
-            continuity: Ok(None),
+            continuity,
         })
     }
 }
