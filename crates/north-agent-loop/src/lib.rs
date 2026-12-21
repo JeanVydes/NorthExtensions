@@ -18,6 +18,11 @@
 
 mod contract;
 mod error;
+
+#[cfg(feature = "native")]
+mod config;
+#[cfg(feature = "native")]
+mod limits;
 mod outcome;
 mod request;
 

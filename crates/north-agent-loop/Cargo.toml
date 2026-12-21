@@ -8,7 +8,7 @@ description = "Native agent loop extension composing agents, conversations, tool
 
 [features]
 default = ["native"]
-native = ["dep:serde", "dep:tokio", "dep:toml"]
+native = ["dep:serde", "dep:serde_ignored", "dep:tokio", "dep:toml"]
 
 [dependencies]
 async-trait = { workspace = true }
@@ -22,6 +22,7 @@ thiserror = { workspace = true }
 tokio-util = { workspace = true }
 
 serde = { workspace = true, features = ["derive"], optional = true }
+serde_ignored = { workspace = true, optional = true }
 tokio = { workspace = true, features = ["sync"], optional = true }
 toml = { workspace = true, optional = true }
 
