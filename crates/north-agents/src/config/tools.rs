@@ -1,11 +1,9 @@
 //! Tool selection document.
 
 use crate::error::AgentConfigError;
-use north_extension_api::ExtensionId;
-use north_tools::{
-    ToolAlias, ToolGroupId, ToolId, ToolSelection, ToolSelector,
-};
 use norte_core::ToolName;
+use north_extension_api::ExtensionId;
+use north_tools::{ToolAlias, ToolGroupId, ToolId, ToolSelection, ToolSelector};
 use serde::Deserialize;
 
 /// Maximum selectors in one inclusion or exclusion list.

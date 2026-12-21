@@ -1,6 +1,8 @@
 //! Consumer-scoped authority, initialization dependencies and concurrent
 //! readers of one immutable registry.
 
+#![cfg(feature = "native")]
+
 #[path = "support/host.rs"]
 mod host;
 #[path = "support/mod.rs"]
@@ -23,9 +25,7 @@ async fn resolution_is_scoped_to_each_consumer_catalog() {
     ));
     let tools = snapshot(&[]).await;
     assert!(
-        Arc::new(agent.clone())
-            .resolve(&catalog_a, &tools)
-            .is_ok(),
+        Arc::new(agent.clone()).resolve(&catalog_a, &tools).is_ok(),
         "authorized consumer resolves"
     );
     assert!(matches!(
@@ -61,7 +61,9 @@ async fn independent_consumers_share_one_registry() -> Result<(), Box<dyn std::e
         temp.path().join("agents/build.toml"),
         "id = \"build\"\nname = \"Build\"\n[instructions]\ntext = \"x\"\n",
     )?;
-    let registry = host::registry(temp.path()).await.map_err(std::io::Error::other)?;
+    let registry = host::registry(temp.path())
+        .await
+        .map_err(std::io::Error::other)?;
 
     let first_binding = binding("first", "acme", "model");
     let second_binding = binding("second", "acme", "model");

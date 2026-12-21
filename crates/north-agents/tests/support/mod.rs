@@ -8,6 +8,11 @@
     reason = "tool doubles implement the SDK AnyFunction boundary, whose schemas are serde_json values"
 )]
 
+use norte_core::{
+    AnyFunction, GenerationCapabilities, GenerationParams, Modality, ModelId, ModelRef, ProviderId,
+    Reasoning, ReasoningEffort, ReasoningRequest, Result as SdkResult, ToolContext, ToolKind,
+    ToolName, ToolOutput,
+};
 use north_agents::{AgentDefinition, AgentId, AgentName, Instructions};
 use north_extension_api::{ExtensionId, ProvidedServiceRef};
 use north_inference_api::{BindingDescriptor, ModelCatalog, ModelSelection, SelectionError};
@@ -15,11 +20,6 @@ use north_selection::BindingAlias;
 use north_tools::{
     ToolContribution, ToolGroupId, ToolProvider, ToolProviderContract, ToolProviderError,
     ToolSnapshot,
-};
-use norte_core::{
-    AnyFunction, GenerationCapabilities, GenerationParams, Modality, ModelId, ModelRef, ProviderId,
-    Reasoning, ReasoningEffort, ReasoningRequest, Result as SdkResult, ToolContext, ToolKind,
-    ToolName, ToolOutput,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;

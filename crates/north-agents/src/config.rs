@@ -31,9 +31,7 @@ struct PluginConfig {
 /// An absent `config.toml` or `agents/` directory is an empty registry, not an
 /// error. Any invalid file aborts the whole load: no partial registry is
 /// published.
-pub(crate) fn load_registry(
-    directory: &Path,
-) -> Result<Arc<dyn AgentRegistry>, AgentConfigError> {
+pub(crate) fn load_registry(directory: &Path) -> Result<Arc<dyn AgentRegistry>, AgentConfigError> {
     let mut budget = Budget::new(READ_BUDGET);
     let default = load_default(directory, &mut budget)?;
     let definitions = load_definitions(directory, &mut budget)?;

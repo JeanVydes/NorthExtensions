@@ -1,9 +1,9 @@
 //! Model selection document.
 
 use crate::error::AgentConfigError;
+use norte_core::{ModelId, ProviderId};
 use north_inference_api::ModelSelection;
 use north_selection::BindingAlias;
-use norte_core::{ModelId, ProviderId};
 use serde::Deserialize;
 
 /// One mutually exclusive way to name a model.
@@ -35,8 +35,8 @@ impl ModelDocument {
                 .map(ModelSelection::Binding)
                 .map_err(|_| AgentConfigError::InvalidModel),
             Self::Native(document) => {
-                let provider =
-                    ProviderId::new(document.provider).map_err(|_| AgentConfigError::InvalidModel)?;
+                let provider = ProviderId::new(document.provider)
+                    .map_err(|_| AgentConfigError::InvalidModel)?;
                 let model =
                     ModelId::new(document.model).map_err(|_| AgentConfigError::InvalidModel)?;
                 Ok(ModelSelection::Model { provider, model })

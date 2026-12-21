@@ -1,5 +1,7 @@
 //! Real TOML configuration trees loaded through the extension lifecycle.
 
+#![cfg(feature = "native")]
+
 #[path = "support/host.rs"]
 mod host;
 
@@ -42,9 +44,7 @@ async fn real_toml_files_preserve_instructions_and_order() -> R {
     write(
         root,
         "agents/build.toml",
-        &format!(
-            "id = \"build\"\nname = \"Build\"\n[instructions]\ntext = \"\"\"{inline}\"\"\"\n"
-        ),
+        &format!("id = \"build\"\nname = \"Build\"\n[instructions]\ntext = \"\"\"{inline}\"\"\"\n"),
     )?;
     let from_file = "Línea uno\n\nLínea dos con ñ y emoji 🚀\n";
     write(root, "prompts/review.md", from_file)?;
@@ -85,7 +85,11 @@ async fn real_toml_files_preserve_instructions_and_order() -> R {
 async fn identity_comes_from_the_declared_id_not_the_file_name() -> R {
     let temp = tempfile::tempdir()?;
     let root = temp.path();
-    write(root, "agents/unrelated-file.toml", &agent("stable.identity"))?;
+    write(
+        root,
+        "agents/unrelated-file.toml",
+        &agent("stable.identity"),
+    )?;
     let registry = load(root).await.map_err(std::io::Error::other)?;
     assert!(registry.get(&"stable.identity".parse().unwrap()).is_some());
     Ok(())
@@ -120,7 +124,10 @@ async fn duplicate_ids_and_missing_defaults_are_rejected() -> R {
     write(root, "agents/one.toml", &agent("build"))?;
     write(root, "config.toml", "default = \"ghost\"\n")?;
     let error = failure(root).await;
-    assert!(error.contains("default agent ghost is not defined"), "{error}");
+    assert!(
+        error.contains("default agent ghost is not defined"),
+        "{error}"
+    );
     Ok(())
 }
 
@@ -134,7 +141,10 @@ async fn invalid_generation_and_unknown_fields_are_rejected() -> R {
         "id = \"build\"\nname = \"Build\"\n[instructions]\ntext = \"x\"\n[generation]\ntemperature = -1.0\n",
     )?;
     let error = failure(root).await;
-    assert!(error.contains("invalid agent generation parameters"), "{error}");
+    assert!(
+        error.contains("invalid agent generation parameters"),
+        "{error}"
+    );
 
     let temp = tempfile::tempdir()?;
     let root = temp.path();
@@ -144,7 +154,10 @@ async fn invalid_generation_and_unknown_fields_are_rejected() -> R {
         "id = \"build\"\nname = \"Build\"\n[instructions]\ntext = \"x\"\n[generation]\ntemprature = 0.2\n",
     )?;
     let error = failure(root).await;
-    assert!(error.contains("unknown agent configuration field"), "{error}");
+    assert!(
+        error.contains("unknown agent configuration field"),
+        "{error}"
+    );
 
     let temp = tempfile::tempdir()?;
     let root = temp.path();
@@ -154,7 +167,10 @@ async fn invalid_generation_and_unknown_fields_are_rejected() -> R {
         "id = \"build\"\nname = \"Build\"\n[instructions]\ntext = \"x\"\nextra = 1\n",
     )?;
     let error = failure(root).await;
-    assert!(error.contains("invalid agent configuration document"), "{error}");
+    assert!(
+        error.contains("invalid agent configuration document"),
+        "{error}"
+    );
     Ok(())
 }
 
@@ -182,16 +198,19 @@ async fn ambiguous_models_and_malformed_selectors_are_rejected() -> R {
 
 #[tokio::test]
 async fn prompt_paths_must_stay_within_prompts() -> R {
-    for path in ["/etc/passwd", "prompts/../secret.md", "outside.md", "./prompts/a.md"] {
+    for path in [
+        "/etc/passwd",
+        "prompts/../secret.md",
+        "outside.md",
+        "./prompts/a.md",
+    ] {
         let temp = tempfile::tempdir()?;
         let root = temp.path();
         write(root, "secret.md", "private")?;
         write(
             root,
             "agents/bad.toml",
-            &format!(
-                "id = \"build\"\nname = \"Build\"\n[instructions]\nfile = \"{path}\"\n"
-            ),
+            &format!("id = \"build\"\nname = \"Build\"\n[instructions]\nfile = \"{path}\"\n"),
         )?;
         let error = failure(root).await;
         assert!(

@@ -137,8 +137,18 @@ pub(super) fn prepare_repository(dir: &Path) -> R<(PathBuf, String)> {
         )?;
     }
     for (name, extension_id, tool, group) in [
-        ("example-tool-provider-a", "example.tool-provider-a", "search", "filesystem"),
-        ("example-tool-provider-b", "example.tool-provider-b", "web", "network"),
+        (
+            "example-tool-provider-a",
+            "example.tool-provider-a",
+            "search",
+            "filesystem",
+        ),
+        (
+            "example-tool-provider-b",
+            "example.tool-provider-b",
+            "web",
+            "network",
+        ),
     ] {
         package(
             &repo,

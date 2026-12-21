@@ -61,9 +61,7 @@ pub(crate) fn read_bounded(
     }
     let allowance = u64::try_from(limit.saturating_add(1)).unwrap_or(u64::MAX);
     let mut bytes = Vec::new();
-    file.take(allowance)
-        .read_to_end(&mut bytes)
-        .map_err(io)?;
+    file.take(allowance).read_to_end(&mut bytes).map_err(io)?;
     if bytes.len() > limit {
         return Err(AgentConfigError::LimitExceeded);
     }

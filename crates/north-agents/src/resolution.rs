@@ -3,9 +3,9 @@
 use crate::definition::AgentDefinition;
 use crate::error::AgentResolutionError;
 use crate::resolved::ResolvedAgent;
+use norte_core::ModelRequest;
 use north_inference_api::ModelCatalog;
 use north_tools::ToolSnapshot;
-use norte_core::ModelRequest;
 use std::sync::Arc;
 
 impl AgentDefinition {

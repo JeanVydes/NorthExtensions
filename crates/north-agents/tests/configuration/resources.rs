@@ -81,7 +81,11 @@ async fn bounded_resources_are_enforced() -> R {
     let temp = tempfile::tempdir()?;
     let root = temp.path();
     for index in 0..129 {
-        write(root, &format!("agents/agent-{index}.toml"), &agent(&format!("agent-{index}")))?;
+        write(
+            root,
+            &format!("agents/agent-{index}.toml"),
+            &agent(&format!("agent-{index}")),
+        )?;
     }
     let error = failure(root).await;
     assert!(error.contains("limit exceeded"), "definitions: {error}");

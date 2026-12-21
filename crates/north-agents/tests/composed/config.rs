@@ -66,12 +66,7 @@ package = "example-standalone"
 
 /// Writes the daemon configuration with a real provider and per-consumer
 /// grants over two installed bindings.
-pub(super) fn write_service_config(
-    path: &Path,
-    repo: &Path,
-    rev: &str,
-    registry: &Path,
-) -> R {
+pub(super) fn write_service_config(path: &Path, repo: &Path, rev: &str, registry: &Path) -> R {
     write(
         path,
         &format!(
@@ -148,4 +143,3 @@ package = "example-standalone"
         ),
     )
 }
-

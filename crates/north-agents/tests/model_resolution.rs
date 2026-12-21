@@ -3,17 +3,15 @@
 #[path = "support/mod.rs"]
 mod support;
 
-use north_agents::{AgentResolutionError, AgentDefinition};
+use norte_core::{ModelId, ProviderId, ReasoningEffort, ReasoningRequest, ToolChoice};
+use north_agents::{AgentDefinition, AgentResolutionError};
 use north_inference_api::{ModelSelection, SelectionError};
 use north_selection::BindingAlias;
-use norte_core::{
-    ModelId, ProviderId, ReasoningEffort, ReasoningRequest, ToolChoice,
-};
-use support::{
-    Catalog, binding, binding_with_capabilities, definition, extension_id,
-    reasoning_capabilities, snapshot, tool_capabilities, tool_name, provider, provider_ref,
-};
 use std::sync::Arc;
+use support::{
+    Catalog, binding, binding_with_capabilities, definition, extension_id, provider, provider_ref,
+    reasoning_capabilities, snapshot, tool_capabilities, tool_name,
+};
 
 fn resolved(
     agent: AgentDefinition,
@@ -78,7 +76,10 @@ async fn native_identity_halves_are_preserved_independently() {
 #[tokio::test]
 async fn ambiguous_native_identity_is_rejected() {
     let catalog = Catalog::new(
-        vec![binding("one", "acme", "shared"), binding("two", "acme", "shared")],
+        vec![
+            binding("one", "acme", "shared"),
+            binding("two", "acme", "shared"),
+        ],
         None,
     );
     let mut agent = definition("build");
@@ -145,7 +146,10 @@ async fn output_bounds_follow_the_sdk_descriptor() {
         agent.generation.max_output_tokens = Some(requested);
         let result = resolved(agent, &catalog, &tools);
         assert!(
-            matches!(&result, Err(AgentResolutionError::IncompatibleCapabilities(_))),
+            matches!(
+                &result,
+                Err(AgentResolutionError::IncompatibleCapabilities(_))
+            ),
             "{requested}: {:?}",
             result.err().map(|error| format!("{error:?}"))
         );
@@ -189,12 +193,7 @@ async fn reasoning_is_checked_and_preserved_exactly() {
 async fn tool_choice_is_checked_against_the_composed_tools() {
     let provider = provider("example.tools", &["search"], &[]);
     let tools = snapshot(&[provider_ref(&provider)]).await;
-    let descriptor = binding_with_capabilities(
-        "primary",
-        "acme",
-        "model",
-        tool_capabilities(),
-    );
+    let descriptor = binding_with_capabilities("primary", "acme", "model", tool_capabilities());
     let catalog = Catalog::new(vec![descriptor.clone()], Some(descriptor));
 
     let mut effective = definition("build");

@@ -31,6 +31,7 @@ tokio = { workspace = true, optional = true }
 toml = { workspace = true, optional = true }
 
 [dev-dependencies]
+async-trait = { workspace = true }
 north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "90a2933a8c813df63a3504270f51ada2ff31e8f9", version = "=0.1.0" }
 north-inference-api = { workspace = true }
 serde_json = { workspace = true }

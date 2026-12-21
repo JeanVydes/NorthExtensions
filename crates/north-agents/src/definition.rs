@@ -2,9 +2,9 @@
 
 use crate::identity::{AgentDescription, AgentId, AgentName};
 use crate::instructions::Instructions;
+use norte_core::{GenerationParams, ReasoningRequest};
 use north_inference_api::ModelSelection;
 use north_tools::ToolSelection;
-use norte_core::{GenerationParams, ReasoningRequest};
 
 /// One declarative agent definition.
 ///

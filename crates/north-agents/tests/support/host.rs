@@ -1,4 +1,6 @@
 //! Initialization bridge and published-registry access for functional tests.
+
+#![cfg(feature = "native")]
 #![allow(dead_code, reason = "each test binary uses a subset of these helpers")]
 
 use north_agents::AgentRegistry;

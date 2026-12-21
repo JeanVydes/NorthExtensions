@@ -2,6 +2,8 @@
 //! readiness, one shared Agents registry, per-consumer authority and clean
 //! shutdown, including operation without Agents.
 
+#![cfg(feature = "native")]
+
 #[path = "composed/config.rs"]
 mod config;
 #[path = "composed/daemon.rs"]
@@ -21,7 +23,11 @@ use north_extension_host::error::{GraphError, HostError};
 use north_extension_host::{InstanceRoot, artifact, lockfile};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
-use support::{R, prepare_repository, private_tempdir, read, root, sync, write};
+use support::{R, prepare_repository, private_tempdir, root, sync, write};
+
+fn read_at(path: &Path) -> R<String> {
+    std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()).into())
+}
 
 fn artifact_of(root: &InstanceRoot) -> R<PathBuf> {
     let lock = lockfile::load(&root.lockfile())?;
@@ -84,21 +90,25 @@ fn composed_agents_registry_and_consumer_resolution() -> R {
     // Real Git resolution, generated composition and compilation.
     let outcome = sync(&config_path)?;
     assert!(matches!(outcome, SyncOutcome::Built { .. }));
-    let artifact = artifact_of(&root)?;
-    let project = artifact.parent().ok_or("composed project")?;
-    let registry = icr::registry_of(project)?;
+    let lock = lockfile::load(&root.lockfile())?;
+    let digest = lock.artifact().ok_or("artifact")?.digest();
+    let artifact = artifact::path_for(&root, lock.composition(), digest);
+    let registry = icr::registry_of(&artifact::cargo_lock_path_for(
+        &root,
+        lock.composition(),
+        digest,
+    ))?;
     write_service_config(&config_path, &repo, &rev, &registry)?;
 
     // One Agents instance shared by two consumers with different grants.
     run_once(&artifact, &config_path)?;
     let consumer_a = plugin_dir(&root, "example.agents-consumer-a")?;
     let consumer_b = plugin_dir(&root, "example.agents-consumer-b")?;
-    let result_a = read(&consumer_a.join("result.txt"))?;
-    let result_b = read(&consumer_b.join("result.txt"))?;
+    let result_a = read_at(&consumer_a.join("result.txt"))?;
+    let result_b = read_at(&consumer_b.join("result.txt"))?;
     assert!(
-        result_a.contains(
-            "shared=ok:primary:acme/edge:family/model-a:search@example.tool-provider-a"
-        ),
+        result_a
+            .contains("shared=ok:primary:acme/edge:family/model-a:search@example.tool-provider-a"),
         "{result_a}"
     );
     assert!(result_a.contains("second=err:ModelSelection"), "{result_a}");
@@ -107,9 +117,8 @@ fn composed_agents_registry_and_consumer_resolution() -> R {
         "{result_b}"
     );
     assert!(
-        result_b.contains(
-            "second=ok:secondary:acme/edge:family/model-b:web@example.tool-provider-b"
-        ),
+        result_b
+            .contains("second=ok:secondary:acme/edge:family/model-b:web@example.tool-provider-b"),
         "{result_b}"
     );
     assert_ne!(instance_line(&result_a), "");
@@ -135,7 +144,7 @@ fn composed_agents_registry_and_consumer_resolution() -> R {
     let without = artifact_of(&root)?;
     run_once(&without, &config_path)?;
     let standalone = plugin_dir(&root, "example.standalone")?;
-    assert_eq!(read(&standalone.join("marker.txt"))?, "standalone\n");
+    assert_eq!(read_at(&standalone.join("marker.txt"))?, "standalone\n");
     assert!(
         plugin_dir(&root, "north.agents")?
             .join("agents/shared.toml")
@@ -143,10 +152,16 @@ fn composed_agents_registry_and_consumer_resolution() -> R {
         "disabling Agents keeps its configuration"
     );
 
+    // Re-enabling restores the original composition.
+    write_config(&config_path, &repo, &rev, false, false, "agents")?;
+    assert!(matches!(sync(&config_path)?, SyncOutcome::Built { .. }));
+    let restored = artifact_of(&root)?;
+    run_once(&restored, &config_path)?;
+
     // An installation alias change keeps the canonical identity.
     write_config(&config_path, &repo, &rev, false, false, "definitions")?;
     assert!(matches!(sync(&config_path)?, SyncOutcome::Reused { .. }));
-    run_once(&artifact, &config_path)?;
+    run_once(&restored, &config_path)?;
     assert!(
         plugin_dir(&root, "north.agents")?
             .join("config.toml")

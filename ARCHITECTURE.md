@@ -6,6 +6,7 @@ NorthExtensions is a separate consumer workspace. The dependency direction is ex
 | --- | --- |
 | Agent loop | Build typed generation requests, consume native results, decide when to continue, call explicitly granted tools, preserve the context needed for the next inference, and produce a bounded final result. |
 | Conversations | Own persisted conversational content behind the `ConversationStore` trait: typed identities, commit-grouped JSONL segments, snapshots, fork/revert, deletion, and corruption isolation. It is published to other extensions as a typed service by the native extension host; it never executes agents or inferences and stores no agent configuration. See [conversations](docs/conversations.md). |
+| Agents | Own declarative agent definitions, instruction content, the `AgentRegistry` service contract and consumer-scoped resolution against a consumer's authorized model catalog and authenticated tool snapshot. Definitions are inert data; Agents performs no inference, executes no tool and owns no conversation, history or execution. See [agents](docs/agents.md). |
 | North host and runtime | Authenticate callers, authorize scoped actions, admit work, supervise owned executions, observe committed state, and settle outcomes. No automatic agent policy. |
 | Norte SDK | Model bindings, native generation/continuity and provider transports. No parallel SDK wire or tool event model. |
 | RAEP | Official control plane and remote wire. Register typed handlers once through its existing registry; do not duplicate discovery or dispatch. |

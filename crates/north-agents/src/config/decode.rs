@@ -37,21 +37,22 @@ where
 }
 
 fn invalid_document(path: &Path, text: &str, error: &toml::de::Error) -> AgentConfigError {
-    let (line, column) = error
-        .span()
-        .and_then(|span| text.get(..span.start))
-        .map_or((None, None), |prefix| {
-            let line = prefix
-                .bytes()
-                .filter(|byte| *byte == b'\n')
-                .count()
-                .saturating_add(1);
-            let column = prefix
-                .rsplit('\n')
-                .next()
-                .map_or(1, |tail| tail.chars().count().saturating_add(1));
-            (Some(line), Some(column))
-        });
+    let (line, column) =
+        error
+            .span()
+            .and_then(|span| text.get(..span.start))
+            .map_or((None, None), |prefix| {
+                let line = prefix
+                    .bytes()
+                    .filter(|byte| *byte == b'\n')
+                    .count()
+                    .saturating_add(1);
+                let column = prefix
+                    .rsplit('\n')
+                    .next()
+                    .map_or(1, |tail| tail.chars().count().saturating_add(1));
+                (Some(line), Some(column))
+            });
     AgentConfigError::InvalidDocument {
         path: path.to_path_buf(),
         line,

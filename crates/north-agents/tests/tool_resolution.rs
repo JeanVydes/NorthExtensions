@@ -3,16 +3,16 @@
 #[path = "support/mod.rs"]
 mod support;
 
-use north_agents::{AgentResolutionError, AgentDefinition};
+use norte_core::ToolName;
+use north_agents::{AgentDefinition, AgentResolutionError};
 use north_tools::{
     ToolAlias, ToolCompositionError, ToolId, ToolSelection, ToolSelector, ToolSnapshot,
 };
-use norte_core::ToolName;
-use support::{
-    Catalog, binding_with_capabilities, definition, extension_id, provider, provider_ref,
-    snapshot, tool_capabilities, tool_name,
-};
 use std::sync::Arc;
+use support::{
+    Catalog, binding_with_capabilities, definition, extension_id, provider, provider_ref, snapshot,
+    tool_capabilities, tool_name,
+};
 
 fn catalog() -> Catalog {
     let descriptor = binding_with_capabilities("primary", "acme", "model", tool_capabilities());
@@ -179,12 +179,7 @@ async fn collisions_unknowns_and_unsupported_models_are_typed_failures() {
         ))
     ));
 
-    let plain = binding_with_capabilities(
-        "primary",
-        "acme",
-        "model",
-        support::text_capabilities(),
-    );
+    let plain = binding_with_capabilities("primary", "acme", "model", support::text_capabilities());
     let plain_catalog = Catalog::new(vec![plain.clone()], Some(plain));
     let mut selecting = definition("build");
     selecting.tools.include = vec![ToolSelector::Extension(extension_id("example.provider-a"))];
