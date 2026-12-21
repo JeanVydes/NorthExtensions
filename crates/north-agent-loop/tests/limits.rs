@@ -38,6 +38,7 @@ fn echo_config_with(delay_ms: u64) -> support::tools::ProviderConfig {
         fail: false,
         delay_ms,
         cancel: false,
+        gate: false,
     }
 }
 

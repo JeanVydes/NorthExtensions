@@ -16,7 +16,7 @@ use std::str::FromStr;
 pub(super) type R<T = ()> = Result<T, Box<dyn Error>>;
 
 /// North revision integrated for this stage (Stage C.1 corrective merge).
-pub(super) const NORTH_REV: &str = "d43467d5de369baf79ba92247aab130fc06f7863";
+pub(super) const NORTH_REV: &str = "1f74fb465a21f5698d025d96beeb554e1b3eb9cd";
 /// Fixture-only daemon bearer credential.
 pub(super) const TOKEN: &str = "north-fixture-only-control-secret-00001";
 
@@ -187,6 +187,26 @@ pub(super) fn prepare_repository(dir: &Path) -> R<(PathBuf, String)> {
     write(&workspace, &updated)?;
     git(&repo, &["add", "-A"])?;
     git(&repo, &["commit", "--quiet", "-m", "agent fixtures"])?;
+    let rev = git(&repo, &["rev-parse", "HEAD"])?;
+    Ok((repo, rev))
+}
+
+/// Builds a fixture with an independently witnessed tool effect.
+pub(super) fn prepare_loop_repository(dir: &Path) -> R<(PathBuf, String)> {
+    let (repo, _) = prepare_repository(dir)?;
+    let root = repo.join("fixtures/consumers/example-tool-provider-a");
+    let manifest = fixtures::provider_manifest("example-tool-provider-a")
+        + "north-conversations = { path = \"../../../crates/north-conversations\" }\ntokio = { workspace = true }\n";
+    write(&root.join("Cargo.toml"), &manifest)?;
+    let extension = fixtures::PROVIDER_A_MANIFEST_TOML.to_owned()
+        + "\n[requires.\"north.conversations.store\"]\nversion = \"0.1.0\"\ncardinality = \"exactly-one\"\n";
+    write(&root.join("extension.toml"), &extension)?;
+    write(&root.join("src/lib.rs"), include_str!("loop_tool.rs.txt"))?;
+    git(&repo, &["add", "-A"])?;
+    git(
+        &repo,
+        &["commit", "--quiet", "-m", "witness committed tool calls"],
+    )?;
     let rev = git(&repo, &["rev-parse", "HEAD"])?;
     Ok((repo, rev))
 }

@@ -12,7 +12,7 @@ pub(super) async fn agent(
     request: &RunRequest,
     context: &RunContext,
 ) -> Result<ResolvedAgent, LoopError> {
-    let agents = &service.services.agents;
+    let agents = &service.inner.services.agents;
     let definition = match request.agent.as_ref() {
         Some(id) => agents.get(id).ok_or(LoopError::UnknownAgent)?,
         None => agents
@@ -24,12 +24,12 @@ pub(super) async fn agent(
         biased;
         () = context.cancellation.cancelled() => return Err(context.stopped()),
         discovered = ToolSnapshot::collect_with(
-            &service.services.providers,
+            &service.inner.services.providers,
             &limits,
         ) => discovered,
     };
     let snapshot = discovered.map_err(LoopError::Discovery)?;
     definition
-        .resolve(service.services.models.as_ref(), &snapshot)
+        .resolve(service.inner.services.models.as_ref(), &snapshot)
         .map_err(LoopError::Resolution)
 }

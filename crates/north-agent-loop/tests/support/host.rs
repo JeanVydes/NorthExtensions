@@ -25,6 +25,8 @@ pub struct Options {
     pub responses: Vec<Response>,
     /// Tool provider extensions installed next to the loop.
     pub tools: Vec<tools::ProviderConfig>,
+    /// Optional test interception of the published Conversations contract.
+    pub store: Option<Arc<dyn ConversationStore<Writer = north_conversations::ConversationWriter>>>,
     /// Whether the real Conversations extension is installed.
     pub conversations: bool,
     /// Consumer scenario file.
@@ -41,6 +43,7 @@ impl Default for Options {
             models: models::Catalog::new(),
             responses: Vec::new(),
             tools: Vec::new(),
+            store: None,
             conversations: true,
             scenario: "prompt=hello\n".to_owned(),
             missing: Vec::new(),
@@ -95,13 +98,23 @@ impl Fixture {
         let models = Arc::new(options.models);
         let inference = Arc::new(Scripted::new(options.responses));
         let operations = Arc::new(Operations::new());
+        let mut declarations = declarations()?;
+        if options.store.is_some() {
+            declarations.insert(
+                "conversations",
+                north_extension_host::HostServiceDeclaration::new::<
+                    north_conversations::ConversationsContract,
+                >()?,
+            );
+        }
         let services = HostServices {
             agents: Arc::clone(&agents),
             models: Arc::clone(&models),
             inference: Arc::clone(&inference),
             operations: Arc::clone(&operations),
             missing: options.missing.into_iter().collect(),
-            declarations: declarations()?,
+            declarations,
+            conversations: options.store,
         };
         let loop_manifest =
             north_extension_host::manifest::parse(include_bytes!("../../extension.toml"))?;
@@ -116,12 +129,13 @@ impl Fixture {
             std::fs::write(
                 directory.join("provider.txt"),
                 format!(
-                    "tool={}\ngroup={}\nfail={}\ndelay_ms={}\ncancel={}\n",
+                    "tool={}\ngroup={}\nfail={}\ndelay_ms={}\ncancel={}\ngate={}\n",
                     provider.tool,
                     provider.group,
                     u8::from(provider.fail),
                     provider.delay_ms,
                     u8::from(provider.cancel),
+                    u8::from(provider.gate),
                 ),
             )?;
             registrations.push(Registration::new(
@@ -240,6 +254,14 @@ impl Fixture {
     /// Returns a storage failure when the directory is unusable.
     pub fn read_store(&self) -> R<JsonlStore> {
         Ok(JsonlStore::open(&self.conversations_dir, storage()?)?)
+    }
+
+    /// Retrieves the published contract through the independent consumer.
+    ///
+    /// # Errors
+    /// Returns an error if the consumer did not publish its handle.
+    pub fn take_service(&self) -> R<Arc<dyn north_agent_loop::AgentLoop>> {
+        Ok(super::consumer::take_service(&self.consumer_dir())?)
     }
 
     /// Shuts every extension down in reverse order.

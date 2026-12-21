@@ -1,0 +1,90 @@
+//! Malformed causal histories fail before inference or repair.
+#![cfg(feature = "native")]
+mod support;
+
+use norte_core::{CallId, Message, Part, Role, ToolCallPart, ToolName, ToolResultPart};
+use north_agent_loop::{LoopError, RunRequest};
+use north_conversations::{
+    ConversationId, ConversationName, ConversationStore, CreateConversation, ItemId, NewMessage,
+    OperationId, Wait,
+};
+use std::time::Duration;
+use support::{R, agents, host, models};
+use tokio_util::sync::CancellationToken;
+
+fn histories() -> R<Vec<Vec<Message>>> {
+    let id = CallId::new();
+    let call = ToolCallPart {
+        call_id: id,
+        name: ToolName::new("echo")?,
+        arguments: serde_json::Value::Null,
+        continuity: None,
+    };
+    let assistant = |parts| Message::new(Role::Assistant, parts);
+    let result = || ToolResultPart::text(id, "done");
+    Ok(vec![
+        vec![assistant(vec![
+            Part::ToolCall(call.clone()),
+            Part::ToolCall(call.clone()),
+        ])],
+        vec![
+            assistant(vec![Part::ToolCall(call.clone())]),
+            Message::tool(vec![result(), result()]),
+        ],
+        vec![Message::tool(vec![result()])],
+        vec![
+            Message::tool(vec![result()]),
+            assistant(vec![Part::ToolCall(call)]),
+        ],
+    ])
+}
+
+#[tokio::test]
+async fn malformed_causal_histories_are_rejected_without_inference() -> R {
+    let mut registry = agents::Registry::new();
+    registry.add(agents::definition("primary")?);
+    let mut catalog = models::Catalog::new();
+    catalog.add("primary", "acme/edge", "family/model-a")?;
+    let fixture = host::Fixture::start(host::Options {
+        agents: registry.with_default("primary")?,
+        models: catalog.with_default("primary")?,
+        scenario: "manual=true\n".to_owned(),
+        ..host::Options::default()
+    })
+    .await?;
+    let store = fixture.read_store()?;
+    let service = fixture.take_service()?;
+    for history in histories()? {
+        let conversation = ConversationId::generate();
+        store.create(
+            CreateConversation {
+                id: conversation,
+                operation_id: OperationId::generate(),
+                name: ConversationName::new("malformed")?,
+                messages: history
+                    .into_iter()
+                    .map(|message| NewMessage {
+                        id: ItemId::generate(),
+                        message,
+                    })
+                    .collect(),
+            },
+            &Wait::new(Duration::from_secs(5)),
+        )?;
+        let result = service
+            .run(
+                RunRequest {
+                    conversation,
+                    agent: None,
+                    operation: OperationId::generate(),
+                    item: ItemId::generate(),
+                    message: Message::user("continue"),
+                },
+                CancellationToken::new(),
+            )
+            .await;
+        assert!(matches!(result, Err(LoopError::InvalidHistory)));
+    }
+    assert_eq!(fixture.inference.requests()?.len(), 0);
+    fixture.stop().await
+}

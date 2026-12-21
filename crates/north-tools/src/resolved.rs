@@ -1,5 +1,6 @@
 //! Native registry with the read-only identity of each exposed name.
 
+use crate::adapter::ToolAccess;
 use crate::identity::ToolId;
 use norte_core::{ToolName, ToolRegistry};
 use std::collections::BTreeMap;
@@ -12,13 +13,19 @@ use std::collections::BTreeMap;
 pub struct ComposedTools {
     registry: ToolRegistry,
     identities: BTreeMap<ToolName, ToolId>,
+    access: BTreeMap<ToolName, ToolAccess>,
 }
 
 impl ComposedTools {
-    pub(super) fn new(registry: ToolRegistry, identities: BTreeMap<ToolName, ToolId>) -> Self {
+    pub(super) fn new(
+        registry: ToolRegistry,
+        identities: BTreeMap<ToolName, ToolId>,
+        access: BTreeMap<ToolName, ToolAccess>,
+    ) -> Self {
         Self {
             registry,
             identities,
+            access,
         }
     }
 
@@ -32,6 +39,12 @@ impl ComposedTools {
     #[must_use]
     pub fn identity(&self, exposed: &ToolName) -> Option<&ToolId> {
         self.identities.get(exposed)
+    }
+
+    /// Rechecks the provider's live grant before execution or disclosure.
+    #[must_use]
+    pub fn is_authorized(&self, exposed: &ToolName) -> bool {
+        self.access.get(exposed).is_some_and(ToolAccess::permitted)
     }
 
     /// Takes the native registry.

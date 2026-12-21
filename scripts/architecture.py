@@ -7,7 +7,7 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 NEUTRAL = {"norte-core", "norte-types", "norte-macros", "norte-tools"}
 NORTE_REV = "e9a9aebf177cfa7b9b7362bec2ae09851ef3a54d"
-NORTH_REV = "d43467d5de369baf79ba92247aab130fc06f7863"
+NORTH_REV = "1f74fb465a21f5698d025d96beeb554e1b3eb9cd"
 RAEP_REV = "5c42b87a85cf28968bc4d3cbe611d9690a373d70"
 
 
@@ -238,10 +238,12 @@ def production(info):
             "north-agents: forbidden production dependencies: "
             + ", ".join(sorted(offending(agent_normal)))
         )
-    if offending(agent_dev) - {"north-extension-host"}:
+    # The composed E2E drives the generated daemon over the RAEP wire.
+    allowed_test = {"north-extension-host", "north-conversations", "raep-client", "raep-net", "raep-types"}
+    if offending(agent_dev) - allowed_test:
         raise SystemExit(
             "north-agents: forbidden dev dependencies: "
-            + ", ".join(sorted(offending(agent_dev) - {"north-extension-host"}))
+            + ", ".join(sorted(offending(agent_dev) - allowed_test))
         )
     if not {"norte-core", "north-extension-api", "north-inference-api"} <= agent_normal:
         raise SystemExit(

@@ -12,7 +12,7 @@
 
 use super::R;
 use async_trait::async_trait;
-use norte_core::{AnyFunction, Result as SdkResult, ToolContext, ToolKind, ToolOutput};
+use norte_core::{AnyFunction, Result as SdkResult, ToolContext, ToolKind, ToolName, ToolOutput};
 use north_extension_api::{Extension, ExtensionContext, ExtensionError};
 use north_tools::{
     ToolContribution, ToolGroupId, ToolProvider, ToolProviderContract, ToolProviderError,
@@ -38,6 +38,8 @@ pub struct ProviderConfig {
     pub delay_ms: u64,
     /// Whether the executor cancels the run through its tool context.
     pub cancel: bool,
+    /// Block in a physical worker until the gate is released.
+    pub gate: bool,
 }
 
 /// The extension installed for one provider configuration.
@@ -57,12 +59,14 @@ impl Extension for ToolExtension {
         let mut fail = false;
         let mut delay_ms = 0;
         let mut cancel = false;
+        let mut gate = false;
         for line in text.lines() {
             match line.split_once('=') {
                 Some(("tool", value)) => tool = Some(value.to_owned()),
                 Some(("group", value)) => group = Some(value.to_owned()),
                 Some(("fail", "1")) => fail = true,
                 Some(("cancel", "1")) => cancel = true,
+                Some(("gate", "1")) => gate = true,
                 Some(("delay_ms", value)) => delay_ms = value.parse().unwrap_or(0),
                 _ => {}
             }
@@ -76,6 +80,16 @@ impl Extension for ToolExtension {
             fail,
             delay_ms,
             cancel,
+            gate,
+            grant: if gate {
+                Some(
+                    super::gate::Gate::take(&directory)
+                        .map_err(|_| ExtensionError::message("gate unavailable"))?,
+                )
+            } else {
+                None
+            },
+            directory: directory.clone(),
             calls: Arc::new(Mutex::new(
                 std::fs::File::create(directory.join("calls.txt"))
                     .map_err(|_| ExtensionError::message("call record is unavailable"))?,
@@ -102,12 +116,25 @@ struct Provider {
     fail: bool,
     delay_ms: u64,
     cancel: bool,
+    gate: bool,
+    grant: Option<Arc<super::gate::Gate>>,
+    directory: PathBuf,
     calls: Arc<Mutex<std::fs::File>>,
 }
 
 #[async_trait]
 impl ToolProvider for Provider {
+    fn permits(&self, name: &ToolName) -> bool {
+        name.as_str() == self.tool && self.grant.as_ref().is_none_or(|gate| !gate.revoked())
+    }
+
     async fn tools(&self) -> Result<Vec<ToolContribution>, ToolProviderError> {
+        let mut record = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.directory.join("discoveries.txt"))
+            .map_err(ToolProviderError::unavailable)?;
+        writeln!(record, "discovery").map_err(ToolProviderError::unavailable)?;
         Ok(vec![ToolContribution {
             function: Arc::new(Echo {
                 tool: self.tool.clone(),
@@ -115,6 +142,8 @@ impl ToolProvider for Provider {
                 fail: self.fail,
                 delay_ms: self.delay_ms,
                 cancel: self.cancel,
+                gate: self.gate,
+                directory: self.directory.clone(),
                 calls: Arc::clone(&self.calls),
             }),
             groups: BTreeSet::from([self.group.clone()]),
@@ -128,6 +157,8 @@ struct Echo {
     fail: bool,
     delay_ms: u64,
     cancel: bool,
+    gate: bool,
+    directory: PathBuf,
     calls: Arc<Mutex<std::fs::File>>,
 }
 
@@ -175,6 +206,11 @@ impl AnyFunction for Echo {
             writeln!(record, "cancelled")
                 .map_err(|_| norte_core::Error::InvalidInput("call record failed".to_owned()))?;
             return Ok(ToolOutput::text("cancelled"));
+        }
+        if self.gate {
+            super::gate::Gate::execute(&self.directory, context.cancellation().clone())
+                .await
+                .map_err(|_| norte_core::Error::InvalidInput("worker failed".to_owned()))?;
         }
         if self.delay_ms > 0 {
             let duration = std::time::Duration::from_millis(self.delay_ms);

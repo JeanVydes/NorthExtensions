@@ -18,7 +18,7 @@ pub(super) async fn infer(
     let settled = tokio::select! {
         biased;
         () = context.cancellation.cancelled() => return Err(context.stopped()),
-        settled = service.services.inference.infer(request) => settled,
+        settled = service.inner.services.inference.infer(request) => settled,
     };
     match settled {
         Ok((_execution, accumulated)) => Ok(accumulated),

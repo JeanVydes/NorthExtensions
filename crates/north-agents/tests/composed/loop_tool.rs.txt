@@ -1,0 +1,89 @@
+//! Tool fixture that checks the committed assistant before recording an effect.
+use async_trait::async_trait;
+use north_conversations::{ConversationId, ConversationStore, ConversationsContract, PageLimit, ReadRequest, Wait};
+use north_extension_api::{Extension, ExtensionContext, ExtensionError};
+use north_tools::{ToolContribution, ToolGroupId, ToolProvider, ToolProviderContract, ToolProviderError};
+use norte_core::{AnyFunction, ToolContext, ToolOutput};
+use serde_json::Value;
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+use std::str::FromStr;
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+
+struct Provider {
+    store: Arc<dyn ConversationStore<Writer = north_conversations::ConversationWriter>>,
+    directory: PathBuf,
+}
+
+impl std::fmt::Debug for Provider {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Provider").finish_non_exhaustive()
+    }
+}
+
+#[async_trait]
+impl AnyFunction for Provider {
+    fn name(&self) -> &str { "search" }
+    fn description(&self) -> &str { "Record a fixture effect." }
+    fn parameters_schema(&self) -> &Value {
+        static SCHEMA: OnceLock<Value> = OnceLock::new();
+        SCHEMA.get_or_init(|| serde_json::json!({
+            "type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]
+        }))
+    }
+    async fn execute(&self, context: &ToolContext, arguments: &Value) -> norte_core::Result<ToolOutput> {
+        let store = Arc::clone(&self.store);
+        let directory = self.directory.clone();
+        let valid = arguments.get("query").and_then(Value::as_str) == Some("needle");
+        if !valid || context.cancellation().is_cancelled() {
+            return Err(norte_core::Error::InvalidInput("invalid fixture call".into()));
+        }
+        tokio::task::spawn_blocking(move || -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+            let id = ConversationId::from_str(&std::fs::read_to_string(directory.join("conversation.txt"))?)?;
+            let wait = Wait::new(Duration::from_secs(5));
+            let snapshot = store.head(id, &wait)?.ok_or("missing conversation")?;
+            let page = store.read(ReadRequest { snapshot, after: None, limit: PageLimit::new(64)? }, &wait)?;
+            let call = page.entries.iter().any(|entry| entry.message.tool_calls().iter().any(|call| call.name.as_str() == "search"));
+            if !call { return Err("assistant call was not committed".into()); }
+            std::fs::OpenOptions::new().create(true).append(true).open(directory.join("effect.txt"))?
+                .write_all(b"effect\n")?;
+            Ok(())
+        }).await.map_err(|_| norte_core::Error::InvalidInput("worker failed".into()))?
+          .map_err(|_| norte_core::Error::InvalidInput("commit witness failed".into()))?;
+        Ok(ToolOutput::text("witness-result"))
+    }
+}
+
+use std::io::Write as _;
+
+struct Installed {
+    provider: Option<Arc<Provider>>,
+}
+
+#[async_trait]
+impl ToolProvider for Installed {
+    async fn tools(&self) -> Result<Vec<ToolContribution>, ToolProviderError> {
+        let provider = self.provider.as_ref().ok_or(ToolProviderError::WorkerStopped)?;
+        Ok(vec![ToolContribution {
+            function: Arc::clone(provider) as Arc<dyn AnyFunction>,
+            groups: BTreeSet::from([ToolGroupId::new("filesystem").map_err(|_| ToolProviderError::WorkerStopped)?]),
+        }])
+    }
+}
+
+#[async_trait]
+impl Extension for Installed {
+    async fn initialize(&mut self, context: &mut ExtensionContext<'_>) -> Result<(), ExtensionError> {
+        let provider = Arc::new(Provider {
+            store: context.require::<ConversationsContract>()?,
+            directory: context.directory().root().to_path_buf(),
+        });
+        self.provider = Some(provider);
+        context.publish::<ToolProviderContract>(Arc::new(Installed { provider: self.provider.clone() }))?;
+        Ok(())
+    }
+    async fn shutdown(&mut self) -> Result<(), ExtensionError> { Ok(()) }
+}
+
+pub fn extension() -> Box<dyn Extension> { Box::new(Installed { provider: None }) }

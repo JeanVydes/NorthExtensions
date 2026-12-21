@@ -107,3 +107,30 @@ async fn generation_and_reasoning_settings_survive_resolution() -> R {
     fixture.stop().await?;
     Ok(())
 }
+
+#[tokio::test]
+async fn missing_required_dependencies_reject_composition_before_readiness() -> R {
+    for missing in [
+        "agents",
+        "models",
+        "inference",
+        "operations",
+        "conversations",
+    ] {
+        let result = host::Fixture::start(host::Options {
+            missing: if missing == "conversations" {
+                vec![]
+            } else {
+                vec![missing]
+            },
+            conversations: missing != "conversations",
+            ..host::Options::default()
+        })
+        .await;
+        assert!(
+            result.is_err(),
+            "composition unexpectedly accepted missing {missing}"
+        );
+    }
+    Ok(())
+}

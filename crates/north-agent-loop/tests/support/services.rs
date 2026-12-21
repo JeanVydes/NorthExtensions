@@ -16,6 +16,13 @@ pub(crate) struct HostServices {
     pub(crate) models: Arc<models::Catalog>,
     pub(crate) inference: Arc<Scripted>,
     pub(crate) operations: Arc<Operations>,
+    pub(crate) conversations: Option<
+        Arc<
+            dyn north_conversations::ConversationStore<
+                    Writer = north_conversations::ConversationWriter,
+                >,
+        >,
+    >,
     pub(crate) missing: BTreeSet<&'static str>,
     pub(crate) declarations: std::collections::BTreeMap<&'static str, HostServiceDeclaration>,
 }
@@ -37,6 +44,9 @@ impl HostServiceSource for HostServices {
 
     fn services_for(&self, _extension: &ExtensionId) -> Result<HostServiceSet, HostError> {
         let mut set = HostServiceSet::new();
+        if let Some(store) = &self.conversations {
+            set.provide::<north_conversations::ConversationsContract>(Arc::clone(store))?;
+        }
         if self.declared("agents") {
             set.provide::<AgentsContract>(
                 Arc::clone(&self.agents) as Arc<dyn north_agents::AgentRegistry>

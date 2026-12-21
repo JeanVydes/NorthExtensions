@@ -16,7 +16,7 @@ tokio = { workspace = true }
 
 [dev-dependencies]
 north-extension-api = { workspace = true }
-north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "d43467d5de369baf79ba92247aab130fc06f7863", version = "=0.1.0" }
+north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "1f74fb465a21f5698d025d96beeb554e1b3eb9cd", version = "=0.1.0" }
 tempfile = { workspace = true }
 norte-core = { workspace = true }
 serde = { workspace = true, features = ["derive"] }

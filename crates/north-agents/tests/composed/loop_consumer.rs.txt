@@ -55,6 +55,8 @@ impl Extension for LoopConsumer {
             Err(_) => "loop=cancelled\n",
             Ok(_) => "loop=unexpected\n",
         };
+        std::fs::write(context.directory().root().join("conversation.txt"), conversation.to_string())
+            .map_err(|_| ExtensionError::message("conversation marker write failed"))?;
         std::fs::write(context.directory().root().join("marker.txt"), marker)
             .map_err(|_| ExtensionError::message("marker write failed"))
     }

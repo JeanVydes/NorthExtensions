@@ -16,8 +16,29 @@ use norte_core::{
 use north_inference_api::{InferenceError, InferenceRequest, InferenceService};
 use north_runtime::ExecutionId;
 use std::collections::VecDeque;
+use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use tokio::sync::Notify;
+
+/// Controls an inference future without relying on wall-clock delays.
+#[derive(Default)]
+pub struct Gate {
+    /// The provider entered inference.
+    pub started: Notify,
+    /// The provider future was dropped or completed.
+    pub finished: Notify,
+    /// Allows the provider to complete.
+    pub release: Notify,
+}
+
+struct ObserveDrop(Arc<Gate>);
+
+impl Drop for ObserveDrop {
+    fn drop(&mut self) {
+        self.0.finished.notify_one();
+    }
+}
 
 /// One scripted provider settlement.
 pub enum Response {
@@ -29,6 +50,10 @@ pub enum Response {
     Finish(FinishReason),
     /// Raw native parts with a tool-call finish.
     Parts(Vec<Part>),
+    /// Native parts with a specified finish reason.
+    Native(Vec<Part>, FinishReason),
+    /// Wait until the test releases this inference.
+    Gate(Arc<Gate>),
     /// A settled response without terminal finish information.
     NoFinish,
     /// A delayed text response.
@@ -146,6 +171,13 @@ impl InferenceService for Scripted {
             }
             Response::Finish(reason) => settled(vec![Part::text("settled")], reason),
             Response::Parts(parts) => settled(parts, FinishReason::ToolCalls),
+            Response::Native(parts, reason) => settled(parts, reason),
+            Response::Gate(gate) => {
+                let _observer = ObserveDrop(Arc::clone(&gate));
+                gate.started.notify_one();
+                gate.release.notified().await;
+                settled(vec![Part::text("released")], FinishReason::Stop)
+            }
             Response::Delay(delay, text) => {
                 tokio::time::sleep(delay).await;
                 settled(vec![Part::text(text)], FinishReason::Stop)

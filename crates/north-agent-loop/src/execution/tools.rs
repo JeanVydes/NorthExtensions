@@ -48,6 +48,9 @@ pub(super) async fn execute(
         context.check()?;
         let result = match resolved.tools().identity(&call.name) {
             None => ToolResultPart::error(call.call_id, UNAVAILABLE),
+            Some(_) if !resolved.tools().is_authorized(&call.name) => {
+                ToolResultPart::error(call.call_id, UNAVAILABLE)
+            }
             Some(_identity) => {
                 let call_id = call.call_id;
                 let tool_name = call.name;
@@ -67,24 +70,18 @@ pub(super) async fn execute(
                     }
                 };
                 if stopped {
-                    if let Ok(output) = settled {
-                        let result = disclosure::result(
-                            &service.limits,
-                            &mut state.output_budget,
-                            call_id,
-                            output,
-                        )?;
-                        state.tool_calls = state
-                            .tool_calls
-                            .checked_add(1)
-                            .ok_or(LoopError::RequestLimit)?;
-                        commit_message(storage, state, Message::tool(vec![result]), wait).await?;
-                    }
+                    // A cancelled run has no authority to disclose a late result.
+                    // The next run repairs the pending call without reexecution.
+                    drop(settled);
                     return Err(context.stopped());
+                }
+                context.check()?;
+                if !resolved.tools().is_authorized(&tool_name) {
+                    return Err(LoopError::DisclosureDenied);
                 }
                 match settled {
                     Ok(output) => disclosure::result(
-                        &service.limits,
+                        &service.inner.limits,
                         &mut state.output_budget,
                         call_id,
                         output,

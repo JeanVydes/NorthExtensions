@@ -28,6 +28,7 @@ fn config(extension: &str, tool: &str, group: &str, fail: bool) -> tools::Provid
         fail,
         delay_ms: 0,
         cancel: false,
+        gate: false,
     }
 }
 
@@ -212,6 +213,7 @@ async fn the_tool_context_carries_the_run_cancellation() -> R {
             fail: false,
             delay_ms: 0,
             cancel: true,
+            gate: false,
         }],
         responses: vec![inference::Response::Calls(vec![call("echo")?])],
         ..host::Options::default()

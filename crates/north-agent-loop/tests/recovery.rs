@@ -34,6 +34,7 @@ async fn start(responses: Vec<inference::Response>, scenario: &str) -> R<host::F
             fail: false,
             delay_ms: 0,
             cancel: false,
+            gate: false,
         }],
         responses,
         scenario: scenario.to_owned(),

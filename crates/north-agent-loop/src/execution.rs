@@ -42,7 +42,7 @@ pub(crate) async fn run(
     context.check()?;
     let resolved = resolve::agent(service, request, context).await?;
     let storage = Storage::new(
-        std::sync::Arc::clone(&service.services.conversations),
+        std::sync::Arc::clone(&service.inner.services.conversations),
         std::sync::Arc::clone(capacity),
     );
     let wait = wait(service, context)?;
@@ -86,7 +86,7 @@ async fn execute(
 ) -> Result<crate::RunOutcome, LoopError> {
     recovery::repair(storage, state, wait).await?;
     history::commit_user(storage, request, state, wait).await?;
-    let limits = &service.limits;
+    let limits = &service.inner.limits;
     loop {
         context.check()?;
         if state.inferences >= limits.max_inferences.get() {
@@ -132,7 +132,7 @@ fn projection_request(
     state: &RunState,
     service: &LoopService,
 ) -> north_inference_api::InferenceRequest {
-    crate::projection::inference_request(resolved, &state.messages, &service.limits)
+    crate::projection::inference_request(resolved, &state.messages, &service.inner.limits)
 }
 
 /// What the settled assistant response requires next.
@@ -166,7 +166,7 @@ fn classify(finish: &norte_core::FinishReason, calls_empty: bool) -> Result<Deci
 }
 
 fn wait(service: &LoopService, context: &RunContext) -> Result<Wait, LoopError> {
-    let timeout = service.limits.writer_wait.min(context.remaining());
+    let timeout = service.inner.limits.writer_wait.min(context.remaining());
     if timeout.is_zero() {
         return Err(context.stopped());
     }

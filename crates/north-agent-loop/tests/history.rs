@@ -153,3 +153,34 @@ async fn an_inference_failure_is_typed_and_commits_no_assistant() -> R {
     fixture.stop().await?;
     Ok(())
 }
+
+#[tokio::test]
+async fn changing_models_preserves_native_continuity_for_host_validation() -> R {
+    use norte_core::{ContinuityScope, ContinuityToken, FinishReason, Part, TextPart, WireFamily};
+    let token = ContinuityToken::new(
+        WireFamily::new("test.wire")?,
+        ContinuityScope::Any,
+        1,
+        b"opaque continuity".to_vec(),
+    );
+    let mut text = TextPart::new("from alpha");
+    text.continuity = Some(token.clone());
+    let fixture = start(
+        vec![
+            inference::Response::Native(vec![Part::Text(text)], FinishReason::Stop),
+            inference::Response::Error(north_inference_api::InferenceError::IncompatibleContinuity),
+        ],
+        "agents=alpha,beta\nruns=2\n",
+    )
+    .await?;
+    let requests = fixture.inference.requests()?;
+    let [first, second] = requests.as_slice() else {
+        return Err("expected two inferences".into());
+    };
+    assert_ne!(first.model, second.model);
+    assert!(second.messages.iter().flat_map(|m| &m.parts).any(|part| {
+        matches!(part, Part::Text(text) if text.continuity.as_ref() == Some(&token))
+    }));
+    assert!(fixture.result()?.contains("Inference"));
+    fixture.stop().await
+}

@@ -12,6 +12,12 @@ mod daemon;
 mod fixtures;
 #[path = "composed/icr.rs"]
 mod icr;
+#[path = "composed/loop_client.rs"]
+mod loop_client;
+#[path = "composed/loop_e2e.rs"]
+mod loop_e2e;
+#[path = "composed/loop_setup.rs"]
+mod loop_setup;
 #[path = "composed/support.rs"]
 mod support;
 

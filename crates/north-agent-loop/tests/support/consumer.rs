@@ -15,10 +15,56 @@ use north_conversations::{
 };
 use north_extension_api::{Extension, ExtensionContext, ExtensionError};
 use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
+type Services = Mutex<std::collections::BTreeMap<PathBuf, Arc<dyn north_agent_loop::AgentLoop>>>;
+fn services() -> &'static Services {
+    static SERVICES: OnceLock<Services> = OnceLock::new();
+    SERVICES.get_or_init(Mutex::default)
+}
+type Stores = Mutex<
+    std::collections::BTreeMap<
+        PathBuf,
+        Arc<
+            dyn north_conversations::ConversationStore<
+                    Writer = north_conversations::ConversationWriter,
+                >,
+        >,
+    >,
+>;
+fn stores() -> &'static Stores {
+    static STORES: OnceLock<Stores> = OnceLock::new();
+    STORES.get_or_init(Mutex::default)
+}
+/// Takes the native store delivered to a manual test consumer.
+pub fn take_store(
+    directory: &Path,
+) -> Result<
+    Arc<
+        dyn north_conversations::ConversationStore<Writer = north_conversations::ConversationWriter>,
+    >,
+    ExtensionError,
+> {
+    stores()
+        .lock()
+        .map_err(|_| ExtensionError::message("store registry poisoned"))?
+        .remove(directory)
+        .ok_or_else(|| ExtensionError::message("store missing"))
+}
+/// Takes the published contract delivered to a manual test consumer.
+pub fn take_service(
+    directory: &Path,
+) -> Result<Arc<dyn north_agent_loop::AgentLoop>, ExtensionError> {
+    services()
+        .lock()
+        .map_err(|_| ExtensionError::message("service registry poisoned"))?
+        .remove(directory)
+        .ok_or_else(|| ExtensionError::message("service missing"))
+}
 /// Consumer extension instance.
 pub struct Consumer;
 
@@ -33,6 +79,18 @@ impl Extension for Consumer {
             .map_err(|_| ExtensionError::message("scenario is missing"))?;
         let scenario = Scenario::parse(&text)?;
         let service = context.require::<AgentLoopContract>()?;
+        if text.lines().any(|line| line == "manual=true") {
+            let store = context.require::<ConversationsContract>()?;
+            stores()
+                .lock()
+                .map_err(|_| ExtensionError::message("store registry poisoned"))?
+                .insert(directory.clone(), store);
+            services()
+                .lock()
+                .map_err(|_| ExtensionError::message("service registry poisoned"))?
+                .insert(directory, service);
+            return Ok(());
+        }
         let conversations = context.require::<ConversationsContract>()?;
         let conversation = match &scenario.conversation {
             Some(id) => ConversationId::from_str(id)

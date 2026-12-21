@@ -1,0 +1,13 @@
+[extension]
+id = "north.confined-files"
+name = "Confined Files"
+version = "0.1.0"
+description = "Read-only filesystem tools confined to an operator-selected directory"
+license = "MIT"
+repository = "https://github.com/JeanVydes/NorthExtensions"
+
+[compatibility]
+extension_api = "0.1.0"
+
+[provides."north.tools.provider"]
+version = "1.0.0"

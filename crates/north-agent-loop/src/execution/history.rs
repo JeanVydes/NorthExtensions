@@ -20,7 +20,7 @@ pub(super) async fn load(
     wait: &Wait,
     _context: &crate::service::RunContext,
 ) -> Result<RunState, LoopError> {
-    let limits = &service.limits;
+    let limits = &service.inner.limits;
     let Some(snapshot) = storage.head(request.conversation, wait.clone()).await? else {
         return Err(LoopError::ConversationNotFound);
     };
