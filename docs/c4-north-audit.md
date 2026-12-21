@@ -1,6 +1,6 @@
 # C.4 corrective audit
 
-North PR 86 is pinned to `6664bfbfc5b46e41cee88c982020a32b1e9e1c7e`.
+North PR 86 is pinned to `f3958bfff3e15d410bab7a50ecbc27794f5bc8f6`.
 The implementation is North `959369b20df0647aa278fca8058550cc539f1c41`;
 North `d44382ddef70190ab1fbe6efd5483723ebb42e88` adds continuity boundary tests.
 North `b52087301c452eabc08fc6a5879972af75d9b0b1` restores staged composition tests

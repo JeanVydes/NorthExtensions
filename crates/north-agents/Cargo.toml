@@ -36,8 +36,8 @@ raep-client = { git = "https://github.com/JeanVydes/RAEP", rev = "5c42b87a85cf28
 raep-net = { git = "https://github.com/JeanVydes/RAEP", rev = "5c42b87a85cf28968bc4d3cbe611d9690a373d70", version = "=0.2.0" }
 raep-types = { git = "https://github.com/JeanVydes/RAEP", rev = "5c42b87a85cf28968bc4d3cbe611d9690a373d70", version = "=0.2.0" }
 async-trait = { workspace = true }
-north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "6664bfbfc5b46e41cee88c982020a32b1e9e1c7e", version = "=0.1.0" }
-north-operation-api = { git = "https://github.com/JeanVydes/North", rev = "6664bfbfc5b46e41cee88c982020a32b1e9e1c7e", version = "=0.1.0" }
+north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "f3958bfff3e15d410bab7a50ecbc27794f5bc8f6", version = "=0.1.0" }
+north-operation-api = { git = "https://github.com/JeanVydes/North", rev = "f3958bfff3e15d410bab7a50ecbc27794f5bc8f6", version = "=0.1.0" }
 north-inference-api = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
