@@ -24,11 +24,28 @@ pub(crate) struct Services {
 }
 
 /// One installed agent loop.
+///
+/// The handle is a shared reference to one owned loop instance. Each run is a
+/// tracked Tokio task holding its own admission permit, so dropping the
+/// caller's future abandons the result but never the admitted work.
 pub(crate) struct LoopService {
+    inner: Arc<Inner>,
+}
+
+/// Shared state of one loop instance.
+pub(crate) struct Inner {
     pub(crate) services: Services,
     pub(crate) limits: LoopLimits,
     permits: Arc<Semaphore>,
     shutdown: CancellationToken,
+}
+
+impl std::ops::Deref for LoopService {
+    type Target = Inner;
+
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
 }
 
 /// Aborts its task when dropped, so no watcher outlives its run.
@@ -87,15 +104,47 @@ impl LoopService {
     /// Builds the service from injected capabilities.
     pub(crate) fn new(services: Services, limits: LoopLimits) -> Self {
         Self {
-            services,
-            permits: Arc::new(Semaphore::new(limits.max_concurrent_runs.get())),
-            shutdown: CancellationToken::new(),
-            limits,
+            inner: Arc::new(Inner {
+                services,
+                permits: Arc::new(Semaphore::new(limits.max_concurrent_runs.get())),
+                shutdown: CancellationToken::new(),
+                limits,
+            }),
         }
     }
 
     /// Rejects new runs and waits for admitted ones to settle.
     pub(crate) async fn shutdown(&self) {
+        self.inner.shutdown().await;
+    }
+
+    /// Runs one admitted execution in this owned task.
+    async fn execute(
+        &self,
+        request: RunRequest,
+        cancellation: CancellationToken,
+    ) -> Result<RunOutcome, LoopError> {
+        request.validate()?;
+        let permit = Arc::new(
+            Arc::clone(&self.permits)
+                .try_acquire_owned()
+                .map_err(|_| LoopError::Capacity)?,
+        );
+        let context = self.admit(&cancellation)?;
+        let outcome = execution::run(self, &request, &context, &permit).await;
+        let outcome = match outcome {
+            Err(LoopError::Cancelled) => Err(context.stopped()),
+            other => other,
+        };
+        drop(context);
+        drop(permit);
+        outcome
+    }
+}
+
+impl Inner {
+    /// Rejects new runs and waits for admitted ones to settle.
+    async fn shutdown(&self) {
         self.shutdown.cancel();
         let total = u32::try_from(self.limits.max_concurrent_runs.get()).unwrap_or(u32::MAX);
         if let Ok(drained) = Arc::clone(&self.permits).acquire_many_owned(total).await {
@@ -140,20 +189,12 @@ impl AgentLoop for LoopService {
         request: RunRequest,
         cancellation: CancellationToken,
     ) -> Result<RunOutcome, LoopError> {
-        request.validate()?;
-        let permit = Arc::new(
-            Arc::clone(&self.permits)
-                .try_acquire_owned()
-                .map_err(|_| LoopError::Capacity)?,
-        );
-        let context = self.admit(&cancellation)?;
-        let outcome = execution::run(self, &request, &context, &permit).await;
-        let outcome = match outcome {
-            Err(LoopError::Cancelled) => Err(context.stopped()),
-            other => other,
-        };
-        drop(context);
-        drop(permit);
-        outcome
+        let inner = Arc::clone(&self.inner);
+        // The task owns the run: dropping this future detaches the result but
+        // keeps the admission permit, writer and cancellation under ownership
+        // until physical settlement. Shutdown drains through the same permits.
+        tokio::spawn(async move { LoopService { inner }.execute(request, cancellation).await })
+            .await
+            .map_err(|_| LoopError::OutcomeUnknown)?
     }
 }
