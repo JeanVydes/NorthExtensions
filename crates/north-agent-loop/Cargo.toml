@@ -44,7 +44,7 @@ uuid = { workspace = true, optional = true }
 norte-tools.workspace = true
 rustix = { version = "=1.1.6", features = ["fs"] }
 north-conversations = { path = "../north-conversations", version = "=0.1.0", features = ["jsonl"] }
-north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "5916a4512ba94182def2c7f8280469968de3e3e0", version = "=0.1.0" }
+north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "7bc10dc16a3d7f957211fb69cb74c925f10691be", version = "=0.1.0" }
 north-inference-api = { workspace = true }
 north-operation-api = { workspace = true }
 north-runtime = { workspace = true }
