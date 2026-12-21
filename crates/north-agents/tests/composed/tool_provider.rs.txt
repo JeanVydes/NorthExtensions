@@ -59,7 +59,8 @@ impl Extension for Provider {
         &mut self,
         context: &mut ExtensionContext<'_>,
     ) -> Result<(), ExtensionError> {
-        context.publish::<ToolProviderContract>(Arc::new(Provider))
+        context.publish::<ToolProviderContract>(Arc::new(Provider))?;
+        Ok(())
     }
 
     async fn shutdown(&mut self) -> Result<(), ExtensionError> {
