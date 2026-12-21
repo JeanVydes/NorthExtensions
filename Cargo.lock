@@ -1012,16 +1012,22 @@ dependencies = [
 name = "north-agent-loop"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "norte-core",
- "norte-testing",
- "north-runtime",
+ "north-agents",
+ "north-conversations",
+ "north-extension-api",
+ "north-extension-host",
+ "north-inference-api",
  "north-store-memory",
- "schemars",
+ "north-tools",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror",
  "tokio",
  "tokio-util",
+ "toml",
 ]
 
 [[package]]
