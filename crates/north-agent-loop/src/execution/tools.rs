@@ -10,9 +10,9 @@ use crate::LoopError;
 use crate::disclosure;
 use crate::persistence::Storage;
 use crate::service::{LoopService, RunContext};
+use norte_core::{Message, ToolCallPart, ToolContext, ToolResultPart};
 use north_agents::ResolvedAgent;
 use north_conversations::Wait;
-use norte_core::{Message, ToolCallPart, ToolContext, ToolResultPart};
 use std::collections::BTreeSet;
 
 /// Fixed explanation for a call whose tool is not in the effective snapshot.

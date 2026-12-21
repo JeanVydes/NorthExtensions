@@ -8,8 +8,8 @@ use super::RunState;
 use super::history::commit_message;
 use crate::LoopError;
 use crate::persistence::Storage;
-use north_conversations::Wait;
 use norte_core::{CallId, Part, ToolResultPart};
+use north_conversations::Wait;
 use std::collections::BTreeSet;
 
 /// Fixed model-visible explanation of a repaired call.

@@ -18,12 +18,10 @@ pub(super) async fn agent(
             .default_agent()
             .ok_or(LoopError::MissingDefaultAgent)?,
     };
-    let snapshot = ToolSnapshot::collect_with(
-        &service.services.providers,
-        &DiscoveryLimits::default(),
-    )
-    .await
-    .map_err(LoopError::Discovery)?;
+    let snapshot =
+        ToolSnapshot::collect_with(&service.services.providers, &DiscoveryLimits::default())
+            .await
+            .map_err(LoopError::Discovery)?;
     definition
         .resolve(service.services.models.as_ref(), &snapshot)
         .map_err(LoopError::Resolution)

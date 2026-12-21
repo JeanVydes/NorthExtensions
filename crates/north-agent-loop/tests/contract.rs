@@ -1,9 +1,9 @@
 //! Public loop contract values.
 
+use norte_core::{Message, Role};
 use north_agent_loop::{AgentLoopContract, RunRequest};
 use north_conversations::{ConversationId, ItemId, OperationId};
 use north_extension_api::ServiceContract;
-use norte_core::{Message, Role};
 
 #[test]
 fn the_loop_service_has_one_canonical_identity() {

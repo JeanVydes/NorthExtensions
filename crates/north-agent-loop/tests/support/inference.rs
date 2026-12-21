@@ -9,12 +9,12 @@
 )]
 
 use super::R;
-use north_inference_api::{InferenceError, InferenceRequest, InferenceService};
-use north_runtime::ExecutionId;
 use norte_core::{
     Accumulated, FinishReason, GenerationParams, Message, ModelRef, Part, ReasoningRequest,
     ToolCallPart, ToolSpec, Usage,
 };
+use north_inference_api::{InferenceError, InferenceRequest, InferenceService};
+use north_runtime::ExecutionId;
 use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -99,7 +99,9 @@ impl Scripted {
             .lock()
             .map_err(|_| InferenceError::execution(std::io::Error::other("scripted inference")))?
             .pop_front()
-            .ok_or(InferenceError::execution(std::io::Error::other("scripted inference")))
+            .ok_or(InferenceError::execution(std::io::Error::other(
+                "scripted inference",
+            )))
     }
 }
 
@@ -110,10 +112,9 @@ impl InferenceService for Scripted {
         request: InferenceRequest,
     ) -> Result<(ExecutionId, Accumulated), InferenceError> {
         {
-            let mut requests = self
-                .requests
-                .lock()
-                .map_err(|_| InferenceError::execution(std::io::Error::other("scripted inference")))?;
+            let mut requests = self.requests.lock().map_err(|_| {
+                InferenceError::execution(std::io::Error::other("scripted inference"))
+            })?;
             requests.push(Recorded {
                 binding: request.binding,
                 model: request.request.model.clone(),

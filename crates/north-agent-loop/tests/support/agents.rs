@@ -1,9 +1,9 @@
 //! In-memory agent registry fixture.
 
 use super::R;
+use norte_core::{GenerationParams, ReasoningRequest};
 use north_agents::{AgentDefinition, AgentId, AgentName, AgentRegistry, Instructions};
 use north_tools::ToolSelection;
-use norte_core::{GenerationParams, ReasoningRequest};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -23,7 +23,8 @@ impl Registry {
 
     /// Adds one definition, replacing any definition with the same identity.
     pub fn add(&mut self, definition: AgentDefinition) {
-        self.entries.insert(definition.id.clone(), Arc::new(definition));
+        self.entries
+            .insert(definition.id.clone(), Arc::new(definition));
     }
 
     /// Selects the default agent, which must already be registered.

@@ -23,10 +23,7 @@ fn catalog() -> R<models::Catalog> {
     catalog.with_default("primary")
 }
 
-async fn start(
-    responses: Vec<inference::Response>,
-    scenario: &str,
-) -> R<host::Fixture> {
+async fn start(responses: Vec<inference::Response>, scenario: &str) -> R<host::Fixture> {
     host::Fixture::start(host::Options {
         agents: registry()?,
         models: catalog()?,

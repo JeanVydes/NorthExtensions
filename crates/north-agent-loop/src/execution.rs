@@ -14,8 +14,8 @@ mod tools;
 use crate::persistence::Storage;
 use crate::service::{LoopService, RunContext};
 use crate::{LoopError, RunRequest};
-use north_conversations::{ContentRevision, ConversationSnapshot, ConversationWriter, Wait};
 use norte_core::Message;
+use north_conversations::{ContentRevision, ConversationSnapshot, ConversationWriter, Wait};
 
 pub(crate) use inference::materialize;
 
@@ -50,7 +50,10 @@ pub(crate) async fn run(
         Ok(state) => state,
         Err(error) => return Err(error),
     };
-    let outcome = execute(service, &storage, &resolved, request, &mut state, &wait, context).await;
+    let outcome = execute(
+        service, &storage, &resolved, request, &mut state, &wait, context,
+    )
+    .await;
     let writer = state.writer.take();
     match (outcome, writer) {
         (Ok(outcome), Some(writer)) => {
@@ -112,10 +115,7 @@ async fn execute(
                         crate::RunTermination::ToolCallLimit,
                     ));
                 }
-                tools::execute(
-                    service, storage, resolved, state, calls, wait, context,
-                )
-                .await?;
+                tools::execute(service, storage, resolved, state, calls, wait, context).await?;
             }
         }
     }
@@ -135,10 +135,7 @@ enum Decision {
     Tools,
 }
 
-fn classify(
-    finish: &norte_core::FinishReason,
-    calls_empty: bool,
-) -> Result<Decision, LoopError> {
+fn classify(finish: &norte_core::FinishReason, calls_empty: bool) -> Result<Decision, LoopError> {
     use crate::RunTermination;
     use norte_core::FinishReason;
     let terminal = match finish {

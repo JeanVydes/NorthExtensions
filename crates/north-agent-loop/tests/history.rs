@@ -145,7 +145,10 @@ async fn an_inference_failure_is_typed_and_commits_no_assistant() -> R {
     )
     .await?;
     let result = fixture.result()?;
-    assert!(result.contains("Inference") || result.contains("Cancelled"), "{result}");
+    assert!(
+        result.contains("Inference") || result.contains("Cancelled"),
+        "{result}"
+    );
     assert_eq!(fixture.history()?.len(), 1);
     fixture.stop().await?;
     Ok(())

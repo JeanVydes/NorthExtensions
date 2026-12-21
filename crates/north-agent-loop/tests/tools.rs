@@ -45,7 +45,12 @@ async fn a_tool_batch_executes_and_feeds_the_next_inference() -> R {
     let fixture = host::Fixture::start(host::Options {
         agents: registry(selectors)?,
         models: catalog()?,
-        tools: vec![config("example.tool-provider-a", "echo", "filesystem", false)],
+        tools: vec![config(
+            "example.tool-provider-a",
+            "echo",
+            "filesystem",
+            false,
+        )],
         responses: vec![
             inference::Response::Calls(vec![call("echo")?]),
             inference::Response::Text("finished".to_owned()),
@@ -69,7 +74,10 @@ async fn a_tool_batch_executes_and_feeds_the_next_inference() -> R {
         .iter()
         .flat_map(|message| message.parts.iter())
         .any(|part| matches!(part, Part::ToolResult(result) if !result.is_error));
-    assert!(committed, "the second inference must see the committed result");
+    assert!(
+        committed,
+        "the second inference must see the committed result"
+    );
     fixture.stop().await?;
     Ok(())
 }
@@ -99,7 +107,12 @@ async fn an_unavailable_tool_is_closed_with_a_safe_result() -> R {
             _ => None,
         })
         .ok_or("missing closed result")?;
-    assert!(closed.parts.iter().any(|part| matches!(part, Part::Text(text) if text.text.contains("unavailable"))));
+    assert!(
+        closed
+            .parts
+            .iter()
+            .any(|part| matches!(part, Part::Text(text) if text.text.contains("unavailable")))
+    );
     fixture.stop().await?;
     Ok(())
 }
@@ -128,7 +141,12 @@ async fn duplicate_call_identifiers_never_execute_twice() -> R {
     let fixture = host::Fixture::start(host::Options {
         agents: registry(selectors)?,
         models: catalog()?,
-        tools: vec![config("example.tool-provider-a", "echo", "filesystem", false)],
+        tools: vec![config(
+            "example.tool-provider-a",
+            "echo",
+            "filesystem",
+            false,
+        )],
         responses: vec![
             inference::Response::Parts(duplicate),
             inference::Response::Text("continued".to_owned()),
@@ -153,7 +171,12 @@ async fn executor_diagnostics_never_become_model_content() -> R {
     let fixture = host::Fixture::start(host::Options {
         agents: registry(selectors)?,
         models: catalog()?,
-        tools: vec![config("example.tool-provider-a", "echo", "filesystem", true)],
+        tools: vec![config(
+            "example.tool-provider-a",
+            "echo",
+            "filesystem",
+            true,
+        )],
         responses: vec![inference::Response::Calls(vec![call("echo")?])],
         ..host::Options::default()
     })

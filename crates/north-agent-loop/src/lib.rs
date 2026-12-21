@@ -48,7 +48,6 @@ pub use error::LoopError;
 pub use outcome::{RunOutcome, RunTermination};
 pub use request::RunRequest;
 
-
 use tokio_util::sync::CancellationToken;
 
 /// One installed agent loop, usable by another extension.

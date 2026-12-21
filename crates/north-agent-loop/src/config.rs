@@ -143,10 +143,7 @@ impl ConfigDocument {
             max_parts: positive(inference.max_parts, 256)?,
             max_continuity_bytes: positive(inference.max_continuity_bytes, 1024 * 1024)?,
             max_tool_output_bytes: positive(tools.max_output_bytes, 1024 * 1024)?,
-            max_total_tool_output_bytes: positive(
-                tools.max_total_output_bytes,
-                4 * 1024 * 1024,
-            )?,
+            max_total_tool_output_bytes: positive(tools.max_total_output_bytes, 4 * 1024 * 1024)?,
             max_tool_output_parts: positive(tools.max_output_parts, 128)?,
         }
         .validate()

@@ -4,8 +4,8 @@
 mod support;
 
 use north_conversations::{ConversationStore, PageLimit, ReadRequest, Wait};
-use support::{R, agents, host, inference, models};
 use std::str::FromStr;
+use support::{R, agents, host, inference, models};
 
 async fn fixture(responses: Vec<inference::Response>) -> R<host::Fixture> {
     let mut registry = agents::Registry::new();
@@ -49,9 +49,8 @@ async fn one_text_turn_completes_and_persists() -> R {
         .lines()
         .find(|line| line.starts_with("conversation="))
         .ok_or("missing conversation identity")?;
-    let id = north_conversations::ConversationId::from_str(
-        id_line.trim_start_matches("conversation="),
-    )?;
+    let id =
+        north_conversations::ConversationId::from_str(id_line.trim_start_matches("conversation="))?;
     let store = fixture.read_store()?;
     let wait = Wait::new(std::time::Duration::from_secs(5));
     let snapshot = store.head(id, &wait)?.ok_or("missing snapshot")?;

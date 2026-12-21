@@ -8,8 +8,10 @@ pub mod agents;
 pub mod consumer;
 pub mod host;
 pub mod inference;
+pub mod manifests;
 pub mod models;
 pub mod operations;
+pub mod services;
 pub mod tools;
 
 /// Test result type with a boxed diagnostic.

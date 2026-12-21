@@ -6,14 +6,14 @@
 //! writes a content-free result summary.
 
 use async_trait::async_trait;
+use norte_core::{CallId, Message, Part, Role, ToolCallPart, ToolName};
 use north_agent_loop::{AgentLoopContract, RunRequest};
 use north_agents::AgentId;
 use north_conversations::{
-    ConversationsContract, ConversationId, ConversationName, CreateConversation, ItemId,
+    ConversationId, ConversationName, ConversationsContract, CreateConversation, ItemId,
     NewMessage, OperationId, Wait,
 };
 use north_extension_api::{Extension, ExtensionContext, ExtensionError};
-use norte_core::{CallId, Message, Part, Role, ToolCallPart, ToolName};
 use std::fmt::Write as _;
 use std::str::FromStr;
 use std::time::Duration;

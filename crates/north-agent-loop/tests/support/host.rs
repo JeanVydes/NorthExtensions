@@ -1,12 +1,13 @@
 //! Real extension-host composition of the loop and one consumer.
 
 use super::inference::{Response, Scripted};
+use super::manifests::{consumer_manifest, declarations, digest, storage, tool_manifest};
 use super::operations::Operations;
+use super::services::HostServices;
 use super::{R, agents, consumer, models, tools};
 use north_agents::AgentsContract;
 use north_conversations::{
-    ConversationStore, StorageBackend, StorageConfig,
-    storage::jsonl::JsonlStore,
+    ConversationStore, StorageBackend, StorageConfig, storage::jsonl::JsonlStore,
 };
 use north_extension_api::{
     ApiCompatibility, Cardinality, ExtensionId, ExtensionIdentity, ExtensionManifest,
@@ -175,7 +176,9 @@ impl Fixture {
     /// # Errors
     /// Returns a diagnostic when the summary is absent or unreadable.
     pub fn result(&self) -> R<String> {
-        Ok(std::fs::read_to_string(self.consumer_dir().join("result.txt"))?)
+        Ok(std::fs::read_to_string(
+            self.consumer_dir().join("result.txt"),
+        )?)
     }
 
     /// Directory assigned to the loop extension.
@@ -260,132 +263,4 @@ impl Fixture {
         }
         Ok(())
     }
-}
-
-fn storage() -> R<StorageConfig> {
-    Ok(StorageConfig {
-        backend: StorageBackend::Jsonl,
-        max_record_bytes: NonZeroUsize::new(8 * 1024 * 1024).ok_or("record bound")?,
-        max_transaction_bytes: NonZeroUsize::new(16 * 1024 * 1024).ok_or("transaction bound")?,
-        max_segment_records: NonZeroU64::new(1024).ok_or("segment bound")?,
-    })
-}
-
-fn digest() -> R<ManifestDigest> {
-    Ok(ManifestDigest::parse_hex("ab".repeat(32))?)
-}
-
-fn consumer_manifest() -> R<ExtensionManifest> {
-    let identity = ExtensionIdentity::new(
-        ExtensionId::new("example.loop-consumer")?,
-        ExtensionName::new("Loop Consumer")?,
-        semver::Version::parse("0.1.0")?,
-        None,
-        None,
-        None,
-    );
-    let provides = std::collections::BTreeMap::new();
-    let mut requires = std::collections::BTreeMap::new();
-    requires.insert(
-        ServiceId::new("north.agent-loop.execute")?,
-        RequiredService::new(
-            semver::VersionReq::parse("=0.1.0")?,
-            Cardinality::ExactlyOne,
-        ),
-    );
-    requires.insert(
-        ServiceId::new("north.conversations.store")?,
-        RequiredService::new(
-            semver::VersionReq::parse("=0.1.0")?,
-            Cardinality::ExactlyOne,
-        ),
-    );
-    Ok(ExtensionManifest::new(
-        identity,
-        ApiCompatibility::new(semver::Version::parse("0.1.0")?),
-        provides,
-        requires,
-    ))
-}
-
-struct HostServices {
-    agents: Arc<agents::Registry>,
-    models: Arc<models::Catalog>,
-    inference: Arc<Scripted>,
-    operations: Arc<Operations>,
-    missing: BTreeSet<&'static str>,
-    declarations: std::collections::BTreeMap<&'static str, HostServiceDeclaration>,
-}
-
-impl HostServices {
-    fn declared(&self, name: &str) -> bool {
-        !self.missing.contains(name)
-    }
-}
-
-impl HostServiceSource for HostServices {
-    fn provided(&self) -> BTreeSet<HostServiceDeclaration> {
-        self.declarations
-            .iter()
-            .filter(|(name, _)| self.declared(name))
-            .map(|(_, declaration)| declaration.clone())
-            .collect()
-    }
-
-    fn services_for(&self, _extension: &ExtensionId) -> Result<HostServiceSet, HostError> {
-        let mut set = HostServiceSet::new();
-        if self.declared("agents") {
-            set.provide::<AgentsContract>(Arc::clone(&self.agents) as Arc<dyn north_agents::AgentRegistry>)?;
-        }
-        if self.declared("models") {
-            set.provide::<ModelCatalogContract>(Arc::clone(&self.models) as Arc<dyn north_inference_api::ModelCatalog>)?;
-        }
-        if self.declared("inference") {
-            set.provide::<InferenceContract>(Arc::clone(&self.inference) as Arc<dyn north_inference_api::InferenceService>)?;
-        }
-        if self.declared("operations") {
-            set.provide::<OperationContract>(Arc::clone(&self.operations) as Arc<dyn north_operation_api::OperationContributor>)?;
-        }
-        Ok(set)
-    }
-}
-
-fn declarations() -> R<std::collections::BTreeMap<&'static str, HostServiceDeclaration>> {
-    let mut map = std::collections::BTreeMap::new();
-    map.insert("agents", HostServiceDeclaration::new::<AgentsContract>()?);
-    map.insert(
-        "models",
-        HostServiceDeclaration::new::<ModelCatalogContract>()?,
-    );
-    map.insert(
-        "inference",
-        HostServiceDeclaration::new::<InferenceContract>()?,
-    );
-    map.insert(
-        "operations",
-        HostServiceDeclaration::new::<OperationContract>()?,
-    );
-    Ok(map)
-}
-
-fn tool_manifest(extension: &str) -> R<ExtensionManifest> {
-    let identity = ExtensionIdentity::new(
-        ExtensionId::new(extension)?,
-        ExtensionName::new(extension)?,
-        semver::Version::parse("0.1.0")?,
-        None,
-        None,
-        None,
-    );
-    let mut provides = std::collections::BTreeMap::new();
-    provides.insert(
-        ServiceId::new("north.tools.provider")?,
-        ProvidedService::new(semver::Version::parse("1.0.0")?),
-    );
-    Ok(ExtensionManifest::new(
-        identity,
-        ApiCompatibility::new(semver::Version::parse("0.1.0")?),
-        provides,
-        std::collections::BTreeMap::new(),
-    ))
 }

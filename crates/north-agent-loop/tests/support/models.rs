@@ -1,12 +1,12 @@
 //! Deterministic model catalog fixture.
 
 use super::R;
+use norte_core::{
+    GenerationCapabilities, GenerationSupport, Modality, ModelId, ModelRef, ProviderId, Reasoning,
+    SupportedParam, ToolKind,
+};
 use north_inference_api::{BindingDescriptor, ModelCatalog, ModelSelection, SelectionError};
 use north_selection::BindingAlias;
-use norte_core::{
-    GenerationCapabilities, GenerationSupport, Modality, ModelId, ModelRef, ProviderId,
-    Reasoning, SupportedParam, ToolKind,
-};
 use std::collections::BTreeMap;
 
 /// Catalog of explicitly installed bindings.
@@ -86,10 +86,9 @@ impl ModelCatalog for Catalog {
                 .cloned()
                 .ok_or_else(|| SelectionError::BindingUnavailable(alias.clone())),
             ModelSelection::Model { provider, model } => {
-                let mut matches = self
-                    .entries
-                    .values()
-                    .filter(|entry| &entry.model.provider == provider && &entry.model.model == model);
+                let mut matches = self.entries.values().filter(|entry| {
+                    &entry.model.provider == provider && &entry.model.model == model
+                });
                 match (matches.next(), matches.next()) {
                     (Some(found), None) => Ok(found.clone()),
                     (None, _) => Err(SelectionError::ModelUnavailable {

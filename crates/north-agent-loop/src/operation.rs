@@ -12,15 +12,15 @@
 //! native [`RunRequest`] and delegates to the installed loop service.
 
 use crate::{AgentLoop, RunOutcome, RunRequest, RunTermination};
+use norte_core::Message;
 use north_agents::AgentId;
 use north_conversations::{ConversationId, ItemId, OperationId};
 use north_operation_api::{
-    CapabilitySet, ContractVersion, ExtensionName, Idempotency, InvocationContext,
-    InvocationMode, InvocationOutcome, OperationContractId, OperationDescriptor, OperationError,
-    OperationHandler, OperationRegistrar, OperationSource, OperationSpec, ResourceKind,
-    ResourceRef, RuntimeError, RuntimeFuture, ScopeCheck, Scope, SideEffect, StandardScope,
+    CapabilitySet, ContractVersion, ExtensionName, Idempotency, InvocationContext, InvocationMode,
+    InvocationOutcome, OperationContractId, OperationDescriptor, OperationError, OperationHandler,
+    OperationRegistrar, OperationSource, OperationSpec, ResourceKind, ResourceRef, RuntimeError,
+    RuntimeFuture, Scope, ScopeCheck, SideEffect, StandardScope,
 };
-use norte_core::Message;
 use schemars::{JsonSchema, generate::SchemaSettings};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};

@@ -2,11 +2,11 @@
 
 use crate::LoopError;
 use crate::service::{LoopService, RunContext};
-use north_agents::ResolvedAgent;
-use north_inference_api::{InferenceError, InferenceRequest};
 use norte_core::{
     Accumulated, FinishReason, GenerationId, Message, MessageOrigin, MessageStatus, Role,
 };
+use north_agents::ResolvedAgent;
+use north_inference_api::{InferenceError, InferenceRequest};
 
 /// Runs one supervised inference, mapping cancellation to its actual cause.
 pub(super) async fn infer(

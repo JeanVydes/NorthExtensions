@@ -12,12 +12,10 @@
 
 use super::R;
 use async_trait::async_trait;
+use norte_core::{AnyFunction, Result as SdkResult, ToolContext, ToolKind, ToolOutput};
 use north_extension_api::{Extension, ExtensionContext, ExtensionError};
 use north_tools::{
     ToolContribution, ToolGroupId, ToolProvider, ToolProviderContract, ToolProviderError,
-};
-use norte_core::{
-    AnyFunction, Result as SdkResult, ToolContext, ToolKind, ToolOutput,
 };
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -62,18 +60,15 @@ impl Extension for ToolExtension {
             }
         }
         let tool = tool.ok_or_else(|| ExtensionError::message("tool name is missing"))?;
-        let group =
-            ToolGroupId::new(group.unwrap_or_default()).map_err(|_| {
-                ExtensionError::message("tool group is invalid")
-            })?;
+        let group = ToolGroupId::new(group.unwrap_or_default())
+            .map_err(|_| ExtensionError::message("tool group is invalid"))?;
         let provider = Provider {
             tool,
             group,
             fail,
             calls: Arc::new(Mutex::new(
-                std::fs::File::create(directory.join("calls.txt")).map_err(|_| {
-                    ExtensionError::message("call record is unavailable")
-                })?,
+                std::fs::File::create(directory.join("calls.txt"))
+                    .map_err(|_| ExtensionError::message("call record is unavailable"))?,
             )),
         };
         context.publish::<ToolProviderContract>(Arc::new(provider))?;
@@ -143,8 +138,10 @@ impl AnyFunction for Echo {
     fn parameters_schema(&self) -> &Value {
         static SCHEMA: OnceLock<Value> = OnceLock::new();
         SCHEMA.get_or_init(|| {
-            serde_json::from_str(r#"{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}"#)
-                .unwrap_or(Value::Null)
+            serde_json::from_str(
+                r#"{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}"#,
+            )
+            .unwrap_or(Value::Null)
         })
     }
 
@@ -157,9 +154,10 @@ impl AnyFunction for Echo {
             .get("text")
             .and_then(Value::as_str)
             .ok_or_else(|| norte_core::Error::InvalidInput("missing text".to_owned()))?;
-        let mut record = self.calls.lock().map_err(|_| {
-            norte_core::Error::InvalidInput("call record poisoned".to_owned())
-        })?;
+        let mut record = self
+            .calls
+            .lock()
+            .map_err(|_| norte_core::Error::InvalidInput("call record poisoned".to_owned()))?;
         writeln!(record, "{text}")
             .map_err(|_| norte_core::Error::InvalidInput("call record failed".to_owned()))?;
         if self.fail {

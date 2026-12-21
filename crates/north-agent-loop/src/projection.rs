@@ -5,9 +5,9 @@
 //! never accumulate across iterations.
 
 use crate::limits::LoopLimits;
+use norte_core::{Message, ModelRequest};
 use north_agents::ResolvedAgent;
 use north_inference_api::InferenceRequest;
-use norte_core::{Message, ModelRequest};
 
 /// Builds one native inference request from the resolved agent and the
 /// committed-plus-current history.

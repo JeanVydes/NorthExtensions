@@ -2,11 +2,11 @@
 
 #[cfg(feature = "native")]
 use crate::LoopError;
-use north_agents::AgentId;
-use north_conversations::{ConversationId, ItemId, OperationId};
 use norte_core::Message;
 #[cfg(feature = "native")]
 use norte_core::{Part, Role};
+use north_agents::AgentId;
+use north_conversations::{ConversationId, ItemId, OperationId};
 
 /// One bounded conversational run requested by a consumer.
 pub struct RunRequest {

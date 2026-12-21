@@ -5,11 +5,11 @@ use crate::LoopError;
 use crate::RunRequest;
 use crate::persistence::Storage;
 use crate::service::LoopService;
+use norte_core::Message;
 use north_conversations::{
     AppendMessages, ConversationWriter, MessageRef, NewMessage, PageLimit, ReadRequest, Sequence,
     Wait,
 };
-use norte_core::Message;
 
 /// Loads every page of the active segment through one immutable snapshot.
 pub(super) async fn load(
