@@ -1,0 +1,41 @@
+[package]
+name = "north-agents"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Typed agent definitions and consumer-scoped resolution"
+
+[features]
+default = ["native"]
+native = [
+    "dep:async-trait",
+    "dep:serde",
+    "dep:serde_ignored",
+    "dep:tokio",
+    "dep:toml",
+]
+
+[dependencies]
+north-extension-api = { workspace = true }
+north-inference-api = { workspace = true }
+north-selection = { workspace = true }
+north-tools = { path = "../north-tools" }
+norte-core = { workspace = true }
+thiserror = { workspace = true }
+
+async-trait = { workspace = true, optional = true }
+serde = { workspace = true, features = ["derive"], optional = true }
+serde_ignored = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
+toml = { workspace = true, optional = true }
+
+[dev-dependencies]
+north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "90a2933a8c813df63a3504270f51ada2ff31e8f9", version = "=0.1.0" }
+north-inference-api = { workspace = true }
+serde_json = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true }
+
+[lints]
+workspace = true
