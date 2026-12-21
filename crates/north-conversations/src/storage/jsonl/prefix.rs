@@ -56,7 +56,7 @@ pub(crate) fn copy_prefix(
                 let record = ConversationRecord {
                     id: ItemId::generate(),
                     sequence: builder.next_sequence(),
-                    data: ConversationItem::Message(entry.message),
+                    data: ConversationItem::message(entry.message, entry.evidence),
                 };
                 builder.push(&record)?;
                 if is_selected {

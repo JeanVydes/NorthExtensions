@@ -26,14 +26,16 @@ North checks the effective binding, supervises effects and owns settlement.
 A behavior without inference needs no model. Tool authorization and revocation
 remain independent of inference grants, discovery and caller authentication.
 
-The Savant demonstration under `fixtures/savant` is an operator-run integration,
-not an installable extension, default behavior or production feature. Only
-trusted composition resolves a named API key or configures transport. A valid
-reference is not permission to read the environment. Do not pass credentials
-or unrestricted environment access through a capability.
+The [Agent Loop](docs/agent-loop.md) is an installable native extension. It
+receives only typed services through the extension context; it never resolves
+a named API key or configures transport. Its RAEP operation is contributed
+through the generic host operation capability, which owns registration,
+authorization, execution identity, admission and result delivery. A valid
+service reference is not permission to read the environment. Do not pass
+credentials or unrestricted environment access through a capability.
 
 CI walks Cargo's resolved normal and build dependencies with all features
-and targets, checks SDK provenance including tests and the separate fixture,
+and targets, checks SDK provenance including tests,
 and lints resolved calls to credential and inference entry points. These
 checks prevent accidental coupling. They are not an isolation boundary for
 untrusted native code, build scripts or procedural macros. Review actual

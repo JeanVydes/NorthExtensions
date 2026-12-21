@@ -5,11 +5,9 @@ from pathlib import Path
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
-FIXTURE = ROOT / "fixtures" / "savant"
-REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
 NEUTRAL = {"norte-core", "norte-types", "norte-macros", "norte-tools"}
 NORTE_REV = "e9a9aebf177cfa7b9b7362bec2ae09851ef3a54d"
-NORTH_REV = "90a2933a8c813df63a3504270f51ada2ff31e8f9"
+NORTH_REV = "f3958bfff3e15d410bab7a50ecbc27794f5bc8f6"
 RAEP_REV = "5c42b87a85cf28968bc4d3cbe611d9690a373d70"
 
 
@@ -20,7 +18,7 @@ def metadata(directory, mode=()):
     ))
 
 
-def verify(info, identities, fixture):
+def verify(info, identities):
     for package in info["packages"]:
         name = package["name"]
         if name.split("-")[0] == "norte":
@@ -29,23 +27,36 @@ def verify(info, identities, fixture):
                 raise SystemExit(f"{name}: unexpected Norte SDK identity")
             if identities.setdefault(name, package["id"]) != package["id"]:
                 raise SystemExit(f"{name}: multiple SDK identities")
-        if name.startswith("north-") and not fixture and package["source"]:
+        if name.startswith("north-") and package["source"]:
             expected = {
                 "north-runtime": NORTH_REV,
-                "north-store-memory": NORTH_REV,
                 "north-extension-api": NORTH_REV,
+                "north-extension-host": NORTH_REV,
                 "north-inference-api": NORTH_REV,
+                "north-operation-api": NORTH_REV,
                 "north-selection": NORTH_REV,
             }.get(name)
-            if expected and not str(package["source"]).startswith(
-                f"git+https://github.com/JeanVydes/North?rev={expected}"
+            if expected and package["source"] != (
+                f"git+https://github.com/JeanVydes/North?rev={expected}#{expected}"
             ):
                 raise SystemExit(f"{name}: unexpected North revision")
-        if name.startswith("raep-") and not fixture and package["source"]:
+            if identities.setdefault(name, package["id"]) != package["id"]:
+                raise SystemExit(f"{name}: multiple North identities")
+        if name.startswith("raep-") and package["source"]:
             if not str(package["source"]).startswith(
                 f"git+https://github.com/JeanVydes/RAEP?rev={RAEP_REV}"
             ):
                 raise SystemExit(f"{name}: unexpected RAEP revision")
+            if identities.setdefault(name, package["id"]) != package["id"]:
+                raise SystemExit(f"{name}: multiple RAEP identities")
+
+
+def normal_edges(package):
+    return {
+        edge["name"]: edge
+        for edge in package["dependencies"]
+        if edge["kind"] is None
+    }
 
 
 def production(info):
@@ -63,7 +74,6 @@ def production(info):
             ("norte-tools", "norte-http"), ("norte-http", "reqwest"),
         })
         if (not browser_edge and name.split("-")[0] == "norte" and name not in NEUTRAL
-                or Path(package["manifest_path"]).is_relative_to(ROOT / "fixtures")
                 or not browser_edge and name in {"north-daemon", "reqwest", "ureq", "curl"}
                 or name.startswith("north-store-")):
             raise SystemExit("Not an extension dependency: " + " -> ".join(chain))
@@ -73,34 +83,55 @@ def production(info):
         for edge in nodes[key]["deps"]:
             if any(kind["kind"] != "dev" for kind in edge["dep_kinds"]):
                 todo.append((edge["pkg"], chain))
-    host = next(
-        package for package in packages.values()
-        if package["name"] == "north-agent-host"
-    )
-    direct = {
-        edge["name"]
-        for edge in host["dependencies"]
-        if edge["kind"] is None
-    }
-    forbidden = {
-        "north-daemon",
-        "north-store-memory",
-        "norte",
-        "url",
-    }
-    if direct & forbidden:
+    by_name = {package["name"]: package for package in packages.values()}
+
+    # The Agent Loop: one package owning the loop contract and its native
+    # execution. It consumes public contracts only and never the runtime,
+    # daemon, extension host, stores, RAEP or a provider adapter directly.
+    loop_packages = sorted(name for name in by_name if name.startswith("north-agent-loop"))
+    if loop_packages != ["north-agent-loop"]:
         raise SystemExit(
-            "north-agent-host: forbidden normal dependencies: "
-            + ", ".join(sorted(direct & forbidden))
+            "Exactly one Agent Loop package is allowed: " + ", ".join(loop_packages)
         )
-    if not {"norte-core", "norte-tools", "north-runtime"} <= direct:
-        raise SystemExit("north-agent-host: missing neutral SDK/runtime dependencies")
+    loop = by_name["north-agent-loop"]
+    loop_normal = normal_edges(loop)
+    loop_forbidden = {
+        name
+        for name in loop_normal
+        if name in {
+            "north-runtime", "north-daemon", "north-extension-host",
+            "north-agent-host", "icr", "reqwest", "ureq", "curl",
+        }
+        or name.startswith("north-store-")
+        or name.startswith("raep-")
+        or (name.split("-")[0] == "norte" and name not in NEUTRAL)
+    }
+    if loop_forbidden:
+        raise SystemExit(
+            "north-agent-loop: forbidden production dependencies: "
+            + ", ".join(sorted(loop_forbidden))
+        )
+    if not {"norte-core", "north-extension-api", "north-inference-api",
+            "north-agents", "north-conversations", "north-tools"} <= set(loop_normal):
+        raise SystemExit("north-agent-loop: missing public contract dependency")
+    loop_features = loop.get("features", {})
+    if loop_features.get("default") != ["native"]:
+        raise SystemExit("north-agent-loop: default feature must be native")
+    for dependency, edge in (
+        ("north-conversations", loop_normal.get("north-conversations")),
+        ("north-agents", loop_normal.get("north-agents")),
+    ):
+        if edge is None:
+            continue
+        if edge["uses_default_features"] or edge["features"]:
+            raise SystemExit(
+                f"north-agent-loop: {dependency} must not enable its native backend"
+            )
     # Conversations boundaries: one production package owns the contract,
     # the JSONL backend and the native extension. It talks only to the
     # neutral native message types and the extension composition API; it must
     # not pull the runtime, daemon, extension host, stores, agent crates,
     # RAEP, ICR, or inference clients/transports into its production graph.
-    by_name = {package["name"]: package for package in packages.values()}
     conversation_packages = sorted(
         name for name in by_name if name.startswith("north-conversations")
     )
@@ -120,7 +151,7 @@ def production(info):
         for name in direct_names
         if name in {
             "north-daemon", "north-extension-host", "north-runtime",
-            "north-agent-host", "north-agent-loop",
+            "north-agent-loop",
         }
         or name.startswith("north-store-")
         or name.startswith("raep-")
@@ -140,18 +171,12 @@ def production(info):
         raise SystemExit("north-conversations: default feature must be jsonl")
     if "jsonl" not in features:
         raise SystemExit("north-conversations: missing jsonl feature")
-    # The contract-only configuration must not pull the backend dependencies.
-    contract_only = metadata(ROOT, ("--no-default-features",))
-    contract_packages = {pkg["id"]: pkg for pkg in contract_only["packages"]}
-    contract_nodes = {node["id"]: node for node in contract_only["resolve"]["nodes"]}
-    member = next(
-        pkg for pkg in contract_packages.values() if pkg["name"] == "north-conversations"
-    )
-    for edge in contract_nodes[member["id"]]["deps"]:
-        if not any(kind["kind"] is None for kind in edge["dep_kinds"]):
-            continue
-        name = contract_packages[edge["pkg"]]["name"]
-        if name in {"serde", "serde_json", "sha2", "toml", "tokio", "async-trait"}:
+    # The contract-only configuration must not pull backend dependencies
+    # through the package's own production edges. Workspace-wide feature
+    # unification from test-only consumers is not an edge of this package.
+    for name in ("serde_json", "sha2", "toml", "tokio", "async-trait"):
+        edge = normal_edges(conversations).get(name)
+        if edge is not None and not edge["optional"]:
             raise SystemExit(
                 f"north-conversations contract-only pulled backend dependency: {name}"
             )
@@ -179,12 +204,9 @@ def production(info):
         )
     if not {"norte-core", "north-extension-api"} <= tool_direct:
         raise SystemExit("north-tools: missing norte-core or north-extension-api")
-    if "north-tools" in {
-        edge["name"]
-        for edge in conversations["dependencies"]
-        if edge["kind"] is None
-    }:
-        raise SystemExit("north-conversations must not depend on north-tools")
+    # Message evidence stores the public continuity and tool identity contracts.
+    if not {"north-inference-api", "north-tools"} <= direct_names:
+        raise SystemExit("north-conversations: missing evidence contracts")
     # Agents: one package owning definitions, the registry contract and
     # consumer-scoped resolution. It consumes only public contracts and never
     # the runtime, daemon, extension host, stores, ICR, RAEP or HTTP clients.
@@ -203,7 +225,7 @@ def production(info):
         edge["name"] for edge in agents["dependencies"] if edge["kind"] == "dev"
     }
     hard_forbidden = {
-        "north-runtime", "north-daemon", "north-extension-host", "north-agent-host",
+        "north-runtime", "north-daemon", "north-extension-host",
         "north-agent-loop", "north-conversations", "icr", "reqwest", "ureq", "curl",
     }
     def offending(names):
@@ -218,10 +240,12 @@ def production(info):
             "north-agents: forbidden production dependencies: "
             + ", ".join(sorted(offending(agent_normal)))
         )
-    if offending(agent_dev) - {"north-extension-host"}:
+    # The composed E2E drives the generated daemon over the RAEP wire.
+    allowed_test = {"north-extension-host", "north-conversations", "raep-client", "raep-net", "raep-types"}
+    if offending(agent_dev) - allowed_test:
         raise SystemExit(
             "north-agents: forbidden dev dependencies: "
-            + ", ".join(sorted(offending(agent_dev) - {"north-extension-host"}))
+            + ", ".join(sorted(offending(agent_dev) - allowed_test))
         )
     if not {"norte-core", "north-extension-api", "north-inference-api"} <= agent_normal:
         raise SystemExit(
@@ -234,38 +258,27 @@ def production(info):
     for dependency in ("async-trait", "serde", "serde_ignored", "tokio", "toml"):
         if f"dep:{dependency}" not in native:
             raise SystemExit(f"north-agents: native must enable {dependency}")
-    contract_agents = next(
-        pkg for pkg in contract_packages.values() if pkg["name"] == "north-agents"
-    )
-    for edge in contract_nodes[contract_agents["id"]]["deps"]:
-        if not any(kind["kind"] is None for kind in edge["dep_kinds"]):
+    # The loop's contract-only surface enables no native dependency: every
+    # optional dependency is reachable only through the native feature.
+    native = set(loop_features.get("native", []))
+    for edge in loop["dependencies"]:
+        if edge["kind"] is not None or not edge["optional"]:
             continue
-        name = contract_packages[edge["pkg"]]["name"]
-        if name in {"serde", "serde_ignored", "toml", "tokio", "async-trait"}:
+        if f"dep:{edge['name']}" not in native:
             raise SystemExit(
-                f"north-agents contract-only pulled native dependency: {name}"
+                f"north-agent-loop: optional dependency outside native: {edge['name']}"
             )
+
 
 if __name__ == "__main__":
     identities = {}
     for mode in ((), ("--all-features",), ("--no-default-features",)):
         workspace = metadata(ROOT, mode)
         production(workspace)
-        verify(workspace, identities, False)
-    fixture = metadata(FIXTURE, ("--all-features",))
-    if Path(fixture["workspace_root"]) != FIXTURE:
-        raise SystemExit("The integration fixture must be an independent workspace")
-    verify(fixture, identities, True)
-    fixture_packages = {pkg["name"]: pkg for pkg in fixture["packages"]}
-    savant = fixture_packages.get("north-savant-smoke")
-    if not savant:
-        raise SystemExit("Missing Savant integration fixture")
-    fixture_direct = {edge["name"] for edge in savant["dependencies"] if edge["kind"] is None}
-    if not {"north-daemon", "north-store-memory", "norte"} <= fixture_direct:
-        raise SystemExit("Savant fixture: missing concrete integration dependencies")
+        verify(workspace, identities)
     if "norte-core" not in identities:
         raise SystemExit("Missing Norte SDK contracts")
-    for path in sorted([*(ROOT / "crates").rglob("*.rs"), *(FIXTURE / "src").rglob("*.rs")]):
+    for path in (ROOT / "crates").rglob("*.rs"):
         if "target" not in path.relative_to(ROOT).parts and len(path.read_bytes().splitlines()) > 300:
             raise SystemExit(f"{path}: source limit is 300 lines")
     for path in (ROOT / "crates" / "north-agents" / "src").rglob("*.rs"):

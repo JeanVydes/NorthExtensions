@@ -3,22 +3,56 @@ name = "north-agent-loop"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-publish = false
+publish.workspace = true
+description = "Native agent loop extension composing agents, conversations, tools and inference"
+
+[features]
+default = ["native"]
+native = [
+    "dep:north-operation-api",
+    "dep:schemars",
+    "dep:serde",
+    "dep:serde_ignored",
+    "dep:sha2",
+    "dep:tokio",
+    "dep:toml",
+    "dep:uuid",
+]
+
+[dependencies]
+async-trait = { workspace = true }
+north-agents = { path = "../north-agents", default-features = false, version = "=0.1.0" }
+north-conversations = { path = "../north-conversations", default-features = false, version = "=0.1.0" }
+north-extension-api = { workspace = true }
+north-inference-api = { workspace = true }
+north-operation-api = { workspace = true, optional = true }
+north-tools = { path = "../north-tools", version = "=0.1.0" }
+norte-core = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio-util = { workspace = true }
+
+schemars = { workspace = true, optional = true }
+serde = { workspace = true, features = ["derive"], optional = true }
+sha2 = { workspace = true, optional = true }
+serde_ignored = { workspace = true, optional = true }
+tokio = { workspace = true, features = ["sync"], optional = true }
+toml = { workspace = true, optional = true }
+uuid = { workspace = true, optional = true }
+
+[dev-dependencies]
+norte-tools = { git = "https://github.com/JeanVydes/Norte", rev = "e9a9aebf177cfa7b9b7362bec2ae09851ef3a54d", version = "=0.1.0" }
+rustix = { version = "=1.1.6", features = ["fs"] }
+north-conversations = { path = "../north-conversations", version = "=0.1.0", features = ["jsonl"] }
+north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "f3958bfff3e15d410bab7a50ecbc27794f5bc8f6", version = "=0.1.0" }
+north-inference-api = { workspace = true }
+north-operation-api = { workspace = true }
+north-runtime = { workspace = true }
+north-selection = { workspace = true }
+semver = { workspace = true }
+serde_json = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 
 [lints]
 workspace = true
-
-[dependencies]
-norte-core.workspace = true
-north-runtime.workspace = true
-thiserror.workspace = true
-serde_json.workspace = true
-
-[dev-dependencies]
-norte-core = { workspace = true, features = ["schema"] }
-schemars.workspace = true
-serde = { workspace = true, features = ["derive"] }
-north-store-memory.workspace = true
-norte-testing.workspace = true
-tokio.workspace = true
-tokio-util.workspace = true

@@ -44,6 +44,10 @@ pub(super) fn spawn(artifact: &Path, config: &Path) -> R<Daemon> {
 
 impl Daemon {
     pub(super) fn wait_ready(&mut self) -> R {
+        self.ready_address().map(|_| ())
+    }
+
+    pub(super) fn ready_address(&mut self) -> R<std::net::SocketAddr> {
         let deadline = Instant::now()
             .checked_add(Duration::from_secs(120))
             .ok_or("deadline")?;
@@ -55,8 +59,8 @@ impl Daemon {
             }
             match self.lines.recv_timeout(remaining) {
                 Ok(line) => {
-                    if line.contains("ready http://") {
-                        return Ok(());
+                    if let Some((_, address)) = line.split_once("ready http://") {
+                        return Ok(address.trim().parse()?);
                     }
                     seen.push(line);
                 }

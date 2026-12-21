@@ -142,6 +142,7 @@ fn empty_append_and_duplicate_item_are_rejected() -> Check {
         Err(StoreError::InvalidInput(InvalidInput::EmptyAppend))
     ));
     let duplicate = NewMessage {
+        evidence: north_conversations::MessageEvidence::default(),
         id: first_item,
         message: norte_core::Message::user("copy"),
     };

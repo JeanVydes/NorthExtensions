@@ -44,6 +44,7 @@ pub fn temp_store() -> Check<(TempDir, JsonlStore)> {
 /// A new user message input with a fresh identity.
 pub fn user(text: &str) -> NewMessage {
     NewMessage {
+        evidence: north_conversations::MessageEvidence::default(),
         id: ItemId::generate(),
         message: norte_core::Message::user(text),
     }

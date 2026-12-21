@@ -39,20 +39,13 @@ The historical results above were not rerun for this extraction.
 
 ## Reproduce
 
-The optional [Savant smoke workspace](../fixtures/savant) is outside the
-production workspace. Build the North CLI at the fixture's exact North
-revision (`cargo build --locked -p north-cli`), build the fixture, and
-supply `SUBQ_API_KEY` privately in the environment before running:
-
-```sh
-cargo build --locked --manifest-path fixtures/savant/Cargo.toml
-python3 -B fixtures/savant/smoke_subq.py --north path/to/north --host fixtures/savant/target/debug/north-savant-smoke
-```
-
-The script makes only one RAEP invocation, does not retry failed work, limits
-each model request and uses one local calculator. It redacts credentials,
-does not preserve model payloads, and prints the tool count and execution
-evidence. CI does not call Savant.
+The historical Savant smoke workspace was retired together with
+`north-agent-host`. The evidence above belongs to the exact historical
+revisions it names and is not reproduced by the current extension. Current
+functional coverage lives in the Agent Loop integration tests under
+`crates/north-agent-loop/tests/`, which use the real extension host, the real
+Conversations storage, and scripted inference; they do not call a commercial
+provider.
 
 ## Reuse and remaining limits
 

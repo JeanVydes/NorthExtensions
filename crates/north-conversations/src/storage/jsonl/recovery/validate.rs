@@ -197,11 +197,19 @@ pub(crate) fn apply_commit(
     }
     for buffered in group.records.drain(..) {
         state.ids.insert(buffered.record.id);
-        if let ConversationItem::Message(message) = buffered.record.data.clone() {
+        let content = match buffered.record.data.clone() {
+            ConversationItem::Message(message) => {
+                Some((message, crate::MessageEvidence::default()))
+            }
+            ConversationItem::MessageWithEvidence(message, evidence) => Some((message, evidence)),
+            _ => None,
+        };
+        if let Some((message, evidence)) = content {
             let entry = ScannedEntry {
                 item_id: buffered.record.id,
                 sequence: buffered.record.sequence,
                 message,
+                evidence,
                 byte_len: buffered.line.len(),
             };
             if let Some(on_message) = handler.as_deref_mut() {

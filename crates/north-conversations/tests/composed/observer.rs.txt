@@ -40,6 +40,7 @@ fn run(
                 operation_id: OperationId::generate(),
                 expected: head.version.content_revision,
                 messages: vec![NewMessage {
+                    evidence: north_conversations::MessageEvidence::default(),
                     id: ItemId::generate(),
                     message: norte_core::Message::user("observer second"),
                 }],

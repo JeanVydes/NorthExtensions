@@ -51,6 +51,7 @@ fn page_budget_keeps_a_contiguous_prefix_across_pages() -> Check {
                 operation_id: OperationId::generate(),
                 expected: ContentRevision::new(u64::try_from(index)? + 1),
                 messages: vec![NewMessage {
+                    evidence: north_conversations::MessageEvidence::default(),
                     id: ItemId::generate(),
                     message: norte_core::Message::user(text),
                 }],

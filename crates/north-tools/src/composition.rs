@@ -1,10 +1,10 @@
 //! Immutable snapshot of available tools and native registry composition.
 
-use crate::adapter::CapturedFunction;
+use crate::adapter::{CapturedFunction, ToolAccess};
 use crate::discovery::{DiscoveryLimits, declaration_bytes};
 use crate::error::{DiscoveryResource, ToolCompositionError};
 use crate::identity::{ToolGroupId, ToolId};
-use crate::provider::{ToolProviderContract, ToolProviderError};
+use crate::provider::{ToolProvider, ToolProviderContract, ToolProviderError};
 use crate::resolved::ComposedTools;
 use crate::selection::{ToolSelection, ToolSelector};
 use norte_core::{AnyFunction, ToolName, ToolRegistry, ToolSpec};
@@ -29,6 +29,7 @@ struct Entry {
     groups: BTreeSet<ToolGroupId>,
     spec: ToolSpec,
     function: Arc<dyn AnyFunction>,
+    provider: Arc<dyn ToolProvider>,
 }
 
 /// Immutable view of the contributions one consumer received.
@@ -106,6 +107,7 @@ impl ToolSnapshot {
                         groups: contribution.groups,
                         spec,
                         function: contribution.function,
+                        provider: Arc::clone(&provider.service),
                     },
                 );
             }
@@ -128,6 +130,14 @@ impl ToolSnapshot {
                 spec: entry.spec.clone(),
             })
             .collect()
+    }
+
+    /// Rechecks disclosure against the original provider, independently of selection.
+    #[must_use]
+    pub fn permits_disclosure(&self, id: &ToolId) -> bool {
+        self.entries
+            .get(id)
+            .is_some_and(|entry| entry.provider.permits_disclosure(&id.name))
     }
 
     /// One available tool by identity.
@@ -167,6 +177,7 @@ impl ToolSnapshot {
         let selected: BTreeSet<ToolId> = included.difference(&excluded).cloned().collect();
         let aliases = validated_aliases(selection, &selected)?;
         let mut identities: BTreeMap<ToolName, ToolId> = BTreeMap::new();
+        let mut access = BTreeMap::new();
         let mut functions: Vec<Arc<dyn AnyFunction>> = Vec::with_capacity(selected.len());
         for id in &selected {
             let entry = self
@@ -180,14 +191,20 @@ impl ToolSnapshot {
             if identities.insert(spec.name.clone(), id.clone()).is_some() {
                 return Err(ToolCompositionError::NameCollision(spec.name));
             }
+            let grant = ToolAccess {
+                provider: Arc::clone(&entry.provider),
+                name: id.name.clone(),
+            };
+            access.insert(spec.name.clone(), grant.clone());
             functions.push(Arc::new(CapturedFunction::new(
                 entry.function.clone(),
                 spec,
+                grant,
             )));
         }
         let registry =
             ToolRegistry::with_tools(functions).map_err(ToolCompositionError::RegistryRejected)?;
-        Ok(ComposedTools::new(registry, identities))
+        Ok(ComposedTools::new(registry, identities, access))
     }
 
     fn resolve_selectors(

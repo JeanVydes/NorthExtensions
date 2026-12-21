@@ -4,7 +4,10 @@
     reason = "the SDK AnyFunction boundary requires serde_json::Value arguments"
 )]
 
-use norte_core::{AnyFunction, Result as SdkResult, ToolContext, ToolKind, ToolOutput, ToolSpec};
+use crate::provider::ToolProvider;
+use norte_core::{
+    AnyFunction, Error, Result as SdkResult, ToolContext, ToolKind, ToolName, ToolOutput, ToolSpec,
+};
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -17,11 +20,28 @@ use std::sync::Arc;
 pub(super) struct CapturedFunction {
     inner: Arc<dyn AnyFunction>,
     spec: ToolSpec,
+    access: ToolAccess,
+}
+
+#[derive(Clone)]
+pub(super) struct ToolAccess {
+    pub(super) provider: Arc<dyn ToolProvider>,
+    pub(super) name: ToolName,
+}
+
+impl ToolAccess {
+    pub(super) fn permitted(&self) -> bool {
+        self.provider.permits(&self.name)
+    }
 }
 
 impl CapturedFunction {
-    pub(super) fn new(inner: Arc<dyn AnyFunction>, spec: ToolSpec) -> Self {
-        Self { inner, spec }
+    pub(super) fn new(inner: Arc<dyn AnyFunction>, spec: ToolSpec, access: ToolAccess) -> Self {
+        Self {
+            inner,
+            spec,
+            access,
+        }
     }
 }
 
@@ -57,6 +77,13 @@ impl AnyFunction for CapturedFunction {
     }
 
     async fn execute(&self, context: &ToolContext, arguments: &Value) -> SdkResult<ToolOutput> {
-        self.inner.execute(context, arguments).await
+        if !self.access.permitted() {
+            return Err(Error::InvalidInput("tool access denied".to_owned()));
+        }
+        let result = self.inner.execute(context, arguments).await;
+        if !self.access.permitted() {
+            return Err(Error::InvalidInput("tool access denied".to_owned()));
+        }
+        result
     }
 }

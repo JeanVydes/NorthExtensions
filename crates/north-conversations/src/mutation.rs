@@ -12,6 +12,8 @@ pub struct NewMessage {
     pub id: ItemId,
     /// Complete native message, stored without transformation.
     pub message: norte_core::Message,
+    /// Optional evidence committed with this message.
+    pub evidence: crate::MessageEvidence,
 }
 
 /// Create a new conversation, optionally with initial messages.

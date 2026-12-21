@@ -53,6 +53,7 @@ fn run(store: &dyn ConversationStore<Writer = ConversationWriter>, dir: &Path) -
                 operation_id: OperationId::generate(),
                 name: ConversationName::new("composed").map_err(|error| error.to_string())?,
                 messages: vec![NewMessage {
+                    evidence: north_conversations::MessageEvidence::default(),
                     id: ItemId::generate(),
                     message: norte_core::Message::user("persisted"),
                 }],

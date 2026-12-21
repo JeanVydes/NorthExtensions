@@ -2,6 +2,7 @@
 
 use norte_core::ToolName;
 use north_extension_api::ExtensionId;
+use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::str::FromStr;
 
@@ -9,7 +10,7 @@ use std::str::FromStr;
 ///
 /// The extension half is the authentic provenance established by the host
 /// registry, never a string returned by the tool provider itself.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct ToolId {
     /// Publishing extension, from host provenance.
     pub extension: ExtensionId,
