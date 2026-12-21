@@ -14,7 +14,10 @@ use std::path::Path;
 use std::str::FromStr;
 use std::time::Duration;
 
-fn entries(root: &Path, conversation: &str) -> R<Vec<north_conversations::MessageEntry>> {
+pub(super) fn entries(
+    root: &Path,
+    conversation: &str,
+) -> R<Vec<north_conversations::MessageEntry>> {
     let store = JsonlStore::open(root, StorageConfig::default())?;
     let wait = Wait::new(Duration::from_secs(5));
     let snapshot = store

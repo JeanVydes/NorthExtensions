@@ -31,6 +31,7 @@ tokio = { workspace = true, optional = true }
 toml = { workspace = true, optional = true }
 
 [dev-dependencies]
+norte-tools.workspace = true
 north-conversations = { path = "../north-conversations", version = "=0.1.0" }
 raep-client = { git = "https://github.com/JeanVydes/RAEP", rev = "5c42b87a85cf28968bc4d3cbe611d9690a373d70", version = "=0.2.0" }
 raep-net = { git = "https://github.com/JeanVydes/RAEP", rev = "5c42b87a85cf28968bc4d3cbe611d9690a373d70", version = "=0.2.0" }

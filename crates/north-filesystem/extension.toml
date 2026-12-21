@@ -1,0 +1,11 @@
+[extension]
+id = "north.filesystem"
+name = "Filesystem"
+version = "0.1.0"
+description = "Native Read, Write, Edit and Search under host OS permissions"
+
+[compatibility]
+extension_api = "0.1.0"
+
+[provides."north.tools.provider"]
+version = "1.0.0"

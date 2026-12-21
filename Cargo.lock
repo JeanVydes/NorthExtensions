@@ -1009,6 +1009,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "norte-core",
+ "norte-tools",
  "north-conversations",
  "north-extension-api",
  "north-extension-host",
@@ -1076,6 +1077,23 @@ dependencies = [
  "thiserror",
  "toml",
  "url",
+]
+
+[[package]]
+name = "north-filesystem"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "norte-core",
+ "norte-tools",
+ "north-extension-api",
+ "north-extension-host",
+ "north-tools",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "toml",
 ]
 
 [[package]]

@@ -93,6 +93,14 @@ def production(info):
         raise SystemExit(
             "Exactly one Agent Loop package is allowed: " + ", ".join(loop_packages)
         )
+    filesystem = by_name["north-filesystem"]
+    required = {"north-tools", "north-extension-api", "norte-core", "norte-tools"}
+    direct = set(normal_edges(filesystem))
+    if not required <= direct or direct - required - {"async-trait", "serde", "toml"}:
+        raise SystemExit("north-filesystem: unexpected production dependencies")
+    for owner in ("north-agent-loop", "north-agents", "north-conversations", "north-tools"):
+        if "north-filesystem" in normal_edges(by_name[owner]):
+            raise SystemExit(f"{owner} must discover providers through contracts")
     loop = by_name["north-agent-loop"]
     loop_normal = normal_edges(loop)
     loop_forbidden = {

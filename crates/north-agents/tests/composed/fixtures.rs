@@ -38,6 +38,7 @@ pub(super) fn loop_consumer_manifest() -> String {
     manifest(
         "example-loop-consumer",
         "north-extension-api = { workspace = true }
+north-tools = { path = \"../../../crates/north-tools\" }
 north-agent-loop = { path = \"../../../crates/north-agent-loop\" }
 north-conversations = { path = \"../../../crates/north-conversations\" }
 norte-core = { workspace = true }
@@ -108,6 +109,10 @@ license = "MIT"
 
 [compatibility]
 extension_api = "0.1.0"
+
+[requires."north.tools.provider"]
+version = "1.0.0"
+cardinality = "zero-or-more"
 
 [requires."north.agent-loop.execute"]
 version = "0.1.0"

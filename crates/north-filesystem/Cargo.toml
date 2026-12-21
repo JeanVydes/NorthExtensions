@@ -1,0 +1,25 @@
+[package]
+name = "north-filesystem"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Native Norte filesystem tools for North"
+
+[dependencies]
+async-trait.workspace = true
+north-extension-api.workspace = true
+north-tools = { path = "../north-tools", version = "=0.1.0" }
+norte-core.workspace = true
+norte-tools.workspace = true
+serde = { workspace = true, features = ["derive"] }
+toml.workspace = true
+
+[dev-dependencies]
+north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "5916a4512ba94182def2c7f8280469968de3e3e0", version = "=0.1.0" }
+tempfile.workspace = true
+tokio.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true
