@@ -156,7 +156,11 @@ pub(crate) fn execute_append(
         let record = ConversationRecord {
             id: message.id,
             sequence,
-            data: ConversationItem::message(message.message.clone(), message.evidence.clone()),
+            data: ConversationItem::message(
+                message.message.clone(),
+                message.provenance.clone(),
+                message.evidence.clone(),
+            ),
         };
         let encoded = encode_checked(&record, config.max_record_bytes.get())?;
         // Incremental bound before retaining this record in memory. The

@@ -119,7 +119,7 @@ version = "0.1.0"
 cardinality = "exactly-one"
 
 [requires."north.conversations.store"]
-version = "0.1.0"
+version = "0.2.0"
 cardinality = "exactly-one"
 "#;
 

@@ -73,7 +73,7 @@ fn forged_cycle_lines(
         "{{\"kind\":\"transition\",\"data\":{{\"successor\":\"{seg_a}\",\"seed_digest\":\"{seed_digest}\"}}}}"
     );
     let mut hasher = sha2::Sha256::new();
-    hasher.update(b"north-conversations/commit/v1");
+    hasher.update(b"north-conversations/commit/v2");
     frame(&mut hasher, conversation.as_uuid().as_bytes());
     frame(&mut hasher, seg_b.as_uuid().as_bytes());
     frame(&mut hasher, commit_id.as_uuid().as_bytes());

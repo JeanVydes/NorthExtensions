@@ -145,6 +145,7 @@ fn empty_append_and_duplicate_item_are_rejected() -> Check {
         evidence: north_conversations::MessageEvidence::default(),
         id: first_item,
         message: norte_core::Message::user("copy"),
+        provenance: north_conversations::MessageProvenance::User,
     };
     let error = store
         .append(

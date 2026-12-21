@@ -14,5 +14,5 @@ impl ServiceContract for ConversationsContract {
     type Service = dyn ConversationStore<Writer = ConversationWriter>;
 
     const ID: &'static str = "north.conversations.store";
-    const VERSION: &'static str = "0.1.0";
+    const VERSION: &'static str = "0.2.0";
 }

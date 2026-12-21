@@ -1,8 +1,8 @@
-//! Previously persisted JSONL histories reopen unchanged.
+//! Pre-provenance format v1 conversations are rejected without rewriting bytes.
 #![cfg(feature = "jsonl")]
 
 use north_conversations::storage::jsonl::JsonlStore;
-use north_conversations::{ConversationId, ConversationStore, PageLimit, ReadRequest, Wait};
+use north_conversations::{ConversationId, ConversationStore, StoreError, Wait};
 use std::fs;
 use std::path::Path;
 use std::str::FromStr;
@@ -15,7 +15,7 @@ fn wait() -> Wait {
 }
 
 #[test]
-fn legacy_history_reopens_without_migration_or_rewrite() -> Check {
+fn pre_provenance_v1_history_is_rejected_without_rewrite() -> Check {
     let dir = tempfile::tempdir()?;
     let plugin = dir.path().join("plugin");
     let source = Path::new("tests/fixtures/legacy-v1");
@@ -32,44 +32,32 @@ fn legacy_history_reopens_without_migration_or_rewrite() -> Check {
     let config = north_conversations::read_config(&plugin)?;
     let store = JsonlStore::open(&plugin, config.storage)?;
 
-    let info = store
-        .get(id, &wait())?
-        .ok_or("legacy conversation must be readable")?;
-    assert_eq!(info.metadata.conversation_id, id);
-    assert_eq!(info.metadata.name.as_str(), "legacy");
-    let head = store.head(id, &wait())?.ok_or("legacy head")?;
-    let page = store.read(
-        ReadRequest {
-            snapshot: head,
-            after: None,
-            limit: PageLimit::new(10)?,
-        },
-        &wait(),
-    )?;
-    let texts: Vec<String> = page
-        .entries
-        .iter()
-        .map(|entry| entry.message.text())
-        .collect();
-    assert_eq!(
-        texts,
-        vec!["legacy persisted message", "legacy second message"]
-    );
+    let error = store
+        .get(id, &wait())
+        .expect_err("v1 without mandatory provenance must be rejected");
+    assert!(matches!(
+        error,
+        StoreError::UnsupportedFormat { version: 1 }
+    ));
+    let head = store
+        .head(id, &wait())
+        .expect_err("v1 head must be rejected");
+    assert!(matches!(head, StoreError::UnsupportedFormat { version: 1 }));
 
-    // The stored bytes are untouched: no migration or rewriting.
+    // The stored bytes are untouched: no migration, deletion or rewriting.
     let original = fs::read_to_string(
         source
             .join("data")
             .join(&expected)
             .join(format!("{expected}.jsonl")),
     )?;
-    let reopened = fs::read_to_string(
+    let untouched = fs::read_to_string(
         plugin
             .join("data")
             .join(&expected)
             .join(format!("{expected}.jsonl")),
     )?;
-    assert_eq!(original, reopened);
+    assert_eq!(original, untouched);
     Ok(())
 }
 

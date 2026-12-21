@@ -5,7 +5,7 @@
 //! it closes the call with a fixed native error result.
 
 use super::RunState;
-use super::history::commit_message_with;
+use super::history::{commit_message_with, loop_provenance};
 use crate::LoopError;
 use crate::persistence::Storage;
 use norte_core::{CallId, Part, ToolResultPart};
@@ -71,6 +71,7 @@ pub(super) async fn repair(
         storage,
         state,
         norte_core::Message::tool(repairs),
+        loop_provenance()?,
         evidence,
         wait,
     )

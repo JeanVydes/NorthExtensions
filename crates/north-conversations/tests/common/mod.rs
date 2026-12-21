@@ -47,6 +47,7 @@ pub fn user(text: &str) -> NewMessage {
         evidence: north_conversations::MessageEvidence::default(),
         id: ItemId::generate(),
         message: norte_core::Message::user(text),
+        provenance: north_conversations::MessageProvenance::User,
     }
 }
 

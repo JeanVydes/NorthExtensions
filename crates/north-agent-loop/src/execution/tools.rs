@@ -5,7 +5,7 @@
 //! without its committed result when the process can still commit it.
 
 use super::RunState;
-use super::history::commit_message_with;
+use super::history::{commit_message_with, loop_provenance};
 use super::tool_authority;
 use crate::LoopError;
 use crate::disclosure;
@@ -106,8 +106,22 @@ pub(super) async fn execute(
             .tool_calls
             .checked_add(1)
             .ok_or(LoopError::RequestLimit)?;
+        let message_provenance = match &provenance {
+            Some(tool_id) => {
+                north_conversations::MessageProvenance::Extension(tool_id.extension.clone())
+            }
+            None => loop_provenance()?,
+        };
         let evidence = tool_authority::evidence(call_id, provenance)?;
-        commit_message_with(storage, state, Message::tool(vec![result]), evidence, wait).await?;
+        commit_message_with(
+            storage,
+            state,
+            Message::tool(vec![result]),
+            message_provenance,
+            evidence,
+            wait,
+        )
+        .await?;
     }
     Ok(())
 }

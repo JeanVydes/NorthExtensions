@@ -46,7 +46,7 @@ pub(super) fn consumer_manifest() -> R<ExtensionManifest> {
     requires.insert(
         ServiceId::new("north.conversations.store")?,
         RequiredService::new(
-            semver::VersionReq::parse("=0.1.0")?,
+            semver::VersionReq::parse("=0.2.0")?,
             Cardinality::ExactlyOne,
         ),
     );

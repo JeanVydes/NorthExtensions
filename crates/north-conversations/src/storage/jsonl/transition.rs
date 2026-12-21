@@ -146,7 +146,11 @@ pub(crate) fn prepare_successor(
             let record = ConversationRecord {
                 id: message.id,
                 sequence: builder.next_sequence(),
-                data: ConversationItem::message(message.message, message.evidence),
+                data: ConversationItem::message(
+                    message.message,
+                    message.provenance,
+                    message.evidence,
+                ),
             };
             builder.push(&record)?;
         }

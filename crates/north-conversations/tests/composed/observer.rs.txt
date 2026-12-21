@@ -43,6 +43,10 @@ fn run(
                     evidence: north_conversations::MessageEvidence::default(),
                     id: ItemId::generate(),
                     message: norte_core::Message::user("observer second"),
+                    provenance: north_conversations::MessageProvenance::Extension(
+                        north_extension_api::ExtensionId::new("example.conversations-observer")
+                            .map_err(|error| error.to_string())?,
+                    ),
                 }],
             },
             &wait,

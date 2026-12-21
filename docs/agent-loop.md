@@ -54,7 +54,7 @@ package = "north-agent-loop"
 It requires the following services:
 
 - `north.agents.registry` 0.1.0, exactly one.
-- `north.conversations.store` 0.1.0, exactly one.
+- `north.conversations.store` 0.2.0, exactly one.
 - `north.inference.catalog` 1.0.0, exactly one.
 - `north.inference.execute` 1.0.0, exactly one.
 - `north.tools.provider` 1.0.0, zero or more.

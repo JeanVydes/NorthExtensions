@@ -193,6 +193,7 @@ pub(crate) fn execute_read(
                         },
                         sequence: entry.sequence,
                         message: entry.message,
+                        provenance: entry.provenance,
                         evidence: entry.evidence,
                     });
                 } else {
@@ -251,6 +252,7 @@ pub(crate) fn execute_resolve(
                         reference,
                         sequence: entry.sequence,
                         message: entry.message,
+                        provenance: entry.provenance,
                         evidence: entry.evidence,
                     });
                 }

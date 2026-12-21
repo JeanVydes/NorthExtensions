@@ -16,6 +16,7 @@ pub mod history;
 pub mod identity;
 pub mod metadata;
 pub mod mutation;
+pub mod provenance;
 pub mod record;
 pub mod service;
 pub mod storage;
@@ -41,6 +42,7 @@ pub use mutation::{
     AppendMessages, CreateConversation, ForkConversation, MessageBoundary, NewMessage,
     RenameConversation, RevertConversation, TransitionConversation,
 };
+pub use provenance::MessageProvenance;
 pub use record::{ConversationItem, ConversationRecord};
 pub use service::contract::ConversationsContract;
 pub use service::writer::ConversationWriter;

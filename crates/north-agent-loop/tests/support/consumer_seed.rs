@@ -16,11 +16,16 @@ pub(super) fn messages(scenario: &Scenario) -> Result<Vec<NewMessage>, Extension
                     CallId::new(),
                     "orphan result",
                 )]),
+                provenance: north_conversations::MessageProvenance::Extension(
+                    north_extension_api::ExtensionId::new("example.tool-provider-a")
+                        .map_err(|_| ExtensionError::message("invalid provider"))?,
+                ),
             },
             NewMessage {
                 evidence: north_conversations::MessageEvidence::default(),
                 id: ItemId::generate(),
                 message: Message::user("earlier turn"),
+                provenance: north_conversations::MessageProvenance::User,
             },
         ]);
     }
@@ -47,11 +52,13 @@ pub(super) fn messages(scenario: &Scenario) -> Result<Vec<NewMessage>, Extension
                 evidence: north_conversations::MessageEvidence::default(),
                 id: ItemId::generate(),
                 message: Message::user("earlier turn"),
+                provenance: north_conversations::MessageProvenance::User,
             },
             NewMessage {
                 evidence: north_conversations::MessageEvidence::default(),
                 id: ItemId::generate(),
                 message: Message::new(Role::Assistant, assistant),
+                provenance: north_conversations::MessageProvenance::Model,
             },
             NewMessage {
                 evidence: north_conversations::MessageEvidence {
@@ -73,6 +80,10 @@ pub(super) fn messages(scenario: &Scenario) -> Result<Vec<NewMessage>, Extension
                 },
                 id: ItemId::generate(),
                 message: Message::tool(vec![result]),
+                provenance: north_conversations::MessageProvenance::Extension(
+                    north_extension_api::ExtensionId::new("example.tool-provider-a")
+                        .map_err(|_| ExtensionError::message("invalid provider"))?,
+                ),
             },
         ]);
     }
@@ -81,11 +92,13 @@ pub(super) fn messages(scenario: &Scenario) -> Result<Vec<NewMessage>, Extension
             evidence: north_conversations::MessageEvidence::default(),
             id: ItemId::generate(),
             message: Message::user("earlier turn"),
+            provenance: north_conversations::MessageProvenance::User,
         },
         NewMessage {
             evidence: north_conversations::MessageEvidence::default(),
             id: ItemId::generate(),
             message: Message::new(Role::Assistant, assistant),
+            provenance: north_conversations::MessageProvenance::Model,
         },
     ])
 }
