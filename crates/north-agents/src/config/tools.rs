@@ -109,7 +109,9 @@ impl ToolsDocument {
             || self.exclude.len() > MAX_SELECTORS
             || self.aliases.len() > MAX_ALIASES
         {
-            return Err(AgentConfigError::LimitExceeded);
+            return Err(AgentConfigError::LimitExceeded {
+                path: file.to_owned(),
+            });
         }
         let include = self
             .include

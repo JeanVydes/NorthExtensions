@@ -1,7 +1,6 @@
 //! Immutable official registry implementation.
 
 use crate::definition::AgentDefinition;
-use crate::error::AgentConfigError;
 use crate::identity::AgentId;
 use crate::registry::AgentRegistry;
 use std::collections::BTreeMap;
@@ -14,32 +13,15 @@ pub(crate) struct Catalog {
 }
 
 impl Catalog {
-    /// Builds a complete catalog, rejecting duplicates and a missing default.
-    ///
-    /// # Errors
-    /// Returns [`AgentConfigError::DuplicateAgent`] or
-    /// [`AgentConfigError::MissingDefault`]; a partially valid catalog is
-    /// never produced.
+    /// Builds a catalog from already validated unique definitions.
     pub(crate) fn new(
-        definitions: impl IntoIterator<Item = Arc<AgentDefinition>>,
+        definitions: BTreeMap<AgentId, Arc<AgentDefinition>>,
         default: Option<AgentId>,
-    ) -> Result<Self, AgentConfigError> {
-        let mut ordered = BTreeMap::new();
-        for definition in definitions {
-            let id = definition.id.clone();
-            if ordered.insert(id.clone(), definition).is_some() {
-                return Err(AgentConfigError::DuplicateAgent(id));
-            }
-        }
-        if let Some(id) = &default
-            && !ordered.contains_key(id)
-        {
-            return Err(AgentConfigError::MissingDefault(id.clone()));
-        }
-        Ok(Self {
-            definitions: ordered,
+    ) -> Self {
+        Self {
+            definitions,
             default,
-        })
+        }
     }
 }
 

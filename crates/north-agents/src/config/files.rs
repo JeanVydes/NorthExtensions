@@ -18,6 +18,20 @@ pub(crate) const MAX_ENTRIES: usize = 256;
 /// Aggregate bytes of configuration and prompts read at startup.
 pub(crate) const READ_BUDGET: usize = 16 * 1024 * 1024;
 
+/// Escapes control characters so a value cannot inject lines into a
+/// diagnostic.
+pub(crate) fn sanitize(text: &str) -> String {
+    let mut rendered = String::new();
+    for character in text.chars() {
+        if character.is_control() {
+            rendered.extend(character.escape_debug());
+        } else {
+            rendered.push(character);
+        }
+    }
+    rendered
+}
+
 /// Renders a path relative to the assigned root, escaping control characters.
 pub(crate) fn display_path(root: &Path, path: &Path) -> String {
     let relative = path.strip_prefix(root).unwrap_or(path);
@@ -26,13 +40,7 @@ pub(crate) fn display_path(root: &Path, path: &Path) -> String {
         if !rendered.is_empty() {
             rendered.push('/');
         }
-        for character in component.as_os_str().to_string_lossy().chars() {
-            if character.is_control() {
-                rendered.extend(character.escape_debug());
-            } else {
-                rendered.push(character);
-            }
-        }
+        rendered.push_str(&sanitize(&component.as_os_str().to_string_lossy()));
     }
     if rendered.is_empty() {
         rendered.push('.');
@@ -54,11 +62,13 @@ impl Budget {
         self.remaining
     }
 
-    fn charge(&mut self, bytes: usize) -> Result<(), AgentConfigError> {
-        self.remaining = self
-            .remaining
-            .checked_sub(bytes)
-            .ok_or(AgentConfigError::LimitExceeded)?;
+    fn charge(&mut self, bytes: usize, path: &str) -> Result<(), AgentConfigError> {
+        self.remaining =
+            self.remaining
+                .checked_sub(bytes)
+                .ok_or_else(|| AgentConfigError::LimitExceeded {
+                    path: path.to_owned(),
+                })?;
         Ok(())
     }
 }
@@ -93,9 +103,11 @@ pub(crate) fn read_bounded(
         .read_to_end(&mut bytes)
         .map_err(io)?;
     if bytes.len() > limit || bytes.len() > available {
-        return Err(AgentConfigError::LimitExceeded);
+        return Err(AgentConfigError::LimitExceeded {
+            path: display_path(root, path),
+        });
     }
-    budget.charge(bytes.len())?;
+    budget.charge(bytes.len(), &display_path(root, path))?;
     String::from_utf8(bytes).map_err(|_| AgentConfigError::InvalidUtf8 {
         path: display_path(root, path),
     })

@@ -15,6 +15,7 @@ use files::{
     Budget, CONFIG_BYTES, DEFINITION_BYTES, MAX_ENTRIES, READ_BUDGET, display_path, read_bounded,
 };
 use serde::Deserialize;
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -37,8 +38,15 @@ pub(crate) fn load_registry(directory: &Path) -> Result<Arc<dyn AgentRegistry>, 
     let mut budget = Budget::new(READ_BUDGET);
     let default = load_default(directory, &mut budget)?;
     let definitions = load_definitions(directory, &mut budget)?;
-    let catalog = Catalog::new(definitions, default)?;
-    Ok(Arc::new(catalog))
+    if let Some(id) = &default
+        && !definitions.contains_key(id)
+    {
+        return Err(AgentConfigError::MissingDefault {
+            id: id.clone(),
+            path: display_path(directory, &directory.join("config.toml")),
+        });
+    }
+    Ok(Arc::new(Catalog::new(definitions, default)))
 }
 
 fn load_default(
@@ -76,11 +84,11 @@ fn load_default(
 fn load_definitions(
     directory: &Path,
     budget: &mut Budget,
-) -> Result<Vec<Arc<AgentDefinition>>, AgentConfigError> {
+) -> Result<BTreeMap<AgentId, Arc<AgentDefinition>>, AgentConfigError> {
     let agents = directory.join("agents");
     let metadata = match std::fs::symlink_metadata(&agents) {
         Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
         Err(source) => {
             return Err(AgentConfigError::Io {
                 path: display_path(directory, &agents),
@@ -104,13 +112,15 @@ fn load_definitions(
             source,
         })?;
         if names.len() >= MAX_ENTRIES {
-            return Err(AgentConfigError::LimitExceeded);
+            return Err(AgentConfigError::LimitExceeded {
+                path: display_path(directory, &agents),
+            });
         }
         names.push(entry.file_name());
     }
     names.sort();
 
-    let mut definitions = Vec::new();
+    let mut definitions = BTreeMap::new();
     for name in names {
         let path = agents.join(&name);
         if path.extension().and_then(std::ffi::OsStr::to_str) != Some("toml") {
@@ -126,13 +136,20 @@ fn load_definitions(
             });
         }
         if definitions.len() >= MAX_DEFINITIONS {
-            return Err(AgentConfigError::LimitExceeded);
+            return Err(AgentConfigError::LimitExceeded {
+                path: display_path(directory, &path),
+            });
         }
         let text = read_bounded(directory, &path, DEFINITION_BYTES, budget)?;
         let document: AgentDocument = decode_toml(directory, &path, &text)?;
-        definitions.push(Arc::new(
-            document.into_definition(directory, &path, budget)?,
-        ));
+        let definition = Arc::new(document.into_definition(directory, &path, budget)?);
+        let id = definition.id.clone();
+        if definitions.insert(id.clone(), definition).is_some() {
+            return Err(AgentConfigError::DuplicateAgent {
+                id,
+                path: display_path(directory, &path),
+            });
+        }
     }
     Ok(definitions)
 }

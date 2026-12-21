@@ -57,6 +57,7 @@ async fn bounded_resources_are_enforced() -> R {
     )?;
     let error = failure(root).await;
     assert!(error.contains("limit exceeded"), "definition: {error}");
+    assert!(error.contains("agents/big.toml"), "definition: {error}");
 
     let temp = tempfile::tempdir()?;
     let root = temp.path();
@@ -69,6 +70,7 @@ async fn bounded_resources_are_enforced() -> R {
     )?;
     let error = failure(root).await;
     assert!(error.contains("limit exceeded"), "prompt: {error}");
+    assert!(error.contains("prompts/big.md"), "prompt: {error}");
 
     let temp = tempfile::tempdir()?;
     let root = temp.path();
@@ -204,6 +206,25 @@ async fn diagnostics_escape_control_characters_in_paths() -> R {
     write(root, "agents/bad\nname.toml", "id = \n")?;
     let error = failure(root).await;
     assert!(error.contains("bad\\nname.toml"), "{error}");
+    assert_eq!(error.lines().count(), 1, "{error}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn unknown_field_names_are_escaped() -> R {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    write(
+        root,
+        "agents/build.toml",
+        "id = \"build\"\nname = \"Build\"\n[instructions]\ntext = \"x\"\n[generation]\n\"bad\\nkey\" = 0.2\n",
+    )?;
+    let error = failure(root).await;
+    assert!(
+        error.contains("unknown agent configuration field"),
+        "{error}"
+    );
+    assert!(error.contains("bad\\nkey"), "{error}");
     assert_eq!(error.lines().count(), 1, "{error}");
     Ok(())
 }

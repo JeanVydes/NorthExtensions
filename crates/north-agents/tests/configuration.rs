@@ -118,6 +118,7 @@ async fn duplicate_ids_and_missing_defaults_are_rejected() -> R {
     write(root, "agents/two.toml", &agent("build"))?;
     let error = failure(root).await;
     assert!(error.contains("duplicate agent identity"), "{error}");
+    assert!(error.contains("agents/two.toml"), "{error}");
 
     let temp = tempfile::tempdir()?;
     let root = temp.path();

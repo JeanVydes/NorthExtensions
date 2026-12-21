@@ -137,11 +137,24 @@ pub enum AgentConfigError {
         path: String,
     },
     /// A bounded resource was exhausted.
-    LimitExceeded,
+    LimitExceeded {
+        /// Assigned-directory-relative file or directory.
+        path: String,
+    },
     /// Two definitions declare the same identity.
-    DuplicateAgent(AgentId),
+    DuplicateAgent {
+        /// Repeated identity.
+        id: AgentId,
+        /// Assigned-directory-relative file of the second declaration.
+        path: String,
+    },
     /// The configured default names no definition.
-    MissingDefault(AgentId),
+    MissingDefault {
+        /// Declared default identity.
+        id: AgentId,
+        /// Assigned-directory-relative configuration file.
+        path: String,
+    },
 }
 
 #[cfg(feature = "native")]
@@ -184,9 +197,15 @@ impl fmt::Display for AgentConfigError {
             Self::InvalidUtf8 { path } => {
                 write!(formatter, "agent configuration entry is not UTF-8: {path}")
             }
-            Self::LimitExceeded => formatter.write_str("agent configuration limit exceeded"),
-            Self::DuplicateAgent(id) => write!(formatter, "duplicate agent identity {id}"),
-            Self::MissingDefault(id) => write!(formatter, "default agent {id} is not defined"),
+            Self::LimitExceeded { path } => {
+                write!(formatter, "agent configuration limit exceeded at {path}")
+            }
+            Self::DuplicateAgent { id, path } => {
+                write!(formatter, "duplicate agent identity {id} at {path}")
+            }
+            Self::MissingDefault { id, path } => {
+                write!(formatter, "default agent {id} is not defined in {path}")
+            }
         }
     }
 }
@@ -217,9 +236,9 @@ impl fmt::Debug for AgentConfigError {
             Self::InvalidInstructionsPath { .. } => "InvalidInstructionsPath",
             Self::NonRegularFile { .. } => "NonRegularFile",
             Self::InvalidUtf8 { .. } => "InvalidUtf8",
-            Self::LimitExceeded => "LimitExceeded",
-            Self::DuplicateAgent(_) => "DuplicateAgent",
-            Self::MissingDefault(_) => "MissingDefault",
+            Self::LimitExceeded { .. } => "LimitExceeded",
+            Self::DuplicateAgent { .. } => "DuplicateAgent",
+            Self::MissingDefault { .. } => "MissingDefault",
         };
         formatter
             .debug_struct("AgentConfigError")

@@ -1,6 +1,6 @@
 //! TOML document decoding into one agent definition.
 
-use crate::config::files::{Budget, display_path, prompt_path, read_bounded};
+use crate::config::files::{Budget, display_path, prompt_path, read_bounded, sanitize};
 use crate::config::model::ModelDocument;
 use crate::config::tools::ToolsDocument;
 use crate::definition::AgentDefinition;
@@ -27,7 +27,10 @@ where
     });
     match decoded {
         Ok(value) => match unknown {
-            Some(field) => Err(AgentConfigError::UnknownField { path: file, field }),
+            Some(field) => Err(AgentConfigError::UnknownField {
+                path: file,
+                field: sanitize(&field),
+            }),
             None => Ok(value),
         },
         Err(error) => Err(invalid_document(&file, text, &error)),
