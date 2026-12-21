@@ -179,7 +179,7 @@ pub(super) fn prepare_repository(dir: &Path) -> R<(PathBuf, String)> {
     let text = read(&workspace)?;
     let updated = text.replace(
         "\"crates/north-tools\",",
-        "\"crates/north-tools\",\n    \"fixtures/consumers/example-agents-consumer-a\",\n    \"fixtures/consumers/example-agents-consumer-b\",\n    \"fixtures/consumers/example-tool-provider-a\",\n    \"fixtures/consumers/example-tool-provider-b\",\n    \"fixtures/consumers/example-standalone\",",
+        "\"crates/north-tools\",\n    \"fixtures/consumers/example-agents-consumer-a\",\n    \"fixtures/consumers/example-agents-consumer-b\",\n    \"fixtures/consumers/example-tool-provider-a\",\n    \"fixtures/consumers/example-tool-provider-b\",\n    \"fixtures/consumers/example-loop-consumer\",\n    \"fixtures/consumers/example-standalone\",",
     );
     if updated == text {
         return Err("workspace members were not updated".into());
@@ -204,6 +204,11 @@ fn options() -> R<SyncOptions> {
         .reserved_services
         .insert(north_extension_host::HostServiceDeclaration::new::<
             north_inference_api::InferenceContract,
+        >()?);
+    options
+        .reserved_services
+        .insert(north_extension_host::HostServiceDeclaration::new::<
+            north_operation_api::OperationContract,
         >()?);
     Ok(options)
 }

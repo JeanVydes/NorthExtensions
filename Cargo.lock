@@ -678,6 +678,7 @@ dependencies = [
  "north-extension-api",
  "north-extension-host",
  "north-inference-api",
+ "north-operation-api",
  "north-selection",
  "north-tools",
  "serde",
