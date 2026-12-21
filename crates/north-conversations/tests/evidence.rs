@@ -21,7 +21,9 @@ fn evidence_survives_fork_revert_and_source_deletion() -> Check {
     let item = north_conversations::ItemId::generate();
     let call = CallId::new();
     let evidence = MessageEvidence {
-        continuity: Some(ContinuityProof::from_tag([7; 32])),
+        continuity: Some(serde_json::from_slice::<ContinuityProof>(
+            &serde_json::to_vec(&[7_u8; 32])?,
+        )?),
         disclosures: ToolDisclosures::try_from(vec![ToolDisclosure {
             call,
             tool: Some(ToolId {

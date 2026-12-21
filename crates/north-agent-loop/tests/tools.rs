@@ -161,6 +161,9 @@ async fn duplicate_call_identifiers_never_execute_twice() -> R {
     assert!(result.contains("DuplicateToolCall"), "{result}");
     let calls = tools::calls(&fixture.root, "example.tool-provider-a")?;
     assert_eq!(calls, Vec::<String>::new());
+    let history = fixture.history()?;
+    let assistant = history.last().ok_or("missing completed native result")?;
+    assert_eq!(assistant.tool_calls().len(), 2);
     fixture.stop().await?;
     Ok(())
 }

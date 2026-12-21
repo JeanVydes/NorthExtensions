@@ -126,7 +126,7 @@ async fn execute(
             .as_ref()
             .map(|origin| origin.finish_reason.clone())
             .ok_or(LoopError::InvalidModelResponse)?;
-        let calls = tools::calls(&assistant)?;
+        let calls = tools::calls(&assistant);
         let evidence = north_conversations::MessageEvidence {
             continuity: continuity.as_ref().ok().and_then(Clone::clone),
             ..Default::default()
@@ -135,6 +135,7 @@ async fn execute(
             history::commit_assistant(storage, state, assistant, evidence, wait).await?;
         continuity.map_err(LoopError::ContinuityEvidence)?;
         state.last_assistant = Some(reference);
+        let calls = calls?;
         let decision = classify(&finish, calls.is_empty())?;
         match decision {
             Decision::Terminal(termination) => return Ok(settlement::settle(state, termination)),
