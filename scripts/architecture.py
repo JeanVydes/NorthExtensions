@@ -6,8 +6,8 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 NEUTRAL = {"norte-core", "norte-types", "norte-macros", "norte-tools"}
-NORTE_REV = "e9a9aebf177cfa7b9b7362bec2ae09851ef3a54d"
-NORTH_REV = "f3958bfff3e15d410bab7a50ecbc27794f5bc8f6"
+NORTE_REV = "c9ce7b4c64aa18d62ddfce439d55dd9ae3f17f82"
+NORTH_REV = "5916a4512ba94182def2c7f8280469968de3e3e0"
 RAEP_REV = "5c42b87a85cf28968bc4d3cbe611d9690a373d70"
 
 
@@ -93,6 +93,14 @@ def production(info):
         raise SystemExit(
             "Exactly one Agent Loop package is allowed: " + ", ".join(loop_packages)
         )
+    filesystem = by_name["north-filesystem"]
+    required = {"north-tools", "north-extension-api", "norte-core", "norte-tools"}
+    direct = set(normal_edges(filesystem))
+    if not required <= direct or direct - required - {"async-trait", "serde", "toml"}:
+        raise SystemExit("north-filesystem: unexpected production dependencies")
+    for owner in ("north-agent-loop", "north-agents", "north-conversations", "north-tools"):
+        if "north-filesystem" in normal_edges(by_name[owner]):
+            raise SystemExit(f"{owner} must discover providers through contracts")
     loop = by_name["north-agent-loop"]
     loop_normal = normal_edges(loop)
     loop_forbidden = {

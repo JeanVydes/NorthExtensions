@@ -22,12 +22,12 @@ pub(super) struct ProviderMessage {
 
 pub(super) struct Witness {
     child: Child,
-    address: SocketAddr,
+    pub(super) address: SocketAddr,
     log: PathBuf,
 }
 
 impl Witness {
-    fn start(dir: &Path) -> R<Self> {
+    pub(super) fn start(dir: &Path) -> R<Self> {
         let log = dir.join("requests.jsonl");
         let mut child = Command::new("python3")
             .args(["-u", "-c", include_str!("witness.py")])
@@ -85,7 +85,7 @@ fn install_providers(path: &Path, repo: &Path, rev: &str) -> R {
     Ok(())
 }
 
-fn provider_config(path: &Path, registry: &Path, witness: SocketAddr) -> R {
+pub(super) fn provider_config(path: &Path, registry: &Path, witness: SocketAddr) -> R {
     append(
         path,
         &format!(

@@ -10,6 +10,8 @@ runtime supervisor. The production workspace does not choose providers,
 endpoints, wires, or credentials. This repository does not add a plugin
 loader, ABI, package distribution, or built-in agent loop to North.
 
+[Filesystem](docs/filesystem.md) contributes native Norte Read, Write, Edit and Search under host OS permissions without sandbox isolation.
+
 See [architecture](ARCHITECTURE.md) and [contributing](CONTRIBUTING.md). Neither a synthetic test nor a CI run establishes live provider success; live evidence belongs to the exact tested revision.
 
 The workspace also provides [Conversations](docs/conversations.md): independent,

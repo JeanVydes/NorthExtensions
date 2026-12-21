@@ -24,6 +24,11 @@ impl Extension for LoopConsumer {
         &mut self,
         context: &mut ExtensionContext<'_>,
     ) -> Result<(), ExtensionError> {
+        let providers = context.require_all_with_origin::<north_tools::ToolProviderContract>()?;
+        let installed = providers.iter().any(|p| p.provider.as_str() == "north.filesystem");
+        std::fs::write(context.directory().root().join("filesystem.txt"),
+            if installed { "installed" } else { "absent" })
+            .map_err(|_| ExtensionError::message("provider marker write failed"))?;
         let service = context.require::<AgentLoopContract>()?;
         let conversations = context.require::<ConversationsContract>()?;
         let conversation = ConversationId::generate();

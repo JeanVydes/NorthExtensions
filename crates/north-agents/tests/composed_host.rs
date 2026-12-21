@@ -8,6 +8,8 @@
 mod config;
 #[path = "composed/daemon.rs"]
 mod daemon;
+#[path = "composed/filesystem.rs"]
+mod filesystem;
 #[path = "composed/fixtures.rs"]
 mod fixtures;
 #[path = "composed/icr.rs"]
@@ -176,8 +178,8 @@ fn composed_agents_registry_and_consumer_resolution() -> R {
     Ok(())
 }
 
-#[test]
-fn composed_loop_service_reaches_an_independent_consumer() -> R {
+#[tokio::test]
+async fn composed_loop_service_reaches_an_independent_consumer() -> R {
     let (_tmp, dir) = private_tempdir()?;
     let (repo, rev) = prepare_repository(&dir)?;
     let config_path = dir.join("north.toml");
@@ -196,5 +198,7 @@ fn composed_loop_service_reaches_an_independent_consumer() -> R {
     run_once(&artifact, &config_path)?;
     let marker = read_at(&plugin_dir(&instance, "example.loop-consumer")?.join("marker.txt"))?;
     assert_eq!(marker, "loop=cancelled\n");
-    Ok(())
+    let probe = plugin_dir(&instance, "example.loop-consumer")?.join("filesystem.txt");
+    assert_eq!(read_at(&probe)?, "absent");
+    filesystem::enable_and_run(&dir, &repo, &rev, &instance, &config_path).await
 }

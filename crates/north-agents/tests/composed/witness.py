@@ -1,6 +1,7 @@
 """Local OpenAI chat SSE witness for the composed loop test."""
 import json
 import sys
+from pathlib import Path
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 log = sys.argv[1]
@@ -18,7 +19,20 @@ class Handler(BaseHTTPRequestHandler):
         count += 1
         with open(log, "a", encoding="utf-8") as output:
             output.write(json.dumps(request) + "\n")
-        if count == 1:
+        workspace = Path(log).parent / "workspace"
+        if workspace.is_dir() and count <= 4:
+            path = str(workspace / "state.txt")
+            steps = (
+                ("write", dict(path=path, content="phase alpha\n")),
+                ("read", dict(path=path)),
+                ("edit", dict(path=path, edits=[dict(old="alpha", new="beta")])),
+                ("search", dict(content="phase beta")),
+            )
+            name, arguments = steps[count - 1]
+            delta = {"tool_calls": [{"index": 0, "id": f"call_{name}", "type": "function",
+                                     "function": {"name": name, "arguments": json.dumps(arguments)}}]}
+            finish = "tool_calls"
+        elif count == 1:
             delta = {"tool_calls": [{"index": 0, "id": "call_fixture", "type": "function",
                                      "function": {"name": "search", "arguments": '{"query":"needle"}'}}]}
             finish = "tool_calls"
