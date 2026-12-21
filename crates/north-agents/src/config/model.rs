@@ -29,16 +29,23 @@ pub(crate) struct NativeModelDocument {
 
 impl ModelDocument {
     /// Converts the DTO into the native selection without normalizing it.
-    pub(crate) fn into_selection(self) -> Result<ModelSelection, AgentConfigError> {
+    pub(crate) fn into_selection(self, file: &str) -> Result<ModelSelection, AgentConfigError> {
         match self {
             Self::Binding(document) => BindingAlias::new(document.binding)
                 .map(ModelSelection::Binding)
-                .map_err(|_| AgentConfigError::InvalidModel),
+                .map_err(|_| AgentConfigError::InvalidModel {
+                    path: file.to_owned(),
+                }),
             Self::Native(document) => {
-                let provider = ProviderId::new(document.provider)
-                    .map_err(|_| AgentConfigError::InvalidModel)?;
+                let provider = ProviderId::new(document.provider).map_err(|_| {
+                    AgentConfigError::InvalidModel {
+                        path: file.to_owned(),
+                    }
+                })?;
                 let model =
-                    ModelId::new(document.model).map_err(|_| AgentConfigError::InvalidModel)?;
+                    ModelId::new(document.model).map_err(|_| AgentConfigError::InvalidModel {
+                        path: file.to_owned(),
+                    })?;
                 Ok(ModelSelection::Model { provider, model })
             }
         }

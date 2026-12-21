@@ -59,43 +59,52 @@ struct AliasDocument {
     name: String,
 }
 
-fn extension(value: &str) -> Result<ExtensionId, AgentConfigError> {
-    ExtensionId::new(value.to_owned()).map_err(|_| AgentConfigError::InvalidToolSelection)
+fn extension(value: &str, file: &str) -> Result<ExtensionId, AgentConfigError> {
+    ExtensionId::new(value.to_owned()).map_err(|_| AgentConfigError::InvalidToolSelection {
+        path: file.to_owned(),
+    })
 }
 
-fn tool_name(value: &str) -> Result<ToolName, AgentConfigError> {
-    ToolName::new(value.to_owned()).map_err(|_| AgentConfigError::InvalidToolSelection)
+fn tool_name(value: &str, file: &str) -> Result<ToolName, AgentConfigError> {
+    ToolName::new(value.to_owned()).map_err(|_| AgentConfigError::InvalidToolSelection {
+        path: file.to_owned(),
+    })
 }
 
-fn tool_id(extension_name: &str, tool: &str) -> Result<ToolId, AgentConfigError> {
+fn tool_id(extension_name: &str, tool: &str, file: &str) -> Result<ToolId, AgentConfigError> {
     Ok(ToolId {
-        extension: extension(extension_name)?,
-        name: tool_name(tool)?,
+        extension: extension(extension_name, file)?,
+        name: tool_name(tool, file)?,
     })
 }
 
 impl SelectorDocument {
-    fn into_selector(self) -> Result<ToolSelector, AgentConfigError> {
+    fn into_selector(self, file: &str) -> Result<ToolSelector, AgentConfigError> {
         match self {
             Self::Exact(document) => Ok(ToolSelector::Tool(tool_id(
                 &document.extension,
                 &document.tool,
+                file,
             )?)),
             Self::Group(document) => Ok(ToolSelector::Group {
-                extension: extension(&document.extension)?,
-                group: ToolGroupId::new(document.group)
-                    .map_err(|_| AgentConfigError::InvalidToolSelection)?,
+                extension: extension(&document.extension, file)?,
+                group: ToolGroupId::new(document.group).map_err(|_| {
+                    AgentConfigError::InvalidToolSelection {
+                        path: file.to_owned(),
+                    }
+                })?,
             }),
-            Self::Extension(document) => {
-                Ok(ToolSelector::Extension(extension(&document.extension)?))
-            }
+            Self::Extension(document) => Ok(ToolSelector::Extension(extension(
+                &document.extension,
+                file,
+            )?)),
         }
     }
 }
 
 impl ToolsDocument {
     /// Converts the DTO into the native selection.
-    pub(crate) fn into_selection(self) -> Result<ToolSelection, AgentConfigError> {
+    pub(crate) fn into_selection(self, file: &str) -> Result<ToolSelection, AgentConfigError> {
         if self.include.len() > MAX_SELECTORS
             || self.exclude.len() > MAX_SELECTORS
             || self.aliases.len() > MAX_ALIASES
@@ -105,20 +114,20 @@ impl ToolsDocument {
         let include = self
             .include
             .into_iter()
-            .map(SelectorDocument::into_selector)
+            .map(|document| document.into_selector(file))
             .collect::<Result<Vec<_>, _>>()?;
         let exclude = self
             .exclude
             .into_iter()
-            .map(SelectorDocument::into_selector)
+            .map(|document| document.into_selector(file))
             .collect::<Result<Vec<_>, _>>()?;
         let aliases = self
             .aliases
             .into_iter()
             .map(|document| {
                 Ok(ToolAlias {
-                    tool: tool_id(&document.extension, &document.tool)?,
-                    exposed_name: tool_name(&document.name)?,
+                    tool: tool_id(&document.extension, &document.tool, file)?,
+                    exposed_name: tool_name(&document.name, file)?,
                 })
             })
             .collect::<Result<Vec<_>, AgentConfigError>>()?;

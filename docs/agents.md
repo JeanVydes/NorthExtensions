@@ -143,9 +143,9 @@ file = "prompts/build.md"
 ```
 
 Both fields together, an empty table or an unknown field is rejected. A file
-path must be relative, stay under `prompts/`, contain no `.` or `..`
-components, no symlinked component, and name a regular UTF-8 file within the
-size bound. Instructions are the effective text only: no variable expansion,
+path must be relative, name a file below an existing `prompts/` directory
+(`prompts` alone is not a file), contain no empty, `.` or `..` components, no
+symlinked component, and name a regular UTF-8 file within the size bound. Instructions are the effective text only: no variable expansion,
 path interpolation, environment substitution, shell execution, template,
 implicit concatenation or recursive inclusion. The exact bytes are preserved.
 
@@ -175,13 +175,51 @@ consulted: for Agents every installed binding is equivalent.
 
 ### Generation and reasoning
 
-`[generation]` deserializes directly into the SDK `GenerationParams`, and
-`[reasoning]` into `ReasoningRequest`:
+`[generation]` deserializes directly into the SDK `GenerationParams`. Every
+field the SDK exposes is available: `temperature`, `top_p`, `top_k`, `min_p`,
+`top_a`, `frequency_penalty`, `presence_penalty`, `repetition_penalty`,
+`logit_bias`, `max_output_tokens`, `stop_sequences`, `seed`, `output_schema`,
+`logprobs`, `tool_choice` and `disable_parallel_tool_use`.
+
+```toml
+[generation]
+temperature = 0.2
+top_p = 0.95
+top_k = 40
+max_output_tokens = 8192
+stop_sequences = ["END"]
+seed = 42
+logprobs = 5
+disable_parallel_tool_use = true
+
+[generation.logit_bias]
+"50256" = -100.0
+
+[generation.output_schema]
+type = "object"
+```
+
+Unset generation fields keep the SDK defaults; no temperature, output
+allowance or reasoning value is invented. Every unknown field, including a
+typo inside `[generation]`, invalidates the document.
+
+`[reasoning]` deserializes into the SDK `ReasoningRequest` under a strict
+boundary shape. Exactly one of these forms is valid:
+
+```toml
+[reasoning]
+mode = "automatic"
+```
+
+```toml
+[reasoning]
+mode = "disabled"
+```
 
 ```toml
 [reasoning]
 mode = "effort"
-value = "high"
+value = "high"   # minimal | low | medium | high | xhigh | max
 ```
 
 ```toml
@@ -190,11 +228,26 @@ mode = "budget"
 value = 8192
 ```
 
-No second sampling or reasoning type exists. Unset generation fields keep the
-SDK defaults; no temperature, output allowance or reasoning value is invented.
-Every unknown field, including a typo inside `[generation]`, invalidates the
-document. SDK capability checks happen during resolution, and an incompatible
-request is rejected rather than downgraded.
+A `value` on `automatic` or `disabled`, a budget field on `effort`, an effort
+field on `budget`, or any unknown field is rejected. No second reasoning enum
+exists and no effort is downgraded.
+
+`[generation.tool_choice]` uses the SDK representation:
+
+```toml
+[generation.tool_choice]
+mode = "auto"    # auto | none | required
+```
+
+```toml
+[generation.tool_choice]
+mode = "tool"
+tool = "bash"    # the visible name after aliases
+```
+
+A tool choice naming a tool that is not selected is rejected during
+resolution. SDK capability checks happen during resolution, and an
+incompatible request is rejected rather than downgraded.
 
 ### Tools
 
@@ -307,9 +360,16 @@ initialization. Configuration changes apply on restart; there is no hot
 reload, watcher or worker.
 
 Initial bounds: 64 KiB per `config.toml`, 64 KiB per definition, 256 KiB per
-prompt, 128 definitions, 256 examined `agents/` entries, 16 MiB aggregate reads,
-and 256 include selectors, 256 exclude selectors and 256 aliases per agent. Any
-invalid file aborts the whole load: no partial registry is published.
+prompt (the single `Instructions::MAX_BYTES` source), 128 definitions, 256
+examined `agents/` entries, 16 MiB aggregate reads, and 256 include selectors,
+256 exclude selectors and 256 aliases per agent. Each read is limited to the
+smaller of the file bound and the remaining aggregate budget, plus one byte
+only to detect an excess; an oversized file is never read in full. Any invalid
+file aborts the whole load: no partial registry is published.
+
+Failures name the assigned-directory-relative file, with line and column for
+TOML syntax errors. Control characters in paths are escaped. TOML contents,
+instructions, schemas and private values are never printed.
 
 Native extensions are trusted in-process Rust code. The path checks are not a
 sandbox against a concurrent local attacker with access to the same tree.

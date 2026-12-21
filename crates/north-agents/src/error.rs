@@ -7,8 +7,6 @@
 #[cfg(feature = "native")]
 use crate::identity::AgentId;
 use std::fmt;
-#[cfg(feature = "native")]
-use std::path::PathBuf;
 use thiserror::Error;
 
 /// An agent identity, name, description or instruction value was rejected.
@@ -71,74 +69,138 @@ impl fmt::Debug for AgentResolutionError {
 
 /// Agent configuration could not be loaded into a complete registry.
 ///
-/// No variant prints or debugs the offending document, prompt, schema or
-/// arbitrary user value.
+/// Paths are relative to the assigned extension directory and control
+/// characters are escaped. No variant prints or debugs the offending
+/// document, prompt, schema or arbitrary user value.
 #[cfg(feature = "native")]
-#[derive(Error)]
 pub enum AgentConfigError {
     /// A configuration or prompt file could not be read.
-    #[error("agent configuration I/O failed")]
     Io {
-        /// File involved.
-        path: PathBuf,
+        /// Assigned-directory-relative file.
+        path: String,
         /// Original I/O failure.
-        #[source]
         source: std::io::Error,
     },
     /// A TOML document is syntactically invalid or violates its DTO.
-    #[error("invalid agent configuration document")]
     InvalidDocument {
-        /// File involved.
-        path: PathBuf,
+        /// Assigned-directory-relative file.
+        path: String,
         /// One-based line, when the parser reported a span.
         line: Option<usize>,
         /// One-based column, when the parser reported a span.
         column: Option<usize>,
     },
     /// A TOML document carries a field no contract consumes.
-    #[error("unknown agent configuration field")]
     UnknownField {
-        /// File involved.
-        path: PathBuf,
+        /// Assigned-directory-relative file.
+        path: String,
         /// Dotted field path as reported by the deserializer.
         field: String,
     },
     /// A validated agent value was rejected.
-    #[error(transparent)]
-    InvalidValue(#[from] InvalidAgentValue),
+    InvalidValue {
+        /// Assigned-directory-relative file.
+        path: String,
+        /// Original validation category.
+        source: InvalidAgentValue,
+    },
     /// A model identity or binding alias was rejected.
-    #[error("invalid agent model identity")]
-    InvalidModel,
+    InvalidModel {
+        /// Assigned-directory-relative file.
+        path: String,
+    },
     /// A tool selector or alias was rejected.
-    #[error("invalid agent tool selection")]
-    InvalidToolSelection,
+    InvalidToolSelection {
+        /// Assigned-directory-relative file.
+        path: String,
+    },
     /// Generation parameters failed their own validation.
-    #[error("invalid agent generation parameters")]
-    InvalidGeneration(#[source] norte_core::Error),
-    /// The instruction source path escapes the prompts tree or is absolute.
-    #[error("invalid agent instructions path")]
-    InvalidInstructionsPath,
+    InvalidGeneration {
+        /// Assigned-directory-relative file.
+        path: String,
+        /// Original SDK failure.
+        source: norte_core::Error,
+    },
+    /// The instruction source path is absolute or escapes `prompts/`.
+    InvalidInstructionsPath {
+        /// Sanitized configured path.
+        path: String,
+    },
     /// A configured file is not a regular file.
-    #[error("agent configuration entry is not a regular file")]
     NonRegularFile {
-        /// Entry involved.
-        path: PathBuf,
+        /// Assigned-directory-relative entry.
+        path: String,
     },
     /// A configured file is not valid UTF-8.
-    #[error("agent configuration entry is not UTF-8")]
     InvalidUtf8 {
-        /// Entry involved.
-        path: PathBuf,
+        /// Assigned-directory-relative entry.
+        path: String,
     },
     /// A bounded resource was exhausted.
-    #[error("agent configuration limit exceeded")]
     LimitExceeded,
     /// Two definitions declare the same identity.
-    #[error("duplicate agent identity {0}")]
     DuplicateAgent(AgentId),
     /// The configured default names no definition.
-    #[error("default agent {0} is not defined")]
     MissingDefault(AgentId),
+}
+
+#[cfg(feature = "native")]
+impl fmt::Display for AgentConfigError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io { path, .. } => write!(formatter, "agent configuration I/O failed at {path}"),
+            Self::InvalidDocument { path, line, column } => {
+                write!(formatter, "invalid agent configuration document at {path}")?;
+                match (line, column) {
+                    (Some(line), Some(column)) => write!(formatter, ":{line}:{column}"),
+                    _ => Ok(()),
+                }
+            }
+            Self::UnknownField { path, field } => {
+                write!(
+                    formatter,
+                    "unknown agent configuration field {field} at {path}"
+                )
+            }
+            Self::InvalidValue { path, source } => write!(formatter, "{source} at {path}"),
+            Self::InvalidModel { path } => {
+                write!(formatter, "invalid agent model identity at {path}")
+            }
+            Self::InvalidToolSelection { path } => {
+                write!(formatter, "invalid agent tool selection at {path}")
+            }
+            Self::InvalidGeneration { path, .. } => {
+                write!(formatter, "invalid agent generation parameters at {path}")
+            }
+            Self::InvalidInstructionsPath { path } => {
+                write!(formatter, "invalid agent instructions path at {path}")
+            }
+            Self::NonRegularFile { path } => {
+                write!(
+                    formatter,
+                    "agent configuration entry is not a regular file: {path}"
+                )
+            }
+            Self::InvalidUtf8 { path } => {
+                write!(formatter, "agent configuration entry is not UTF-8: {path}")
+            }
+            Self::LimitExceeded => formatter.write_str("agent configuration limit exceeded"),
+            Self::DuplicateAgent(id) => write!(formatter, "duplicate agent identity {id}"),
+            Self::MissingDefault(id) => write!(formatter, "default agent {id} is not defined"),
+        }
+    }
+}
+
+#[cfg(feature = "native")]
+impl std::error::Error for AgentConfigError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Io { source, .. } => Some(source),
+            Self::InvalidValue { source, .. } => Some(source),
+            Self::InvalidGeneration { source, .. } => Some(source),
+            _ => None,
+        }
+    }
 }
 
 #[cfg(feature = "native")]
@@ -148,11 +210,11 @@ impl fmt::Debug for AgentConfigError {
             Self::Io { .. } => "Io",
             Self::InvalidDocument { .. } => "InvalidDocument",
             Self::UnknownField { .. } => "UnknownField",
-            Self::InvalidValue(_) => "InvalidValue",
-            Self::InvalidModel => "InvalidModel",
-            Self::InvalidToolSelection => "InvalidToolSelection",
-            Self::InvalidGeneration(_) => "InvalidGeneration",
-            Self::InvalidInstructionsPath => "InvalidInstructionsPath",
+            Self::InvalidValue { .. } => "InvalidValue",
+            Self::InvalidModel { .. } => "InvalidModel",
+            Self::InvalidToolSelection { .. } => "InvalidToolSelection",
+            Self::InvalidGeneration { .. } => "InvalidGeneration",
+            Self::InvalidInstructionsPath { .. } => "InvalidInstructionsPath",
             Self::NonRegularFile { .. } => "NonRegularFile",
             Self::InvalidUtf8 { .. } => "InvalidUtf8",
             Self::LimitExceeded => "LimitExceeded",

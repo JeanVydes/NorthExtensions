@@ -11,7 +11,9 @@ use crate::identity::AgentId;
 use crate::registry::AgentRegistry;
 use crate::registry::catalog::Catalog;
 use decode::{AgentDocument, decode_toml};
-use files::{Budget, CONFIG_BYTES, DEFINITION_BYTES, MAX_ENTRIES, READ_BUDGET, read_bounded};
+use files::{
+    Budget, CONFIG_BYTES, DEFINITION_BYTES, MAX_ENTRIES, READ_BUDGET, display_path, read_bounded,
+};
 use serde::Deserialize;
 use std::path::Path;
 use std::sync::Arc;
@@ -47,18 +49,28 @@ fn load_default(
     let metadata = match std::fs::symlink_metadata(&path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(source) => return Err(AgentConfigError::Io { path, source }),
+        Err(source) => {
+            return Err(AgentConfigError::Io {
+                path: display_path(directory, &path),
+                source,
+            });
+        }
     };
     if metadata.file_type().is_symlink() || !metadata.is_file() {
-        return Err(AgentConfigError::NonRegularFile { path });
+        return Err(AgentConfigError::NonRegularFile {
+            path: display_path(directory, &path),
+        });
     }
-    let text = read_bounded(&path, CONFIG_BYTES, budget)?;
-    let config: PluginConfig = decode_toml(&path, &text)?;
+    let text = read_bounded(directory, &path, CONFIG_BYTES, budget)?;
+    let config: PluginConfig = decode_toml(directory, &path, &text)?;
     config
         .default
         .map(AgentId::new)
         .transpose()
-        .map_err(AgentConfigError::from)
+        .map_err(|source| AgentConfigError::InvalidValue {
+            path: display_path(directory, &path),
+            source,
+        })
 }
 
 fn load_definitions(
@@ -71,22 +83,24 @@ fn load_definitions(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(source) => {
             return Err(AgentConfigError::Io {
-                path: agents,
+                path: display_path(directory, &agents),
                 source,
             });
         }
     };
     if metadata.file_type().is_symlink() || !metadata.is_dir() {
-        return Err(AgentConfigError::NonRegularFile { path: agents });
+        return Err(AgentConfigError::NonRegularFile {
+            path: display_path(directory, &agents),
+        });
     }
 
     let mut names = Vec::new();
     for entry in std::fs::read_dir(&agents).map_err(|source| AgentConfigError::Io {
-        path: agents.clone(),
+        path: display_path(directory, &agents),
         source,
     })? {
         let entry = entry.map_err(|source| AgentConfigError::Io {
-            path: agents.clone(),
+            path: display_path(directory, &agents),
             source,
         })?;
         if names.len() >= MAX_ENTRIES {
@@ -103,18 +117,22 @@ fn load_definitions(
             continue;
         }
         let metadata = std::fs::symlink_metadata(&path).map_err(|source| AgentConfigError::Io {
-            path: path.clone(),
+            path: display_path(directory, &path),
             source,
         })?;
         if metadata.file_type().is_symlink() || !metadata.is_file() {
-            return Err(AgentConfigError::NonRegularFile { path });
+            return Err(AgentConfigError::NonRegularFile {
+                path: display_path(directory, &path),
+            });
         }
         if definitions.len() >= MAX_DEFINITIONS {
             return Err(AgentConfigError::LimitExceeded);
         }
-        let text = read_bounded(&path, DEFINITION_BYTES, budget)?;
-        let document: AgentDocument = decode_toml(&path, &text)?;
-        definitions.push(Arc::new(document.into_definition(directory, budget)?));
+        let text = read_bounded(directory, &path, DEFINITION_BYTES, budget)?;
+        let document: AgentDocument = decode_toml(directory, &path, &text)?;
+        definitions.push(Arc::new(
+            document.into_definition(directory, &path, budget)?,
+        ));
     }
     Ok(definitions)
 }

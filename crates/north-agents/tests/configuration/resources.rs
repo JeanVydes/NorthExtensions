@@ -104,3 +104,106 @@ async fn failures_publish_nothing() -> R {
     assert_eq!(bridge.published(), 0, "no partial registry is published");
     Ok(())
 }
+
+#[tokio::test]
+async fn prompt_paths_require_a_file_below_prompts() -> R {
+    for path in ["prompts", "prompts/", "prompts/./a.md"] {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        write(
+            root,
+            "agents/build.toml",
+            &format!("id = \"build\"\nname = \"Build\"\n[instructions]\nfile = \"{path}\"\n"),
+        )?;
+        let error = failure(root).await;
+        assert!(
+            error.contains("invalid agent instructions path"),
+            "{path}: {error}"
+        );
+    }
+
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    write(root, "prompts", "not a directory")?;
+    write(
+        root,
+        "agents/build.toml",
+        "id = \"build\"\nname = \"Build\"\n[instructions]\nfile = \"prompts/a.md\"\n",
+    )?;
+    let error = failure(root).await;
+    assert!(error.contains("not a regular file"), "{error}");
+
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    write(
+        root,
+        "agents/build.toml",
+        "id = \"build\"\nname = \"Build\"\n[instructions]\nfile = \"prompts/a.md\"\n",
+    )?;
+    let error = failure(root).await;
+    assert!(error.contains("I/O failed"), "{error}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn aggregate_read_budget_is_enforced() -> R {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let prompt = "a".repeat(256 * 1024);
+    write(root, "prompts/shared.md", &prompt)?;
+    for index in 0..65 {
+        write(
+            root,
+            &format!("agents/agent-{index}.toml"),
+            &format!(
+                "id = \"agent-{index}\"\nname = \"Agent\"\n[instructions]\nfile = \"prompts/shared.md\"\n"
+            ),
+        )?;
+    }
+    let error = failure(root).await;
+    assert!(error.contains("limit exceeded"), "{error}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn diagnostics_identify_the_defective_file_without_private_content() -> R {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    write(root, "agents/alpha.toml", &agent("alpha"))?;
+    write(
+        root,
+        "agents/middle.toml",
+        "id = \"Not Valid\"\nname = \"Middle\"\n[instructions]\ntext = \"PRIVATE MIDDLE INSTRUCTION\"\n",
+    )?;
+    write(root, "agents/zeta.toml", &agent("zeta"))?;
+    let error = failure(root).await;
+    assert!(error.contains("agents/middle.toml"), "{error}");
+    assert!(!error.contains("agents/alpha.toml"), "{error}");
+    assert!(!error.contains("agents/zeta.toml"), "{error}");
+    assert!(!error.contains("PRIVATE MIDDLE INSTRUCTION"), "{error}");
+    assert!(!error.contains("Not Valid"), "{error}");
+    let absolute = root.to_str().ok_or("root path")?;
+    assert!(!error.contains(absolute), "{error}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn syntax_diagnostics_report_line_and_column() -> R {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    write(root, "agents/broken.toml", "id = \"build\"\nname = \n")?;
+    let error = failure(root).await;
+    assert!(error.contains("agents/broken.toml:2:"), "{error}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn diagnostics_escape_control_characters_in_paths() -> R {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    write(root, "agents/bad\nname.toml", "id = \n")?;
+    let error = failure(root).await;
+    assert!(error.contains("bad\\nname.toml"), "{error}");
+    assert_eq!(error.lines().count(), 1, "{error}");
+    Ok(())
+}
