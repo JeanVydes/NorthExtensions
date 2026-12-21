@@ -18,6 +18,12 @@ fork/revert, corruption isolation, and a native extension package that
 publishes the storage contract to other extensions. It executes no agents or
 inferences.
 
+The workspace also provides [Agents](docs/agents.md): declarative agent
+definitions loaded from the directory North assigns to the extension, a typed
+registry contract, and consumer-scoped resolution against each consumer's own
+authorized model catalog and tool snapshot. It performs no inference and
+executes no tool.
+
 See the [first live evidence and reproduction](docs/first-vertical.md).
 
 The same loop also supports an opt-in Linux profile for [bounded local

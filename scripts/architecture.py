@@ -34,6 +34,8 @@ def verify(info, identities, fixture):
                 "north-runtime": NORTH_REV,
                 "north-store-memory": NORTH_REV,
                 "north-extension-api": NORTH_REV,
+                "north-inference-api": NORTH_REV,
+                "north-selection": NORTH_REV,
             }.get(name)
             if expected and not str(package["source"]).startswith(
                 f"git+https://github.com/JeanVydes/North?rev={expected}"
@@ -183,6 +185,66 @@ def production(info):
         if edge["kind"] is None
     }:
         raise SystemExit("north-conversations must not depend on north-tools")
+    # Agents: one package owning definitions, the registry contract and
+    # consumer-scoped resolution. It consumes only public contracts and never
+    # the runtime, daemon, extension host, stores, ICR, RAEP or HTTP clients.
+    agent_packages = sorted(name for name in by_name if name.startswith("north-agents"))
+    if agent_packages != ["north-agents"]:
+        raise SystemExit(
+            "Exactly one Agents package is allowed: " + ", ".join(agent_packages)
+        )
+    agents = by_name["north-agents"]
+    agent_normal = {
+        edge["name"]
+        for edge in agents["dependencies"]
+        if edge["kind"] is None or edge["kind"] == "build"
+    }
+    agent_dev = {
+        edge["name"] for edge in agents["dependencies"] if edge["kind"] == "dev"
+    }
+    hard_forbidden = {
+        "north-runtime", "north-daemon", "north-extension-host", "north-agent-host",
+        "north-agent-loop", "north-conversations", "icr", "reqwest", "ureq", "curl",
+    }
+    def offending(names):
+        return {
+            name for name in names
+            if name in hard_forbidden
+            or name.startswith(("north-store-", "raep-"))
+            or (name.split("-")[0] == "norte" and name not in NEUTRAL)
+        }
+    if offending(agent_normal):
+        raise SystemExit(
+            "north-agents: forbidden production dependencies: "
+            + ", ".join(sorted(offending(agent_normal)))
+        )
+    if offending(agent_dev) - {"north-extension-host"}:
+        raise SystemExit(
+            "north-agents: forbidden dev dependencies: "
+            + ", ".join(sorted(offending(agent_dev) - {"north-extension-host"}))
+        )
+    if not {"norte-core", "north-extension-api", "north-inference-api"} <= agent_normal:
+        raise SystemExit(
+            "north-agents: missing Norte, extension or inference API contract"
+        )
+    features = agents.get("features", {})
+    if features.get("default") != ["native"]:
+        raise SystemExit("north-agents: default feature must be native")
+    native = set(features.get("native", []))
+    for dependency in ("async-trait", "serde", "serde_ignored", "tokio", "toml"):
+        if f"dep:{dependency}" not in native:
+            raise SystemExit(f"north-agents: native must enable {dependency}")
+    contract_agents = next(
+        pkg for pkg in contract_packages.values() if pkg["name"] == "north-agents"
+    )
+    for edge in contract_nodes[contract_agents["id"]]["deps"]:
+        if not any(kind["kind"] is None for kind in edge["dep_kinds"]):
+            continue
+        name = contract_packages[edge["pkg"]]["name"]
+        if name in {"serde", "serde_ignored", "toml", "tokio", "async-trait"}:
+            raise SystemExit(
+                f"north-agents contract-only pulled native dependency: {name}"
+            )
 
 if __name__ == "__main__":
     identities = {}
@@ -206,3 +268,6 @@ if __name__ == "__main__":
     for path in sorted([*(ROOT / "crates").rglob("*.rs"), *(FIXTURE / "src").rglob("*.rs")]):
         if "target" not in path.relative_to(ROOT).parts and len(path.read_bytes().splitlines()) > 300:
             raise SystemExit(f"{path}: source limit is 300 lines")
+    for path in (ROOT / "crates" / "north-agents" / "src").rglob("*.rs"):
+        if b"#[cfg(test)]" in path.read_bytes():
+            raise SystemExit(f"{path}: tests must live under tests/")
