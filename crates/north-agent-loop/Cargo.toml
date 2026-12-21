@@ -42,7 +42,7 @@ uuid = { workspace = true, optional = true }
 
 [dev-dependencies]
 north-conversations = { path = "../north-conversations", version = "=0.1.0", features = ["jsonl"] }
-north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "31842c6d808f52f204bbf9c31b22fa60358b65ac", version = "=0.1.0" }
+north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "d43467d5de369baf79ba92247aab130fc06f7863", version = "=0.1.0" }
 north-inference-api = { workspace = true }
 north-operation-api = { workspace = true }
 north-runtime = { workspace = true }

@@ -14,11 +14,11 @@ rust-version = "1.94"
 publish = false
 
 [workspace.dependencies]
-north-runtime = { git = "https://github.com/JeanVydes/North", rev = "31842c6d808f52f204bbf9c31b22fa60358b65ac", version = "=0.1.0" }
-north-extension-api = { git = "https://github.com/JeanVydes/North", rev = "31842c6d808f52f204bbf9c31b22fa60358b65ac", version = "=0.1.0" }
-north-inference-api = { git = "https://github.com/JeanVydes/North", rev = "31842c6d808f52f204bbf9c31b22fa60358b65ac", version = "=0.1.0" }
-north-operation-api = { git = "https://github.com/JeanVydes/North", rev = "31842c6d808f52f204bbf9c31b22fa60358b65ac", version = "=0.1.0" }
-north-selection = { git = "https://github.com/JeanVydes/North", rev = "31842c6d808f52f204bbf9c31b22fa60358b65ac", version = "=0.1.0" }
+north-runtime = { git = "https://github.com/JeanVydes/North", rev = "d43467d5de369baf79ba92247aab130fc06f7863", version = "=0.1.0" }
+north-extension-api = { git = "https://github.com/JeanVydes/North", rev = "d43467d5de369baf79ba92247aab130fc06f7863", version = "=0.1.0" }
+north-inference-api = { git = "https://github.com/JeanVydes/North", rev = "d43467d5de369baf79ba92247aab130fc06f7863", version = "=0.1.0" }
+north-operation-api = { git = "https://github.com/JeanVydes/North", rev = "d43467d5de369baf79ba92247aab130fc06f7863", version = "=0.1.0" }
+north-selection = { git = "https://github.com/JeanVydes/North", rev = "d43467d5de369baf79ba92247aab130fc06f7863", version = "=0.1.0" }
 norte-core = { git = "https://github.com/JeanVydes/Norte", rev = "e9a9aebf177cfa7b9b7362bec2ae09851ef3a54d", version = "=0.1.0", default-features = false }
 async-trait = "0.1"
 schemars = "1.1"
