@@ -5,7 +5,8 @@
 //! without its committed result when the process can still commit it.
 
 use super::RunState;
-use super::history::commit_message;
+use super::history::commit_message_with;
+use super::tool_authority;
 use crate::LoopError;
 use crate::disclosure;
 use crate::persistence::Storage;
@@ -46,13 +47,15 @@ pub(super) async fn execute(
     let base = ToolContext::new().with_cancellation(context.cancellation.clone());
     for call in calls {
         context.check()?;
+        let mut provenance = None;
+        let call_id = call.call_id;
         let result = match resolved.tools().identity(&call.name) {
             None => ToolResultPart::error(call.call_id, UNAVAILABLE),
             Some(_) if !resolved.tools().is_authorized(&call.name) => {
                 ToolResultPart::error(call.call_id, UNAVAILABLE)
             }
-            Some(_identity) => {
-                let call_id = call.call_id;
+            Some(identity) => {
+                provenance = Some(identity.clone());
                 let tool_name = call.name;
                 let scoped = base.clone().with_call(call_id);
                 let mut executed =
@@ -94,7 +97,8 @@ pub(super) async fn execute(
             .tool_calls
             .checked_add(1)
             .ok_or(LoopError::RequestLimit)?;
-        commit_message(storage, state, Message::tool(vec![result]), wait).await?;
+        let evidence = tool_authority::evidence(call_id, provenance)?;
+        commit_message_with(storage, state, Message::tool(vec![result]), evidence, wait).await?;
     }
     Ok(())
 }

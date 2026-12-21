@@ -41,8 +41,10 @@ toml = { workspace = true, optional = true }
 uuid = { workspace = true, optional = true }
 
 [dev-dependencies]
+norte-tools = { git = "https://github.com/JeanVydes/Norte", rev = "e9a9aebf177cfa7b9b7362bec2ae09851ef3a54d", version = "=0.1.0" }
+rustix = { version = "=1.1.6", features = ["fs"] }
 north-conversations = { path = "../north-conversations", version = "=0.1.0", features = ["jsonl"] }
-north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "1f74fb465a21f5698d025d96beeb554e1b3eb9cd", version = "=0.1.0" }
+north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "d44382ddef70190ab1fbe6efd5483723ebb42e88", version = "=0.1.0" }
 north-inference-api = { workspace = true }
 north-operation-api = { workspace = true }
 north-runtime = { workspace = true }

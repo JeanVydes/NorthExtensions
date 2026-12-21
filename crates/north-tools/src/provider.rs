@@ -27,6 +27,12 @@ pub trait ToolProvider: Send + Sync {
     fn permits(&self, _name: &ToolName) -> bool {
         true
     }
+
+    /// Whether a previously produced result may enter a new provider request.
+    /// Providers with separate disclosure grants can override this check.
+    fn permits_disclosure(&self, name: &ToolName) -> bool {
+        self.permits(name)
+    }
 }
 
 /// Marker for the multi-provider tool contribution service.

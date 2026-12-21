@@ -5,11 +5,11 @@
 //! it closes the call with a fixed native error result.
 
 use super::RunState;
-use super::history::commit_message;
+use super::history::commit_message_with;
 use crate::LoopError;
 use crate::persistence::Storage;
 use norte_core::{CallId, Part, ToolResultPart};
-use north_conversations::Wait;
+use north_conversations::{MessageEvidence, ToolDisclosure, ToolDisclosures, Wait};
 use std::collections::BTreeSet;
 
 /// Fixed model-visible explanation of a repaired call.
@@ -55,6 +55,25 @@ pub(super) async fn repair(
     if repairs.is_empty() {
         return Ok(());
     }
-    commit_message(storage, state, norte_core::Message::tool(repairs), wait).await?;
+    let disclosures = repairs
+        .iter()
+        .map(|result| ToolDisclosure {
+            call: result.call_id,
+            tool: None,
+        })
+        .collect::<Vec<_>>();
+    let evidence = MessageEvidence {
+        continuity: None,
+        disclosures: ToolDisclosures::try_from(disclosures)
+            .map_err(|_| LoopError::InvalidHistory)?,
+    };
+    commit_message_with(
+        storage,
+        state,
+        norte_core::Message::tool(repairs),
+        evidence,
+        wait,
+    )
+    .await?;
     Ok(())
 }

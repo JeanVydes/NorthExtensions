@@ -43,6 +43,9 @@ pub enum LoopError {
     /// Tool output was not authorized for model disclosure.
     #[error("tool disclosure denied")]
     DisclosureDenied,
+    /// The completed inference could not produce continuity evidence.
+    #[error("continuity evidence unavailable")]
+    ContinuityEvidence(#[source] north_inference_api::EvidenceError),
     /// The configured history bound was exhausted.
     #[error("history limit exceeded")]
     HistoryLimit,
@@ -96,6 +99,7 @@ impl fmt::Debug for LoopError {
             Self::DuplicateToolCall => "DuplicateToolCall",
             Self::ToolUnavailable => "ToolUnavailable",
             Self::DisclosureDenied => "DisclosureDenied",
+            Self::ContinuityEvidence(_) => "ContinuityEvidence",
             Self::HistoryLimit => "HistoryLimit",
             Self::RequestLimit => "RequestLimit",
             Self::Capacity => "Capacity",

@@ -1,4 +1,5 @@
 //! Fault injection around the real published Conversations contract.
+use super::R;
 use norte_core::Role;
 use north_conversations::{
     AppendMessages, CommitReceipt, ConversationId, ConversationInfo, ConversationPage,
@@ -6,7 +7,7 @@ use north_conversations::{
     CreateConversation, ForkConversation, MessageEntry, MessagePage, MessageRef, ReadRequest,
     RenameConversation, RevertConversation, SegmentId, StoreError, TransitionConversation, Wait,
 };
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, mpsc};
 use tokio::sync::Notify;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -16,10 +17,46 @@ pub enum Fault {
     ToolResult,
 }
 
+/// Holds a committed tool result before the append returns to the loop.
+pub struct CommitBarrier {
+    /// The native result is durable.
+    pub committed: Notify,
+    release: mpsc::Sender<()>,
+    wait: Mutex<Option<mpsc::Receiver<()>>>,
+}
+
+impl CommitBarrier {
+    /// Creates a one-use commit barrier.
+    pub fn new() -> Self {
+        let (release, wait) = mpsc::channel();
+        Self {
+            committed: Notify::new(),
+            release,
+            wait: Mutex::new(Some(wait)),
+        }
+    }
+
+    /// Allows the loop to continue after the commit.
+    pub fn release(&self) -> R<()> {
+        self.release.send(())?;
+        Ok(())
+    }
+
+    fn hold(&self) -> Result<(), StoreError> {
+        let receiver = self.wait.lock().map_err(|_| StoreError::TimedOut)?.take();
+        if let Some(receiver) = receiver {
+            self.committed.notify_one();
+            receiver.recv().map_err(|_| StoreError::TimedOut)?;
+        }
+        Ok(())
+    }
+}
+
 pub struct Intercept {
     pub inner: Arc<dyn ConversationStore<Writer = ConversationWriter>>,
     pub fault: Fault,
     pub acquiring: Option<Arc<Notify>>,
+    pub committed: Option<Arc<CommitBarrier>>,
 }
 
 impl ConversationStore for Intercept {
@@ -87,6 +124,12 @@ impl ConversationStore for Intercept {
             return Err(StoreError::TimedOut);
         }
         let result = self.inner.append(writer, r, w);
+        if result.is_ok()
+            && role == Some(Role::Tool)
+            && let Some(barrier) = &self.committed
+        {
+            barrier.hold()?;
+        }
         if result.is_ok() && self.fault == Fault::ToolResult && role == Some(Role::Tool) {
             return Err(StoreError::OutcomeUnknown { operation });
         }

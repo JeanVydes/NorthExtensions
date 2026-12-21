@@ -38,6 +38,11 @@ impl Gate {
         self.revoked.store(true, Ordering::SeqCst);
     }
 
+    /// Restores the provider's grant without repeating its effect.
+    pub fn restore(&self) {
+        self.revoked.store(false, Ordering::SeqCst);
+    }
+
     /// Whether the grant has been revoked.
     pub fn revoked(&self) -> bool {
         self.revoked.load(Ordering::SeqCst)

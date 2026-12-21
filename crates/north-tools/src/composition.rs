@@ -132,6 +132,14 @@ impl ToolSnapshot {
             .collect()
     }
 
+    /// Rechecks disclosure against the original provider, independently of selection.
+    #[must_use]
+    pub fn permits_disclosure(&self, id: &ToolId) -> bool {
+        self.entries
+            .get(id)
+            .is_some_and(|entry| entry.provider.permits_disclosure(&id.name))
+    }
+
     /// One available tool by identity.
     #[must_use]
     pub fn find(&self, id: &ToolId) -> Option<AvailableTool> {

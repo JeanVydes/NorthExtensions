@@ -3,7 +3,6 @@ members = [
     "crates/north-agent-loop",
     "crates/north-agents",
     "crates/north-conversations",
-    "crates/north-confined-files",
     "crates/north-tools",
 ]
 resolver = "3"
@@ -15,11 +14,11 @@ rust-version = "1.94"
 publish = false
 
 [workspace.dependencies]
-north-runtime = { git = "https://github.com/JeanVydes/North", rev = "1f74fb465a21f5698d025d96beeb554e1b3eb9cd", version = "=0.1.0" }
-north-extension-api = { git = "https://github.com/JeanVydes/North", rev = "1f74fb465a21f5698d025d96beeb554e1b3eb9cd", version = "=0.1.0" }
-north-inference-api = { git = "https://github.com/JeanVydes/North", rev = "1f74fb465a21f5698d025d96beeb554e1b3eb9cd", version = "=0.1.0" }
-north-operation-api = { git = "https://github.com/JeanVydes/North", rev = "1f74fb465a21f5698d025d96beeb554e1b3eb9cd", version = "=0.1.0" }
-north-selection = { git = "https://github.com/JeanVydes/North", rev = "1f74fb465a21f5698d025d96beeb554e1b3eb9cd", version = "=0.1.0" }
+north-runtime = { git = "https://github.com/JeanVydes/North", rev = "d44382ddef70190ab1fbe6efd5483723ebb42e88", version = "=0.1.0" }
+north-extension-api = { git = "https://github.com/JeanVydes/North", rev = "d44382ddef70190ab1fbe6efd5483723ebb42e88", version = "=0.1.0" }
+north-inference-api = { git = "https://github.com/JeanVydes/North", rev = "d44382ddef70190ab1fbe6efd5483723ebb42e88", version = "=0.1.0" }
+north-operation-api = { git = "https://github.com/JeanVydes/North", rev = "d44382ddef70190ab1fbe6efd5483723ebb42e88", version = "=0.1.0" }
+north-selection = { git = "https://github.com/JeanVydes/North", rev = "d44382ddef70190ab1fbe6efd5483723ebb42e88", version = "=0.1.0" }
 norte-core = { git = "https://github.com/JeanVydes/Norte", rev = "e9a9aebf177cfa7b9b7362bec2ae09851ef3a54d", version = "=0.1.0", default-features = false }
 async-trait = "0.1"
 schemars = "1.1"

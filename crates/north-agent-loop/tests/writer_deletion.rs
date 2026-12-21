@@ -50,6 +50,7 @@ async fn deleting_a_conversation_while_the_run_waits_prevents_inference() -> R {
             inner: Arc::clone(&store),
             fault: Fault::None,
             acquiring: Some(Arc::clone(&acquiring)),
+            committed: None,
         })),
         conversations: false,
         responses: vec![inference::Response::Text("unexpected".to_owned())],

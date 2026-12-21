@@ -9,6 +9,7 @@ pub mod commit;
 #[cfg(feature = "jsonl")]
 pub mod config;
 pub mod error;
+pub mod evidence;
 #[cfg(feature = "jsonl")]
 pub mod extension;
 pub mod history;
@@ -26,6 +27,7 @@ pub use error::{
     BackendFailure, ConversationIssue, CorruptionReason, InvalidInput, MAX_NAME_BYTES,
     ResourceLimit, StorageOperation, StoreError,
 };
+pub use evidence::{MessageEvidence, ToolDisclosure, ToolDisclosures};
 pub use history::{
     ConversationInfo, ConversationListing, ConversationPage, ConversationQuery,
     ConversationSnapshot, ConversationVersion, MessageEntry, MessagePage, MessageRef, ReadRequest,

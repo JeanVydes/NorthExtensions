@@ -91,6 +91,7 @@ pub fn require(bridge: &mut Bridge, path: &Path) -> Check<Service> {
 
 pub fn message(text: &str) -> north_conversations::NewMessage {
     north_conversations::NewMessage {
+        evidence: north_conversations::MessageEvidence::default(),
         id: north_conversations::ItemId::generate(),
         message: norte_core::Message::user(text),
     }

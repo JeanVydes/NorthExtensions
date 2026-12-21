@@ -22,6 +22,20 @@ pub enum ConversationItem {
     Metadata(ConversationMetadata),
     /// A complete native message, preserved without transformation.
     Message(norte_core::Message),
+    /// A native message with associated evidence.
+    MessageWithEvidence(norte_core::Message, crate::MessageEvidence),
     /// Transaction boundary and integrity proof.
     Commit(Commit),
+}
+
+impl ConversationItem {
+    /// Preserves the legacy representation when no evidence is present.
+    #[must_use]
+    pub fn message(message: norte_core::Message, evidence: crate::MessageEvidence) -> Self {
+        if evidence.is_empty() {
+            Self::Message(message)
+        } else {
+            Self::MessageWithEvidence(message, evidence)
+        }
+    }
 }

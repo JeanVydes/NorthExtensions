@@ -272,8 +272,7 @@ The former `north-agent-host` crate and its Savant fixture were retired. Their
 responsibilities were distributed to their owners: agent definitions to
 `north-agents`, inference to `north-inference-api`, tool composition to
 `north-tools`, history to `north-conversations`, RAEP exposure to the generic
-host operation capability. The optional `north-confined-files` extension
-owns confined reads, as documented in [Confined file reads](confined-files.md).
+host operation capability. The [filesystem decision](confined-files.md) records the future extension boundary.
 The calculator remains test-only. Functional coverage lives in the extension
 integration tests under `crates/north-agent-loop/tests/`.
 

@@ -10,13 +10,14 @@ description = "Typed tool contribution, discovery, selection and composition con
 async-trait = { workspace = true }
 north-extension-api = { workspace = true }
 norte-core = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 
 [dev-dependencies]
 north-extension-api = { workspace = true }
-north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "1f74fb465a21f5698d025d96beeb554e1b3eb9cd", version = "=0.1.0" }
+north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "d44382ddef70190ab1fbe6efd5483723ebb42e88", version = "=0.1.0" }
 tempfile = { workspace = true }
 norte-core = { workspace = true }
 serde = { workspace = true, features = ["derive"] }

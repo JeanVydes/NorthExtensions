@@ -118,6 +118,7 @@ fn rich_message_round_trips_through_reopen() -> Check {
     let conversation = north_conversations::ConversationId::generate();
     let rich = rich_message()?;
     let rich_input = NewMessage {
+        evidence: north_conversations::MessageEvidence::default(),
         id: ItemId::generate(),
         message: rich.clone(),
     };
@@ -238,6 +239,7 @@ fn pending_tool_calls_survive_and_accept_consumer_error_results() -> Check {
             messages: vec![
                 user("do things"),
                 NewMessage {
+                    evidence: north_conversations::MessageEvidence::default(),
                     id: ItemId::generate(),
                     message: pending.clone(),
                 },
@@ -283,6 +285,7 @@ fn store_append_tool_results(
             operation_id: OperationId::generate(),
             expected: info_content,
             messages: vec![NewMessage {
+                evidence: north_conversations::MessageEvidence::default(),
                 id: ItemId::generate(),
                 message,
             }],

@@ -14,7 +14,7 @@ Test references use the integration test target followed by the test name.
 North references point to the pinned North revision. The composed loop E2E is
 `north-agents::composed_host::composed_loop_executes_through_raep_and_reopens_after_process_restart`.
 The filesystem test is
-`north-confined-files::confinement::confined_reads_pin_the_root_reject_aliases_and_revoke`.
+`north-agent-loop::confined_reads::confined_reads_pin_the_root_reject_aliases_and_revoke`.
 The North runtime settlement test is
 `cancellation_waits_for_the_behavior_to_settle`.
 
@@ -78,5 +78,23 @@ The North runtime settlement test is
 | C4-56 | Discover once per run | composition::aliases_preserve_provenance_and_discovery_occurs_once_per_run |
 | C4-57 | Execute through the complete composed stack | composed loop E2E |
 | C4-58 | Restart daemon and continue persisted conversation | composed loop E2E |
-| C4-59 | Restore operational and security guarantees | confined-files::confined_reads_pin_the_root_reject_aliases_and_revoke; North runtime settlement test |
+| C4-59 | Restore operational and security guarantees | confined_reads::confined_reads_pin_the_root_reject_aliases_and_revoke; North runtime settlement test |
 | C4-60 | Retire legacy host without losing guarantees | confined-files test; abandonment test; North operation audit; composed loop E2E |
+
+## Final corrective evidence
+
+The original numbering qualification above still applies. The corrective
+findings have their own identifiers and do not reconstruct missing wording.
+See [the corrective audit](c4-north-audit.md) for ownership, source paths,
+test names, North commits and limitations.
+
+| Finding | Verification |
+| --- | --- |
+| C4-L01–L03 | North continuity evidence tests, conversation evidence persistence test and composed daemon restart. |
+| C4-L04 | North registration and runtime settlement tests, plus the composed RAEP loop. |
+| C4-L05 | Deterministic disclosure barrier and existing pre-settlement revocation test. |
+| C4-L06 | Targeted Clippy, formatting and architecture checks. |
+| C4-L07 | Linux native Read confinement fixture and workspace dependency checks. |
+| C.4 regressions | Existing abandonment, concurrency, recovery, persistence fault, history and composed-host tests remain in the hosted gate. |
+| Dependency cohort | Architecture checks enforce a single identity for shared North, Norte and RAEP crates. |
+| Hosted CI and Git | Exact candidate heads and run links are recorded in the two PR descriptions. Integration requires Jean's authorization. |

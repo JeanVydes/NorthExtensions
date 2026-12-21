@@ -60,6 +60,7 @@ impl Setup {
                 inner: store,
                 fault: Fault::None,
                 acquiring: Some(Arc::clone(&acquiring)),
+                committed: None,
             })),
             conversations: false,
             responses: vec![

@@ -7,7 +7,7 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 NEUTRAL = {"norte-core", "norte-types", "norte-macros", "norte-tools"}
 NORTE_REV = "e9a9aebf177cfa7b9b7362bec2ae09851ef3a54d"
-NORTH_REV = "1f74fb465a21f5698d025d96beeb554e1b3eb9cd"
+NORTH_REV = "d44382ddef70190ab1fbe6efd5483723ebb42e88"
 RAEP_REV = "5c42b87a85cf28968bc4d3cbe611d9690a373d70"
 
 
@@ -31,19 +31,24 @@ def verify(info, identities):
             expected = {
                 "north-runtime": NORTH_REV,
                 "north-extension-api": NORTH_REV,
+                "north-extension-host": NORTH_REV,
                 "north-inference-api": NORTH_REV,
                 "north-operation-api": NORTH_REV,
                 "north-selection": NORTH_REV,
             }.get(name)
-            if expected and not str(package["source"]).startswith(
-                f"git+https://github.com/JeanVydes/North?rev={expected}"
+            if expected and package["source"] != (
+                f"git+https://github.com/JeanVydes/North?rev={expected}#{expected}"
             ):
                 raise SystemExit(f"{name}: unexpected North revision")
+            if identities.setdefault(name, package["id"]) != package["id"]:
+                raise SystemExit(f"{name}: multiple North identities")
         if name.startswith("raep-") and package["source"]:
             if not str(package["source"]).startswith(
                 f"git+https://github.com/JeanVydes/RAEP?rev={RAEP_REV}"
             ):
                 raise SystemExit(f"{name}: unexpected RAEP revision")
+            if identities.setdefault(name, package["id"]) != package["id"]:
+                raise SystemExit(f"{name}: multiple RAEP identities")
 
 
 def normal_edges(package):
@@ -169,7 +174,7 @@ def production(info):
     # The contract-only configuration must not pull backend dependencies
     # through the package's own production edges. Workspace-wide feature
     # unification from test-only consumers is not an edge of this package.
-    for name in ("serde", "serde_json", "sha2", "toml", "tokio", "async-trait"):
+    for name in ("serde_json", "sha2", "toml", "tokio", "async-trait"):
         edge = normal_edges(conversations).get(name)
         if edge is not None and not edge["optional"]:
             raise SystemExit(
@@ -199,12 +204,9 @@ def production(info):
         )
     if not {"norte-core", "north-extension-api"} <= tool_direct:
         raise SystemExit("north-tools: missing norte-core or north-extension-api")
-    if "north-tools" in {
-        edge["name"]
-        for edge in conversations["dependencies"]
-        if edge["kind"] is None
-    }:
-        raise SystemExit("north-conversations must not depend on north-tools")
+    # Message evidence stores the public continuity and tool identity contracts.
+    if not {"north-inference-api", "north-tools"} <= direct_names:
+        raise SystemExit("north-conversations: missing evidence contracts")
     # Agents: one package owning definitions, the registry contract and
     # consumer-scoped resolution. It consumes only public contracts and never
     # the runtime, daemon, extension host, stores, ICR, RAEP or HTTP clients.

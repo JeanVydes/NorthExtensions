@@ -64,6 +64,7 @@ async fn malformed_causal_histories_are_rejected_without_inference() -> R {
                 messages: history
                     .into_iter()
                     .map(|message| NewMessage {
+                        evidence: north_conversations::MessageEvidence::default(),
                         id: ItemId::generate(),
                         message,
                     })

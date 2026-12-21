@@ -135,7 +135,7 @@ impl InferenceService for Scripted {
     async fn infer(
         &self,
         request: InferenceRequest,
-    ) -> Result<(ExecutionId, Accumulated), InferenceError> {
+    ) -> Result<north_inference_api::InferenceResult, InferenceError> {
         {
             let mut requests = self.requests.lock().map_err(|_| {
                 InferenceError::execution(std::io::Error::other("scripted inference"))
@@ -189,7 +189,11 @@ impl InferenceService for Scripted {
             },
             Response::Error(error) => return Err(error),
         };
-        Ok((execution, accumulated))
+        Ok(north_inference_api::InferenceResult {
+            execution,
+            accumulated,
+            continuity: Ok(None),
+        })
     }
 }
 

@@ -165,11 +165,7 @@ pub(crate) fn execute_create(
             now,
             crate::SegmentOrigin::Original,
         ),
-        request
-            .messages
-            .iter()
-            .map(|message| (message.id, message.message.clone()))
-            .collect(),
+        request.messages.clone(),
         now,
     );
     match result {
@@ -195,7 +191,7 @@ pub(crate) fn build_and_publish(
     operation: OperationId,
     request_digest: Digest,
     metadata: &ConversationMetadata,
-    messages: Vec<(ItemId, norte_core::Message)>,
+    messages: Vec<crate::NewMessage>,
     now: jiff::Timestamp,
 ) -> Result<CommitReceipt, StoreError> {
     let segment = SegmentId::root(conversation);
@@ -216,11 +212,11 @@ pub(crate) fn build_and_publish(
     };
     builder.push(&metadata_record)?;
     sequence = sequence.incremented()?;
-    for (id, message) in messages {
+    for message in messages {
         let record = ConversationRecord {
-            id,
+            id: message.id,
             sequence,
-            data: ConversationItem::Message(message),
+            data: ConversationItem::message(message.message, message.evidence),
         };
         builder.push(&record)?;
         sequence = sequence.incremented()?;

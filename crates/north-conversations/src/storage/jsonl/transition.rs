@@ -138,15 +138,15 @@ pub(crate) fn prepare_successor(
     layout: &Layout,
     config: &StorageConfig,
     request: &SuccessorRequest,
-    messages: Vec<(ItemId, norte_core::Message)>,
+    messages: Vec<NewMessage>,
 ) -> Result<PreparedSuccessor, StoreError> {
     let (staging_dir, staging_file, mut builder) = begin_successor(layout, config, request)?;
     let result = (|| {
-        for (id, message) in messages {
+        for message in messages {
             let record = ConversationRecord {
-                id,
+                id: message.id,
                 sequence: builder.next_sequence(),
-                data: ConversationItem::Message(message),
+                data: ConversationItem::message(message.message, message.evidence),
             };
             builder.push(&record)?;
         }
@@ -253,11 +253,7 @@ pub(crate) fn execute_transition(
         content_revision,
         committed_at: now,
     };
-    let messages: Vec<(ItemId, norte_core::Message)> = request
-        .messages
-        .iter()
-        .map(|message: &NewMessage| (message.id, message.message.clone()))
-        .collect();
+    let messages: Vec<NewMessage> = request.messages.clone();
     let prepared = prepare_successor(layout, config, &successor_request, messages)?;
     let plan = PublishPlan {
         conversation,

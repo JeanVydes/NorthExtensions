@@ -27,6 +27,7 @@ pub(super) async fn load(
     let limit = PageLimit::new(limits.page_size.get()).map_err(|_| LoopError::RequestLimit)?;
     let mut after: Option<Sequence> = None;
     let mut messages: Vec<Message> = Vec::new();
+    let mut evidence = Vec::new();
     let mut items = Vec::new();
     let mut bytes = 0_usize;
     loop {
@@ -54,6 +55,7 @@ pub(super) async fn load(
             }
             last = Some(entry.sequence);
             items.push(entry.reference.item_id);
+            evidence.push(entry.evidence);
             messages.push(entry.message);
         }
         match page.next {
@@ -76,6 +78,7 @@ pub(super) async fn load(
         revision: snapshot.version.content_revision,
         snapshot,
         messages,
+        evidence,
         last_assistant: None,
         inferences: 0,
         tool_calls: 0,
@@ -96,6 +99,7 @@ pub(super) async fn commit_user(
         operation_id: request.operation,
         expected: state.revision,
         messages: vec![NewMessage {
+            evidence: north_conversations::MessageEvidence::default(),
             id: request.item,
             message: message.clone(),
         }],
@@ -105,6 +109,9 @@ pub(super) async fn commit_user(
     let receipt = result?;
     state.revision = receipt.content_revision;
     state.messages.push(message);
+    state
+        .evidence
+        .push(north_conversations::MessageEvidence::default());
     Ok(())
 }
 
@@ -113,16 +120,18 @@ pub(super) async fn commit_assistant(
     storage: &Storage,
     state: &mut RunState,
     message: Message,
+    evidence: north_conversations::MessageEvidence,
     wait: &Wait,
 ) -> Result<MessageRef, LoopError> {
-    commit_message(storage, state, message, wait).await
+    commit_message_with(storage, state, message, evidence, wait).await
 }
 
-/// Commits one native message with fresh mutation identities.
-pub(super) async fn commit_message(
+/// Commits a message and its evidence in the same transaction.
+pub(super) async fn commit_message_with(
     storage: &Storage,
     state: &mut RunState,
     message: Message,
+    evidence: north_conversations::MessageEvidence,
     wait: &Wait,
 ) -> Result<MessageRef, LoopError> {
     let writer = state.writer.take().ok_or(LoopError::OutcomeUnknown)?;
@@ -131,6 +140,7 @@ pub(super) async fn commit_message(
         operation_id: north_conversations::OperationId::generate(),
         expected: state.revision,
         messages: vec![NewMessage {
+            evidence: evidence.clone(),
             id: item,
             message: message.clone(),
         }],
@@ -140,6 +150,7 @@ pub(super) async fn commit_message(
     let receipt = result?;
     state.revision = receipt.content_revision;
     state.messages.push(message);
+    state.evidence.push(evidence);
     Ok(MessageRef {
         conversation_id: state.snapshot.conversation_id,
         segment_id: receipt.segment_id,

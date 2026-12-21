@@ -14,7 +14,7 @@ use std::path::Path;
 use std::str::FromStr;
 use std::time::Duration;
 
-fn history(root: &Path, conversation: &str) -> R<Vec<norte_core::Message>> {
+fn entries(root: &Path, conversation: &str) -> R<Vec<north_conversations::MessageEntry>> {
     let store = JsonlStore::open(root, StorageConfig::default())?;
     let wait = Wait::new(Duration::from_secs(5));
     let snapshot = store
@@ -28,14 +28,39 @@ fn history(root: &Path, conversation: &str) -> R<Vec<norte_core::Message>> {
         },
         &wait,
     )?;
-    Ok(page
-        .entries
+    Ok(page.entries)
+}
+
+fn history(root: &Path, conversation: &str) -> R<Vec<norte_core::Message>> {
+    Ok(entries(root, conversation)?
         .into_iter()
         .map(|entry| entry.message)
         .collect())
 }
 
 fn verify_first(witness: &Witness, conversations: &Path, tool: &Path, conversation: &str) -> R {
+    let stored = entries(conversations, conversation)?;
+    assert!(
+        stored.iter().any(|entry| {
+            entry
+                .message
+                .tool_calls()
+                .iter()
+                .any(|call| call.continuity.is_some())
+                && entry.evidence.continuity.is_some()
+        }),
+        "native tool-call continuity must carry host evidence"
+    );
+    assert!(
+        stored.iter().any(|entry| entry
+            .evidence
+            .disclosures
+            .iter()
+            .any(|disclosure| disclosure
+                .tool
+                .as_ref()
+                .is_some_and(|tool| tool.extension.as_str() == "example.tool-provider-a")))
+    );
     let messages = history(conversations, conversation)?;
     assert_eq!(messages.len(), 4);
     let call = messages
@@ -135,15 +160,19 @@ async fn composed_loop_executes_through_raep_and_reopens_after_process_restart()
         std::fs::read_to_string(tool.join("effect.txt"))?,
         "effect\n"
     );
-    let ledger = instance.root().join("continuity.json");
-    let mut bytes = std::fs::read(&ledger)?;
-    let byte = bytes.first_mut().ok_or("empty continuity ledger")?;
+    assert!(!instance.root().join("continuity.json").exists());
+    let key = instance.root().join("continuity-signing.key");
+    let mut bytes = std::fs::read(&key)?;
+    let byte = bytes.first_mut().ok_or("empty signing key")?;
     *byte ^= 1;
-    std::fs::write(ledger, bytes)?;
+    // A malformed key must fail startup. A different valid key would instead
+    // invalidate previously issued proofs.
+    bytes.pop();
+    std::fs::write(key, bytes)?;
     let mut tampered = daemon::spawn(&executable, &config_path)?;
     assert!(
         tampered.ready_address().is_err(),
-        "tampered ledger accepted"
+        "malformed signing key accepted"
     );
     Ok(())
 }

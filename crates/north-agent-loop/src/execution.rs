@@ -9,6 +9,7 @@ mod inference;
 mod recovery;
 mod resolve;
 mod settlement;
+mod tool_authority;
 mod tools;
 
 use crate::persistence::Storage;
@@ -26,6 +27,7 @@ pub(crate) struct RunState {
     pub(crate) snapshot: ConversationSnapshot,
     pub(crate) revision: ContentRevision,
     pub(crate) messages: Vec<Message>,
+    pub(crate) evidence: Vec<north_conversations::MessageEvidence>,
     pub(crate) last_assistant: Option<north_conversations::MessageRef>,
     pub(crate) inferences: u32,
     pub(crate) tool_calls: u32,
@@ -40,7 +42,7 @@ pub(crate) async fn run(
     capacity: &Arc<tokio::sync::OwnedSemaphorePermit>,
 ) -> Result<crate::RunOutcome, LoopError> {
     context.check()?;
-    let resolved = resolve::agent(service, request, context).await?;
+    let resolution = resolve::agent(service, request, context).await?;
     let storage = Storage::new(
         std::sync::Arc::clone(&service.inner.services.conversations),
         std::sync::Arc::clone(capacity),
@@ -57,7 +59,13 @@ pub(crate) async fn run(
         Err(error) => return Err(error),
     };
     let outcome = execute(
-        service, &storage, &resolved, request, &mut state, &wait, context,
+        service,
+        &storage,
+        &resolution,
+        request,
+        &mut state,
+        &wait,
+        context,
     )
     .await;
     let writer = state.writer.take();
@@ -78,12 +86,13 @@ pub(crate) async fn run(
 async fn execute(
     service: &LoopService,
     storage: &Storage,
-    resolved: &north_agents::ResolvedAgent,
+    resolution: &(north_agents::ResolvedAgent, north_tools::ToolSnapshot),
     request: &RunRequest,
     state: &mut RunState,
     wait: &Wait,
     context: &RunContext,
 ) -> Result<crate::RunOutcome, LoopError> {
+    let (resolved, authority) = resolution;
     recovery::repair(storage, state, wait).await?;
     history::commit_user(storage, request, state, wait).await?;
     let limits = &service.inner.limits;
@@ -96,7 +105,17 @@ async fn execute(
             ));
         }
         let inference = projection_request(resolved, state, service);
-        let accumulated = inference::infer(service, inference, context).await?;
+        let result = inference::infer(
+            service,
+            inference,
+            context,
+            authority,
+            &state.messages,
+            &state.evidence,
+        )
+        .await?;
+        let continuity = result.continuity;
+        let accumulated = result.accumulated;
         state.inferences = state
             .inferences
             .checked_add(1)
@@ -108,7 +127,13 @@ async fn execute(
             .map(|origin| origin.finish_reason.clone())
             .ok_or(LoopError::InvalidModelResponse)?;
         let calls = tools::calls(&assistant)?;
-        let reference = history::commit_assistant(storage, state, assistant, wait).await?;
+        let evidence = north_conversations::MessageEvidence {
+            continuity: continuity.as_ref().ok().and_then(Clone::clone),
+            ..Default::default()
+        };
+        let reference =
+            history::commit_assistant(storage, state, assistant, evidence, wait).await?;
+        continuity.map_err(LoopError::ContinuityEvidence)?;
         state.last_assistant = Some(reference);
         let decision = classify(&finish, calls.is_empty())?;
         match decision {
@@ -132,7 +157,12 @@ fn projection_request(
     state: &RunState,
     service: &LoopService,
 ) -> north_inference_api::InferenceRequest {
-    crate::projection::inference_request(resolved, &state.messages, &service.inner.limits)
+    crate::projection::inference_request(
+        resolved,
+        &state.messages,
+        &state.evidence,
+        &service.inner.limits,
+    )
 }
 
 /// What the settled assistant response requires next.

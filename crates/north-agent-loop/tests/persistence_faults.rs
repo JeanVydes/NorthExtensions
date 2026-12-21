@@ -49,6 +49,7 @@ async fn exercise(fault: Fault) -> R {
             inner: Arc::clone(&native),
             fault,
             acquiring: None,
+            committed: None,
         })),
         conversations: false,
         tools: vec![tools::ProviderConfig {

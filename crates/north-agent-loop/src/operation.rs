@@ -16,10 +16,10 @@ use norte_core::Message;
 use north_agents::AgentId;
 use north_conversations::{ConversationId, ItemId, OperationId};
 use north_operation_api::{
-    CapabilitySet, ContractVersion, ExtensionName, Idempotency, InvocationContext, InvocationMode,
-    InvocationOutcome, OperationContractId, OperationDescriptor, OperationError, OperationHandler,
-    OperationRegistrar, OperationSource, OperationSpec, ResourceKind, ResourceRef, RuntimeError,
-    RuntimeFuture, Scope, ScopeCheck, SideEffect, StandardScope,
+    CapabilitySet, ContractVersion, ExtensionName, Idempotency, InvocationMode, InvocationOutcome,
+    InvocationView, OperationContractId, OperationDescriptor, OperationError, OperationRegistrar,
+    OperationSource, OperationSpec, ResourceKind, ResourceRef, RuntimeError, RuntimeFuture, Scope,
+    ScopeCheck, SideEffect, StandardScope, SupervisedWork,
 };
 use schemars::{JsonSchema, generate::SchemaSettings};
 use serde::{Deserialize, Serialize};
@@ -58,10 +58,9 @@ impl AgentOperationSource {
 
 impl OperationSource for AgentOperationSource {
     fn register(&self, registrar: &mut OperationRegistrar<'_>) -> Result<(), OperationError> {
-        registrar.register(AgentOperation {
+        registrar.register_supervised(AgentOperation {
             service: Arc::clone(&self.service),
             id: self.id.clone(),
-            behavior: registrar.behavior(),
         })
     }
 
@@ -79,7 +78,6 @@ impl OperationSource for AgentOperationSource {
 struct AgentOperation {
     service: Arc<dyn AgentLoop>,
     id: OperationContractId,
-    behavior: north_operation_api::Behavior,
 }
 
 /// Bounded wire input of the operation.
@@ -173,43 +171,30 @@ impl OperationSpec for AgentOperation {
     }
 }
 
-impl OperationHandler for AgentOperation {
-    fn invoke<'a>(
-        &'a self,
-        context: &'a InvocationContext,
-        resource: &'a ResourceRef,
+impl SupervisedWork for AgentOperation {
+    fn execute(
+        &self,
+        invocation: InvocationView,
+        cancellation: CancellationToken,
         input: Turn,
-    ) -> RuntimeFuture<'a, InvocationOutcome<Outcome>> {
+    ) -> RuntimeFuture<'_, InvocationOutcome<Outcome>> {
         Box::pin(async move {
-            // The RAEP session is authenticated by the host and checked
-            // against the owner-scoped store at behavior admission. The
-            // Conversations store has no per-conversation principal: its
-            // instance is owner-scoped and the writer is the authoritative
-            // serialization boundary, so this operation cannot grant more
-            // conversation authority than the deployment already gives every
-            // session of its owner. The admission fingerprint commits the
-            // exact request, including the selected conversation.
-            if !matches!(resource, ResourceRef::Session(_)) {
+            if !matches!(invocation.resource(), ResourceRef::Session(_)) {
                 return Err(RuntimeError::NotFound);
             }
-            let request = request(input, context)?;
-            let cancellation = CancellationToken::new();
-            let service = Arc::clone(&self.service);
-            let stop = cancellation.clone();
+            let request = request(input, &invocation)?;
             let outcome = self
-                .behavior
-                .admit(context, cancellation, async move {
-                    service.run(request, stop).await
-                })
-                .await?;
-            let outcome = outcome.map_err(failure)?;
+                .service
+                .run(request, cancellation)
+                .await
+                .map_err(failure)?;
             Ok(InvocationOutcome::Returned(project(&outcome)))
         })
     }
 }
 
 /// Validates the wire task and converts it into the native request.
-fn request(input: Turn, context: &InvocationContext) -> Result<RunRequest, RuntimeError> {
+fn request(input: Turn, context: &InvocationView) -> Result<RunRequest, RuntimeError> {
     if input.task.is_empty() || input.task.len() > 4096 || input.task.trim().is_empty() {
         return Err(RuntimeError::InvalidIdentifier);
     }
@@ -233,7 +218,7 @@ fn request(input: Turn, context: &InvocationContext) -> Result<RunRequest, Runti
 }
 
 /// Stable version-7 UUID derived from the caller's invocation identity.
-fn identity(context: &InvocationContext, domain: &[u8]) -> Uuid {
+fn identity(context: &InvocationView, domain: &[u8]) -> Uuid {
     let mut hash = Sha256::new();
     hash.update(domain);
     hash.update(context.invocation().as_str().as_bytes());

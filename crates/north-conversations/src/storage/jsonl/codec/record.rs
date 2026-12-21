@@ -20,6 +20,7 @@ pub(crate) struct RecordWire {
 pub(crate) enum ItemWire {
     Metadata(MetadataWire),
     Message(norte_core::Message),
+    MessageWithEvidence(norte_core::Message, crate::MessageEvidence),
     Commit(CommitWire),
 }
 
@@ -33,6 +34,9 @@ impl RecordWire {
                     ItemWire::Metadata(MetadataWire::from_metadata(metadata))
                 }
                 ConversationItem::Message(message) => ItemWire::Message(message.clone()),
+                ConversationItem::MessageWithEvidence(message, evidence) => {
+                    ItemWire::MessageWithEvidence(message.clone(), evidence.clone())
+                }
                 ConversationItem::Commit(commit) => {
                     ItemWire::Commit(CommitWire::from_commit(commit))
                 }
@@ -52,6 +56,9 @@ impl TryFrom<RecordWire> for ConversationRecord {
                     .map_err(|_| CodecError::InvalidMetadata)?,
             ),
             ItemWire::Message(message) => ConversationItem::Message(message),
+            ItemWire::MessageWithEvidence(message, evidence) => {
+                ConversationItem::MessageWithEvidence(message, evidence)
+            }
             ItemWire::Commit(commit) => ConversationItem::Commit(
                 crate::Commit::try_from(commit).map_err(|_| CodecError::InvalidCommit)?,
             ),

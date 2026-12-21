@@ -11,7 +11,7 @@ pub(super) async fn agent(
     service: &LoopService,
     request: &RunRequest,
     context: &RunContext,
-) -> Result<ResolvedAgent, LoopError> {
+) -> Result<(ResolvedAgent, ToolSnapshot), LoopError> {
     let agents = &service.inner.services.agents;
     let definition = match request.agent.as_ref() {
         Some(id) => agents.get(id).ok_or(LoopError::UnknownAgent)?,
@@ -29,7 +29,8 @@ pub(super) async fn agent(
         ) => discovered,
     };
     let snapshot = discovered.map_err(LoopError::Discovery)?;
-    definition
+    let resolved = definition
         .resolve(service.inner.services.models.as_ref(), &snapshot)
-        .map_err(LoopError::Resolution)
+        .map_err(LoopError::Resolution)?;
+    Ok((resolved, snapshot))
 }

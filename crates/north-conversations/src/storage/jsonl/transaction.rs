@@ -63,6 +63,7 @@ fn frame_message(
     hasher: &mut Sha256,
     id: ItemId,
     message: &norte_core::Message,
+    evidence: &crate::MessageEvidence,
 ) -> Result<(), StoreError> {
     frame(hasher, id.as_uuid().as_bytes());
     let bytes = serde_json::to_vec(message).map_err(|error| {
@@ -72,6 +73,16 @@ fn frame_message(
         })
     })?;
     frame(hasher, &bytes);
+    if !evidence.is_empty() {
+        frame(hasher, b"north:message-evidence:v1");
+        let encoded = serde_json::to_vec(evidence).map_err(|error| {
+            StoreError::Backend(BackendFailure {
+                operation: StorageOperation::Write,
+                source: Box::new(error),
+            })
+        })?;
+        frame(hasher, &encoded);
+    }
     Ok(())
 }
 
@@ -94,7 +105,7 @@ pub(crate) fn digest_create(
     frame(&mut hasher, conversation.as_uuid().as_bytes());
     frame(&mut hasher, name.as_str().as_bytes());
     for message in messages {
-        frame_message(&mut hasher, message.id, &message.message)?;
+        frame_message(&mut hasher, message.id, &message.message, &message.evidence)?;
     }
     digest_of(hasher)
 }
@@ -111,7 +122,7 @@ pub(crate) fn digest_append(
     frame(&mut hasher, conversation.as_uuid().as_bytes());
     frame_u64(&mut hasher, expected.get());
     for message in messages {
-        frame_message(&mut hasher, message.id, &message.message)?;
+        frame_message(&mut hasher, message.id, &message.message, &message.evidence)?;
     }
     digest_of(hasher)
 }
@@ -143,7 +154,7 @@ pub(crate) fn digest_transition(
     frame_u64(&mut hasher, expected.get());
     frame(&mut hasher, successor.as_uuid().as_bytes());
     for message in messages {
-        frame_message(&mut hasher, message.id, &message.message)?;
+        frame_message(&mut hasher, message.id, &message.message, &message.evidence)?;
     }
     digest_of(hasher)
 }

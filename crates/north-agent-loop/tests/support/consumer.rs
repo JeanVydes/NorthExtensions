@@ -5,13 +5,16 @@
 //! interrupted tool call, runs the loop the configured number of times and
 //! writes a content-free result summary.
 
+#[path = "consumer_seed.rs"]
+mod seed;
+
 use async_trait::async_trait;
-use norte_core::{CallId, Message, Part, Role, ToolCallPart, ToolName};
+use norte_core::Message;
 use north_agent_loop::{AgentLoopContract, RunRequest};
 use north_agents::AgentId;
 use north_conversations::{
     ConversationId, ConversationName, ConversationsContract, CreateConversation, ItemId,
-    NewMessage, OperationId, Wait,
+    OperationId, Wait,
 };
 use north_extension_api::{Extension, ExtensionContext, ExtensionError};
 use std::fmt::Write as _;
@@ -99,7 +102,7 @@ impl Extension for Consumer {
         };
         if scenario.conversation.is_none() {
             let store = std::sync::Arc::clone(&conversations);
-            let messages = seed(&scenario)?;
+            let messages = seed::messages(&scenario)?;
             let request = CreateConversation {
                 id: conversation,
                 operation_id: OperationId::generate(),
@@ -180,68 +183,6 @@ impl Extension for Consumer {
 #[must_use]
 pub fn consumer() -> Box<dyn Extension> {
     Box::new(Consumer)
-}
-
-fn seed(scenario: &Scenario) -> Result<Vec<NewMessage>, ExtensionError> {
-    let kind = scenario.seed.as_deref();
-    if kind == Some("misordered") {
-        return Ok(vec![
-            NewMessage {
-                id: ItemId::generate(),
-                message: Message::tool(vec![norte_core::ToolResultPart::text(
-                    CallId::new(),
-                    "orphan result",
-                )]),
-            },
-            NewMessage {
-                id: ItemId::generate(),
-                message: Message::user("earlier turn"),
-            },
-        ]);
-    }
-    if !matches!(kind, Some("interrupted" | "partial")) {
-        return Ok(Vec::new());
-    }
-    let call = |text: &str| -> Result<ToolCallPart, ExtensionError> {
-        Ok(ToolCallPart {
-            call_id: CallId::new(),
-            name: ToolName::new("echo")
-                .map_err(|_| ExtensionError::message("tool identity is invalid"))?,
-            arguments: serde_json::from_str(text)
-                .map_err(|_| ExtensionError::message("tool arguments are invalid"))?,
-            continuity: None,
-        })
-    };
-    let first = call(r#"{"text":"first"}"#)?;
-    let mut assistant = vec![Part::ToolCall(first.clone())];
-    if kind == Some("partial") {
-        assistant.push(Part::ToolCall(call(r#"{"text":"second"}"#)?));
-        let result = norte_core::ToolResultPart::text(first.call_id, "already committed");
-        return Ok(vec![
-            NewMessage {
-                id: ItemId::generate(),
-                message: Message::user("earlier turn"),
-            },
-            NewMessage {
-                id: ItemId::generate(),
-                message: Message::new(Role::Assistant, assistant),
-            },
-            NewMessage {
-                id: ItemId::generate(),
-                message: Message::tool(vec![result]),
-            },
-        ]);
-    }
-    Ok(vec![
-        NewMessage {
-            id: ItemId::generate(),
-            message: Message::user("earlier turn"),
-        },
-        NewMessage {
-            id: ItemId::generate(),
-            message: Message::new(Role::Assistant, assistant),
-        },
-    ])
 }
 
 struct Scenario {

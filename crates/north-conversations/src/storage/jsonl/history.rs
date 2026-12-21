@@ -193,6 +193,7 @@ pub(crate) fn execute_read(
                         },
                         sequence: entry.sequence,
                         message: entry.message,
+                        evidence: entry.evidence,
                     });
                 } else {
                     overflow = true;
@@ -250,6 +251,7 @@ pub(crate) fn execute_resolve(
                         reference,
                         sequence: entry.sequence,
                         message: entry.message,
+                        evidence: entry.evidence,
                     });
                 }
                 Ok(())
