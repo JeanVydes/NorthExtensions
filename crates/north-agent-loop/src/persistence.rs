@@ -11,15 +11,22 @@ use north_conversations::{
     ConversationWriter, MessagePage, ReadRequest, StoreError, Wait,
 };
 use std::sync::Arc;
+use tokio::sync::OwnedSemaphorePermit;
 
 /// Blocking conversation operations of one loop instance.
 pub(crate) struct Storage {
     store: Arc<dyn ConversationStore<Writer = ConversationWriter>>,
+    // The admission lease is shared with every blocking closure. Dropping the
+    // run future cannot release capacity while an owned blocking mutation runs.
+    capacity: Arc<OwnedSemaphorePermit>,
 }
 
 impl Storage {
-    pub(crate) fn new(store: Arc<dyn ConversationStore<Writer = ConversationWriter>>) -> Self {
-        Self { store }
+    pub(crate) fn new(
+        store: Arc<dyn ConversationStore<Writer = ConversationWriter>>,
+        capacity: Arc<OwnedSemaphorePermit>,
+    ) -> Self {
+        Self { store, capacity }
     }
 
     /// Acquires the logical writer, waiting under the caller's policy.
@@ -29,19 +36,27 @@ impl Storage {
         wait: Wait,
     ) -> Result<Option<ConversationWriter>, LoopError> {
         let store = Arc::clone(&self.store);
-        tokio::task::spawn_blocking(move || store.acquire_writer(id, &wait))
-            .await
-            .map_err(|_| LoopError::OutcomeUnknown)?
-            .map_err(storage)
+        let capacity = Arc::clone(&self.capacity);
+        tokio::task::spawn_blocking(move || {
+            let _capacity = capacity;
+            store.acquire_writer(id, &wait)
+        })
+        .await
+        .map_err(|_| LoopError::OutcomeUnknown)?
+        .map_err(storage)
     }
 
     /// Releases a writer without modifying history.
     pub(crate) async fn release_writer(&self, writer: ConversationWriter) -> Result<(), LoopError> {
         let store = Arc::clone(&self.store);
-        tokio::task::spawn_blocking(move || store.release_writer(writer))
-            .await
-            .map_err(|_| LoopError::OutcomeUnknown)?
-            .map_err(storage)
+        let capacity = Arc::clone(&self.capacity);
+        tokio::task::spawn_blocking(move || {
+            let _capacity = capacity;
+            store.release_writer(writer)
+        })
+        .await
+        .map_err(|_| LoopError::OutcomeUnknown)?
+        .map_err(storage)
     }
 
     /// Reads the active segment head.
@@ -51,10 +66,14 @@ impl Storage {
         wait: Wait,
     ) -> Result<Option<ConversationSnapshot>, LoopError> {
         let store = Arc::clone(&self.store);
-        tokio::task::spawn_blocking(move || store.head(id, &wait))
-            .await
-            .map_err(|_| LoopError::OutcomeUnknown)?
-            .map_err(storage)
+        let capacity = Arc::clone(&self.capacity);
+        tokio::task::spawn_blocking(move || {
+            let _capacity = capacity;
+            store.head(id, &wait)
+        })
+        .await
+        .map_err(|_| LoopError::OutcomeUnknown)?
+        .map_err(storage)
     }
 
     /// Reads one bounded page through a snapshot.
@@ -64,10 +83,14 @@ impl Storage {
         wait: Wait,
     ) -> Result<MessagePage, LoopError> {
         let store = Arc::clone(&self.store);
-        tokio::task::spawn_blocking(move || store.read(request, &wait))
-            .await
-            .map_err(|_| LoopError::OutcomeUnknown)?
-            .map_err(storage)
+        let capacity = Arc::clone(&self.capacity);
+        tokio::task::spawn_blocking(move || {
+            let _capacity = capacity;
+            store.read(request, &wait)
+        })
+        .await
+        .map_err(|_| LoopError::OutcomeUnknown)?
+        .map_err(storage)
     }
 
     /// Appends one commit, returning the writer together with the result.
@@ -81,7 +104,9 @@ impl Storage {
         wait: Wait,
     ) -> (Option<ConversationWriter>, Result<CommitReceipt, LoopError>) {
         let store = Arc::clone(&self.store);
+        let capacity = Arc::clone(&self.capacity);
         let task = tokio::task::spawn_blocking(move || {
+            let _capacity = capacity;
             let result = store.append(&mut writer, request, &wait);
             (writer, result)
         });

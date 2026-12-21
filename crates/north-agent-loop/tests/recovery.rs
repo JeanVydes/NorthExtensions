@@ -32,6 +32,8 @@ async fn start(responses: Vec<inference::Response>, scenario: &str) -> R<host::F
             tool: "echo".to_owned(),
             group: "filesystem".to_owned(),
             fail: false,
+            delay_ms: 0,
+            cancel: false,
         }],
         responses,
         scenario: scenario.to_owned(),
@@ -112,6 +114,22 @@ async fn a_second_pass_repairs_nothing() -> R {
     let history = fixture.history()?;
     assert_eq!(error_results(&history).len(), 1);
     assert_eq!(fixture.inference.requests()?.len(), 2);
+    fixture.stop().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_result_before_its_call_is_rejected_without_repair() -> R {
+    let fixture = start(
+        vec![inference::Response::Text("after".to_owned())],
+        "seed=misordered\n",
+    )
+    .await?;
+    let result = fixture.result()?;
+    assert!(result.contains("InvalidHistory"), "{result}");
+    let history = fixture.history()?;
+    assert_eq!(history.len(), 2, "no repair may be committed");
+    assert_eq!(error_results(&history), Vec::<String>::new());
     fixture.stop().await?;
     Ok(())
 }

@@ -16,6 +16,7 @@ use crate::service::{LoopService, RunContext};
 use crate::{LoopError, RunRequest};
 use norte_core::Message;
 use north_conversations::{ContentRevision, ConversationSnapshot, ConversationWriter, Wait};
+use std::sync::Arc;
 
 pub(crate) use inference::materialize;
 
@@ -28,6 +29,7 @@ pub(crate) struct RunState {
     pub(crate) last_assistant: Option<north_conversations::MessageRef>,
     pub(crate) inferences: u32,
     pub(crate) tool_calls: u32,
+    pub(crate) output_budget: usize,
 }
 
 /// Runs the complete algorithm for one admitted request.
@@ -35,10 +37,14 @@ pub(crate) async fn run(
     service: &LoopService,
     request: &RunRequest,
     context: &RunContext,
+    capacity: &Arc<tokio::sync::OwnedSemaphorePermit>,
 ) -> Result<crate::RunOutcome, LoopError> {
     context.check()?;
-    let resolved = resolve::agent(service, request).await?;
-    let storage = Storage::new(std::sync::Arc::clone(&service.services.conversations));
+    let resolved = resolve::agent(service, request, context).await?;
+    let storage = Storage::new(
+        std::sync::Arc::clone(&service.services.conversations),
+        std::sync::Arc::clone(capacity),
+    );
     let wait = wait(service, context)?;
     let Some(writer) = storage
         .acquire_writer(request.conversation, wait.clone())

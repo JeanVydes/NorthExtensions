@@ -126,6 +126,21 @@ pub fn consumer() -> Box<dyn Extension> {
 
 fn seed(scenario: &Scenario) -> Result<Vec<NewMessage>, ExtensionError> {
     let kind = scenario.seed.as_deref();
+    if kind == Some("misordered") {
+        return Ok(vec![
+            NewMessage {
+                id: ItemId::generate(),
+                message: Message::tool(vec![norte_core::ToolResultPart::text(
+                    CallId::new(),
+                    "orphan result",
+                )]),
+            },
+            NewMessage {
+                id: ItemId::generate(),
+                message: Message::user("earlier turn"),
+            },
+        ]);
+    }
     if !matches!(kind, Some("interrupted" | "partial")) {
         return Ok(Vec::new());
     }

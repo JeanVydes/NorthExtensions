@@ -2,7 +2,7 @@
 
 use crate::LoopError;
 use crate::RunRequest;
-use crate::service::LoopService;
+use crate::service::{LoopService, RunContext};
 use north_agents::ResolvedAgent;
 use north_tools::{DiscoveryLimits, ToolSnapshot};
 
@@ -10,6 +10,7 @@ use north_tools::{DiscoveryLimits, ToolSnapshot};
 pub(super) async fn agent(
     service: &LoopService,
     request: &RunRequest,
+    context: &RunContext,
 ) -> Result<ResolvedAgent, LoopError> {
     let agents = &service.services.agents;
     let definition = match request.agent.as_ref() {
@@ -18,10 +19,16 @@ pub(super) async fn agent(
             .default_agent()
             .ok_or(LoopError::MissingDefaultAgent)?,
     };
-    let snapshot =
-        ToolSnapshot::collect_with(&service.services.providers, &DiscoveryLimits::default())
-            .await
-            .map_err(LoopError::Discovery)?;
+    let limits = DiscoveryLimits::default();
+    let discovered = tokio::select! {
+        biased;
+        () = context.cancellation.cancelled() => return Err(context.stopped()),
+        discovered = ToolSnapshot::collect_with(
+            &service.services.providers,
+            &limits,
+        ) => discovered,
+    };
+    let snapshot = discovered.map_err(LoopError::Discovery)?;
     definition
         .resolve(service.services.models.as_ref(), &snapshot)
         .map_err(LoopError::Resolution)

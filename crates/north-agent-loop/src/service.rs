@@ -133,11 +133,13 @@ impl AgentLoop for LoopService {
         cancellation: CancellationToken,
     ) -> Result<RunOutcome, LoopError> {
         request.validate()?;
-        let permit = Arc::clone(&self.permits)
-            .try_acquire_owned()
-            .map_err(|_| LoopError::Capacity)?;
+        let permit = Arc::new(
+            Arc::clone(&self.permits)
+                .try_acquire_owned()
+                .map_err(|_| LoopError::Capacity)?,
+        );
         let context = self.admit(&cancellation)?;
-        let outcome = execution::run(self, &request, &context).await;
+        let outcome = execution::run(self, &request, &context, &permit).await;
         let outcome = match outcome {
             Err(LoopError::Cancelled) => Err(context.stopped()),
             other => other,

@@ -42,21 +42,26 @@ pub(super) async fn execute(
     context: &RunContext,
 ) -> Result<(), LoopError> {
     let registry = resolved.tools().registry();
-    let base = ToolContext::new();
-    let mut remaining = service.limits.max_total_tool_output_bytes.get();
+    // The tool observes the run's own cancellation and absolute deadline.
+    let base = ToolContext::new().with_cancellation(context.cancellation.clone());
     for call in calls {
         context.check()?;
         let result = match resolved.tools().identity(&call.name) {
             None => ToolResultPart::error(call.call_id, UNAVAILABLE),
             Some(_identity) => {
                 let scoped = base.clone().with_call(call.call_id);
-                match registry
-                    .execute(&scoped, &call.name, call.arguments.clone())
-                    .await
-                {
-                    Ok(output) => {
-                        disclosure::result(&service.limits, &mut remaining, call.call_id, output)?
-                    }
+                let executed = tokio::select! {
+                    biased;
+                    () = context.cancellation.cancelled() => return Err(context.stopped()),
+                    result = registry.execute(&scoped, &call.name, call.arguments.clone()) => result,
+                };
+                match executed {
+                    Ok(output) => disclosure::result(
+                        &service.limits,
+                        &mut state.output_budget,
+                        call.call_id,
+                        output,
+                    )?,
                     Err(_) if context.cancellation.is_cancelled() => return Err(context.stopped()),
                     Err(error) => return Err(LoopError::ToolExecution(error)),
                 }

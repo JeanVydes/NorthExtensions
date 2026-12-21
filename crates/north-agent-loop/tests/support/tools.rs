@@ -34,6 +34,10 @@ pub struct ProviderConfig {
     pub group: String,
     /// Whether the executor reports a private infrastructure failure.
     pub fail: bool,
+    /// Milliseconds the executor waits before returning.
+    pub delay_ms: u64,
+    /// Whether the executor cancels the run through its tool context.
+    pub cancel: bool,
 }
 
 /// The extension installed for one provider configuration.
@@ -51,11 +55,15 @@ impl Extension for ToolExtension {
         let mut tool = None;
         let mut group = None;
         let mut fail = false;
+        let mut delay_ms = 0;
+        let mut cancel = false;
         for line in text.lines() {
             match line.split_once('=') {
                 Some(("tool", value)) => tool = Some(value.to_owned()),
                 Some(("group", value)) => group = Some(value.to_owned()),
                 Some(("fail", "1")) => fail = true,
+                Some(("cancel", "1")) => cancel = true,
+                Some(("delay_ms", value)) => delay_ms = value.parse().unwrap_or(0),
                 _ => {}
             }
         }
@@ -66,6 +74,8 @@ impl Extension for ToolExtension {
             tool,
             group,
             fail,
+            delay_ms,
+            cancel,
             calls: Arc::new(Mutex::new(
                 std::fs::File::create(directory.join("calls.txt"))
                     .map_err(|_| ExtensionError::message("call record is unavailable"))?,
@@ -90,6 +100,8 @@ struct Provider {
     tool: String,
     group: ToolGroupId,
     fail: bool,
+    delay_ms: u64,
+    cancel: bool,
     calls: Arc<Mutex<std::fs::File>>,
 }
 
@@ -101,6 +113,8 @@ impl ToolProvider for Provider {
                 tool: self.tool.clone(),
                 group: self.group.clone(),
                 fail: self.fail,
+                delay_ms: self.delay_ms,
+                cancel: self.cancel,
                 calls: Arc::clone(&self.calls),
             }),
             groups: BTreeSet::from([self.group.clone()]),
@@ -112,6 +126,8 @@ struct Echo {
     tool: String,
     group: ToolGroupId,
     fail: bool,
+    delay_ms: u64,
+    cancel: bool,
     calls: Arc<Mutex<std::fs::File>>,
 }
 
@@ -149,7 +165,20 @@ impl AnyFunction for Echo {
         ToolKind::Function
     }
 
-    async fn execute(&self, _context: &ToolContext, arguments: &Value) -> SdkResult<ToolOutput> {
+    async fn execute(&self, context: &ToolContext, arguments: &Value) -> SdkResult<ToolOutput> {
+        if self.cancel {
+            context.cancellation().cancel();
+            let mut record = self
+                .calls
+                .lock()
+                .map_err(|_| norte_core::Error::InvalidInput("call record poisoned".to_owned()))?;
+            writeln!(record, "cancelled")
+                .map_err(|_| norte_core::Error::InvalidInput("call record failed".to_owned()))?;
+            return Ok(ToolOutput::text("cancelled"));
+        }
+        if !self.delay_ms.checked_mul(0).is_some_and(|_| false) && self.delay_ms > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(self.delay_ms)).await;
+        }
         let text = arguments
             .get("text")
             .and_then(Value::as_str)

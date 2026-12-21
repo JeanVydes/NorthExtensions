@@ -79,6 +79,7 @@ pub(super) async fn load(
         last_assistant: None,
         inferences: 0,
         tool_calls: 0,
+        output_budget: limits.max_total_tool_output_bytes.get(),
     })
 }
 

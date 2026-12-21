@@ -26,6 +26,8 @@ fn config(extension: &str, tool: &str, group: &str, fail: bool) -> tools::Provid
         tool: tool.to_owned(),
         group: group.to_owned(),
         fail,
+        delay_ms: 0,
+        cancel: false,
     }
 }
 
@@ -190,6 +192,38 @@ async fn executor_diagnostics_never_become_model_content() -> R {
             assert!(!message.text().contains("secret"));
         }
     }
+    fixture.stop().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_tool_context_carries_the_run_cancellation() -> R {
+    let selectors = vec![north_tools::ToolSelector::Group {
+        extension: north_extension_api::ExtensionId::new("example.tool-provider-a")?,
+        group: north_tools::ToolGroupId::new("filesystem")?,
+    }];
+    let fixture = host::Fixture::start(host::Options {
+        agents: registry(selectors)?,
+        models: catalog()?,
+        tools: vec![tools::ProviderConfig {
+            extension: "example.tool-provider-a".to_owned(),
+            tool: "echo".to_owned(),
+            group: "filesystem".to_owned(),
+            fail: false,
+            delay_ms: 0,
+            cancel: true,
+        }],
+        responses: vec![inference::Response::Calls(vec![call("echo")?])],
+        ..host::Options::default()
+    })
+    .await?;
+    let result = fixture.result()?;
+    // The executor cancelled the shared run token through its tool context.
+    assert!(result.contains("Cancelled"), "{result}");
+    assert_eq!(
+        tools::calls(&fixture.root, "example.tool-provider-a")?,
+        vec!["cancelled".to_owned()]
+    );
     fixture.stop().await?;
     Ok(())
 }

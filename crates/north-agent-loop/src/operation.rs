@@ -181,6 +181,14 @@ impl OperationHandler for AgentOperation {
         input: Turn,
     ) -> RuntimeFuture<'a, InvocationOutcome<Outcome>> {
         Box::pin(async move {
+            // The RAEP session is authenticated by the host and checked
+            // against the owner-scoped store at behavior admission. The
+            // Conversations store has no per-conversation principal: its
+            // instance is owner-scoped and the writer is the authoritative
+            // serialization boundary, so this operation cannot grant more
+            // conversation authority than the deployment already gives every
+            // session of its owner. The admission fingerprint commits the
+            // exact request, including the selected conversation.
             if !matches!(resource, ResourceRef::Session(_)) {
                 return Err(RuntimeError::NotFound);
             }

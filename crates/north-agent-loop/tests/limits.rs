@@ -27,11 +27,17 @@ fn echo_selector() -> R<Vec<north_tools::ToolSelector>> {
 }
 
 fn echo_config() -> support::tools::ProviderConfig {
+    echo_config_with(0)
+}
+
+fn echo_config_with(delay_ms: u64) -> support::tools::ProviderConfig {
     support::tools::ProviderConfig {
         extension: "example.tool-provider-a".to_owned(),
         tool: "echo".to_owned(),
         group: "filesystem".to_owned(),
         fail: false,
+        delay_ms,
+        cancel: false,
     }
 }
 
@@ -164,5 +170,62 @@ async fn an_invalid_configuration_rejects_initialization() -> R {
         .await;
         assert!(started.is_err(), "accepted invalid configuration: {text}");
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_deadline_governs_a_blocking_tool() -> R {
+    let started = std::time::Instant::now();
+    let fixture = host::Fixture::start(host::Options {
+        agents: registry(echo_selector()?)?,
+        models: catalog()?,
+        tools: vec![echo_config_with(5_000)],
+        responses: vec![inference::Response::Calls(vec![inference::Call {
+            name: "echo".to_owned(),
+            arguments: serde_json::from_str(r#"{"text":"x"}"#)?,
+        }])],
+        loop_config: Some("[execution]\ntimeout_ms = 1000\nwriter_wait_ms = 500\n".to_owned()),
+        ..host::Options::default()
+    })
+    .await?;
+    let result = fixture.result()?;
+    assert!(result.contains("DeadlineExceeded"), "{result}");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(4),
+        "the run waited for the tool instead of its deadline"
+    );
+    fixture.stop().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_tool_output_budget_is_aggregate_for_the_run() -> R {
+    let long = "x".repeat(800);
+    let call = || {
+        let arguments = serde_json::from_str(&format!(r#"{{"text":"{long}"}}"#))
+            .unwrap_or(serde_json::Value::Null);
+        inference::Call {
+            name: "echo".to_owned(),
+            arguments,
+        }
+    };
+    let fixture = host::Fixture::start(host::Options {
+        agents: registry(echo_selector()?)?,
+        models: catalog()?,
+        tools: vec![echo_config()],
+        responses: vec![
+            inference::Response::Calls(vec![call()]),
+            inference::Response::Calls(vec![call()]),
+            inference::Response::Text("never".to_owned()),
+        ],
+        loop_config: Some(
+            "[tools]\nmax_output_bytes = 1400\nmax_total_output_bytes = 1500\n".to_owned(),
+        ),
+        ..host::Options::default()
+    })
+    .await?;
+    let result = fixture.result()?;
+    assert!(result.contains("RequestLimit"), "{result}");
+    fixture.stop().await?;
     Ok(())
 }

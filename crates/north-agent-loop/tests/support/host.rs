@@ -116,10 +116,12 @@ impl Fixture {
             std::fs::write(
                 directory.join("provider.txt"),
                 format!(
-                    "tool={}\ngroup={}\nfail={}\n",
+                    "tool={}\ngroup={}\nfail={}\ndelay_ms={}\ncancel={}\n",
                     provider.tool,
                     provider.group,
                     u8::from(provider.fail),
+                    provider.delay_ms,
+                    u8::from(provider.cancel),
                 ),
             )?;
             registrations.push(Registration::new(

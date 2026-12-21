@@ -25,28 +25,29 @@ pub(super) async fn repair(
     state: &mut RunState,
     wait: &Wait,
 ) -> Result<(), LoopError> {
-    let mut calls: Vec<CallId> = Vec::new();
+    // Causal scan: a result must follow its unique call and appear once.
+    let mut order: Vec<CallId> = Vec::new();
+    let mut calls: BTreeSet<CallId> = BTreeSet::new();
     let mut results: BTreeSet<CallId> = BTreeSet::new();
     for message in &state.messages {
         for part in &message.parts {
             match part {
                 Part::ToolCall(call) => {
-                    if calls.contains(&call.call_id) {
+                    if !calls.insert(call.call_id) {
                         return Err(LoopError::InvalidHistory);
                     }
-                    calls.push(call.call_id);
+                    order.push(call.call_id);
                 }
-                Part::ToolResult(result) if !results.insert(result.call_id) => {
+                Part::ToolResult(result)
+                    if !calls.contains(&result.call_id) || !results.insert(result.call_id) =>
+                {
                     return Err(LoopError::InvalidHistory);
                 }
                 _ => {}
             }
         }
     }
-    if results.iter().any(|id| !calls.contains(id)) {
-        return Err(LoopError::InvalidHistory);
-    }
-    let repairs: Vec<ToolResultPart> = calls
+    let repairs: Vec<ToolResultPart> = order
         .into_iter()
         .filter(|id| !results.contains(id))
         .map(|id| ToolResultPart::error(id, INTERRUPTED))
