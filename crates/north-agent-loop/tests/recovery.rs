@@ -1,0 +1,120 @@
+//! Interrupted tool-call reconciliation without reexecution.
+#![cfg(feature = "native")]
+
+mod support;
+
+use norte_core::{Message, Part};
+use support::{R, agents, host, inference, models};
+
+fn registry() -> R<agents::Registry> {
+    let mut registry = agents::Registry::new();
+    let mut definition = agents::definition("alpha")?;
+    definition.tools.include = vec![north_tools::ToolSelector::Group {
+        extension: north_extension_api::ExtensionId::new("example.tool-provider-a")?,
+        group: north_tools::ToolGroupId::new("filesystem")?,
+    }];
+    registry.add(definition);
+    registry.with_default("alpha")
+}
+
+fn catalog() -> R<models::Catalog> {
+    let mut catalog = models::Catalog::new();
+    catalog.add("primary", "acme/edge", "family/model-a")?;
+    catalog.with_default("primary")
+}
+
+async fn start(
+    responses: Vec<inference::Response>,
+    scenario: &str,
+) -> R<host::Fixture> {
+    host::Fixture::start(host::Options {
+        agents: registry()?,
+        models: catalog()?,
+        tools: vec![support::tools::ProviderConfig {
+            extension: "example.tool-provider-a".to_owned(),
+            tool: "echo".to_owned(),
+            group: "filesystem".to_owned(),
+            fail: false,
+        }],
+        responses,
+        scenario: scenario.to_owned(),
+        ..host::Options::default()
+    })
+    .await
+}
+
+fn error_results(messages: &[Message]) -> Vec<String> {
+    messages
+        .iter()
+        .flat_map(|message| message.parts.iter())
+        .filter_map(|part| match part {
+            Part::ToolResult(result) if result.is_error => Some(
+                result
+                    .parts
+                    .iter()
+                    .filter_map(|part| match part {
+                        Part::Text(text) => Some(text.text.clone()),
+                        _ => None,
+                    })
+                    .collect::<String>(),
+            ),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn an_interrupted_call_is_closed_without_invoking_the_executor() -> R {
+    let fixture = start(
+        vec![inference::Response::Text("after".to_owned())],
+        "seed=interrupted\n",
+    )
+    .await?;
+    let history = fixture.history()?;
+    let repaired = error_results(&history);
+    assert_eq!(repaired.len(), 1, "{repaired:?}");
+    assert!(repaired[0].contains("interrupted"));
+    let calls = support::tools::calls(&fixture.root, "example.tool-provider-a")?;
+    assert_eq!(calls, Vec::<String>::new());
+    fixture.stop().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_committed_result_is_preserved_and_only_the_rest_is_repaired() -> R {
+    let fixture = start(
+        vec![inference::Response::Text("after".to_owned())],
+        "seed=partial\n",
+    )
+    .await?;
+    let history = fixture.history()?;
+    let repaired = error_results(&history);
+    assert_eq!(repaired.len(), 1, "{repaired:?}");
+    let committed = history
+        .iter()
+        .flat_map(|message| message.parts.iter())
+        .filter(|part| matches!(part, Part::ToolResult(result) if !result.is_error))
+        .count();
+    assert_eq!(committed, 1, "the authorized result must not be duplicated");
+    let calls = support::tools::calls(&fixture.root, "example.tool-provider-a")?;
+    assert_eq!(calls, Vec::<String>::new());
+    fixture.stop().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_second_pass_repairs_nothing() -> R {
+    let fixture = start(
+        vec![
+            inference::Response::Text("one".to_owned()),
+            inference::Response::Text("two".to_owned()),
+        ],
+        "seed=interrupted\nruns=2\n",
+    )
+    .await?;
+    let history = fixture.history()?;
+    assert_eq!(error_results(&history).len(), 1);
+    assert_eq!(fixture.inference.requests()?.len(), 2);
+    fixture.stop().await?;
+    Ok(())
+}

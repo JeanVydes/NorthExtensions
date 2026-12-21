@@ -8,7 +8,7 @@
 use crate::LoopError;
 use north_conversations::{
     AppendMessages, CommitReceipt, ConversationId, ConversationSnapshot, ConversationStore,
-    ConversationWriter, MessagePage, ReadRequest, Wait,
+    ConversationWriter, MessagePage, ReadRequest, StoreError, Wait,
 };
 use std::sync::Arc;
 
@@ -32,7 +32,7 @@ impl Storage {
         tokio::task::spawn_blocking(move || store.acquire_writer(id, &wait))
             .await
             .map_err(|_| LoopError::OutcomeUnknown)?
-            .map_err(LoopError::Storage)
+            .map_err(storage)
     }
 
     /// Releases a writer without modifying history.
@@ -41,7 +41,7 @@ impl Storage {
         tokio::task::spawn_blocking(move || store.release_writer(writer))
             .await
             .map_err(|_| LoopError::OutcomeUnknown)?
-            .map_err(LoopError::Storage)
+            .map_err(storage)
     }
 
     /// Reads the active segment head.
@@ -54,7 +54,7 @@ impl Storage {
         tokio::task::spawn_blocking(move || store.head(id, &wait))
             .await
             .map_err(|_| LoopError::OutcomeUnknown)?
-            .map_err(LoopError::Storage)
+            .map_err(storage)
     }
 
     /// Reads one bounded page through a snapshot.
@@ -67,7 +67,7 @@ impl Storage {
         tokio::task::spawn_blocking(move || store.read(request, &wait))
             .await
             .map_err(|_| LoopError::OutcomeUnknown)?
-            .map_err(LoopError::Storage)
+            .map_err(storage)
     }
 
     /// Appends one commit, returning the writer together with the result.
@@ -86,8 +86,17 @@ impl Storage {
             (writer, result)
         });
         match task.await {
-            Ok((writer, result)) => (Some(writer), result.map_err(LoopError::Storage)),
+            Ok((writer, result)) => (Some(writer), result.map_err(storage)),
             Err(_) => (None, Err(LoopError::OutcomeUnknown)),
         }
+    }
+}
+
+/// Maps storage wait semantics to the loop's own stop categories.
+fn storage(error: StoreError) -> LoopError {
+    match error {
+        StoreError::Cancelled => LoopError::Cancelled,
+        StoreError::TimedOut => LoopError::DeadlineExceeded,
+        other => LoopError::Storage(other),
     }
 }

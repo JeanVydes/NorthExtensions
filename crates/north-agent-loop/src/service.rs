@@ -99,6 +99,9 @@ impl LoopService {
         if self.shutdown.is_cancelled() {
             return Err(LoopError::ShuttingDown);
         }
+        if cancellation.is_cancelled() {
+            return Err(LoopError::Cancelled);
+        }
         let deadline = Instant::now()
             .checked_add(self.limits.timeout)
             .ok_or(LoopError::InvalidInput)?;

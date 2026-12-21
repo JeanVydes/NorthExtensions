@@ -58,7 +58,9 @@ pub(super) async fn load(
         }
         match page.next {
             Some(next) => {
-                if last.is_none_or(|previous| next <= previous) {
+                // The resume token is inclusive of the last returned entry, so
+                // progress means it advances beyond the previous token.
+                if last.is_none() || after.is_some_and(|previous| next <= previous) {
                     return Err(LoopError::InvalidHistory);
                 }
                 after = Some(next);

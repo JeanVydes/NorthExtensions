@@ -30,6 +30,8 @@ mod extension;
 #[cfg(feature = "native")]
 mod limits;
 #[cfg(feature = "native")]
+mod operation;
+#[cfg(feature = "native")]
 mod persistence;
 #[cfg(feature = "native")]
 mod projection;

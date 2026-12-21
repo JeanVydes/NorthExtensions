@@ -7,6 +7,7 @@ use north_agents::AgentsContract;
 use north_conversations::ConversationsContract;
 use north_extension_api::{Extension, ExtensionContext, ExtensionError};
 use north_inference_api::{InferenceContract, ModelCatalogContract};
+use north_operation_api::OperationContract;
 use north_tools::ToolProviderContract;
 use std::sync::Arc;
 
@@ -35,6 +36,7 @@ impl Extension for AgentLoopExtension {
             .map_err(|error| {
                 ExtensionError::message(format!("agent loop configuration: {error:?}"))
             })?;
+        let operations = context.require::<OperationContract>()?;
         let services = Services {
             agents: context.require::<AgentsContract>()?,
             conversations: context.require::<ConversationsContract>()?,
@@ -43,6 +45,12 @@ impl Extension for AgentLoopExtension {
             providers: context.require_all_with_origin::<ToolProviderContract>()?,
         };
         let service = Arc::new(LoopService::new(services, limits));
+        let loop_service = Arc::clone(&service) as Arc<dyn crate::AgentLoop>;
+        let source = crate::operation::AgentOperationSource::source(loop_service)
+            .map_err(|error| ExtensionError::message(format!("agent loop operation: {error}")))?;
+        operations
+            .contribute(source)
+            .map_err(|error| ExtensionError::message(format!("agent loop operation: {error}")))?;
         context.publish::<AgentLoopContract>(Arc::clone(&service) as Arc<dyn crate::AgentLoop>)?;
         self.service = Some(service);
         Ok(())

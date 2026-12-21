@@ -26,6 +26,10 @@ cardinality = "exactly-one"
 version = "1.0.0"
 cardinality = "exactly-one"
 
+[requires."north.operations.contribute"]
+version = "0.1.0"
+cardinality = "exactly-one"
+
 [requires."north.tools.provider"]
 version = "1.0.0"
 cardinality = "zero-or-more"
