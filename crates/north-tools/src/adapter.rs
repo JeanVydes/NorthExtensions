@@ -77,11 +77,11 @@ impl AnyFunction for CapturedFunction {
     }
 
     async fn execute(&self, context: &ToolContext, arguments: &Value) -> SdkResult<ToolOutput> {
-        if !self.access.permitted() || context.is_cancelled() {
+        if !self.access.permitted() {
             return Err(Error::InvalidInput("tool access denied".to_owned()));
         }
         let result = self.inner.execute(context, arguments).await;
-        if !self.access.permitted() || context.is_cancelled() {
+        if !self.access.permitted() {
             return Err(Error::InvalidInput("tool access denied".to_owned()));
         }
         result
