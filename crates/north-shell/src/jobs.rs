@@ -163,39 +163,11 @@ impl JobRegistry {
                 }
                 () = context.cancelled(), if !cancel_sent => {
                     cancel_sent = true;
-                    if let Some(result) = self.cancel_if_attached(id)? {
+                    if let Some(result) = self.cancel_if_attached(id, pid, &observer)? {
                         return Ok(result);
                     }
                 }
             }
-        }
-    }
-
-    fn cancel_if_attached(&self, id: JobId) -> Result<Option<ShellToolResult>, ShellError> {
-        // Check under the lock so a concurrent detach always wins
-        // over caller-turn cancellation and keeps the job alive.
-        let table = self.lock_table()?;
-        let entry = table.entries.get(&id).ok_or(ShellError::NotFound)?;
-        match &entry.state {
-            JobState::Running {
-                attached: true,
-                cancel,
-                ..
-            } => {
-                cancel.cancel();
-                Ok(None)
-            }
-            JobState::Running {
-                attached: false, ..
-            } => {
-                let view = entry.view();
-                Ok(Some(ShellToolResult {
-                    output: render_detached_view(id, &view)?,
-                }))
-            }
-            JobState::Finished { output, pid, .. } => Ok(Some(ShellToolResult {
-                output: render_with_job(id, output, *pid)?,
-            })),
         }
     }
 

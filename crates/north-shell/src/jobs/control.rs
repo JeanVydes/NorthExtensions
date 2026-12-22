@@ -80,6 +80,40 @@ impl JobRegistry {
         }
     }
 
+    /// Cancels an attached job atomically; falls back to `observer` if evicted after finish.
+    pub(super) fn cancel_if_attached(
+        &self,
+        id: JobId,
+        pid: Option<u32>,
+        observer: &tokio::sync::watch::Receiver<Option<norte_tools::ShellOutput>>,
+    ) -> Result<Option<super::ShellToolResult>, ShellError> {
+        let table = self.lock_table()?;
+        let Some(entry) = table.entries.get(&id) else {
+            let output = observer.borrow().clone().ok_or(ShellError::NotFound)?;
+            return Ok(Some(super::ShellToolResult {
+                output: super::render::render_with_job(id, &output, pid)?,
+            }));
+        };
+        match &entry.state {
+            JobState::Running {
+                attached: true,
+                cancel,
+                ..
+            } => {
+                cancel.cancel();
+                Ok(None)
+            }
+            JobState::Running {
+                attached: false, ..
+            } => Ok(Some(super::ShellToolResult {
+                output: super::render::render_detached_view(id, &entry.view())?,
+            })),
+            JobState::Finished { output, pid, .. } => Ok(Some(super::ShellToolResult {
+                output: super::render::render_with_job(id, output, *pid)?,
+            })),
+        }
+    }
+
     /// Signals idempotent cancellation of a job's own process token.
     pub(crate) fn cancel(
         &self,
