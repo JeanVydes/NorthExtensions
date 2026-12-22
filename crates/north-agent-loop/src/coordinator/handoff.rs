@@ -25,13 +25,16 @@ impl Coordinator {
         execution: LoopExecutionId,
     ) -> Option<AdmittedInput> {
         let slot = self.conversations.get_mut(&conversation)?;
-        if slot.active.as_ref().map(|a| a.id) != Some(execution) {
+        let active = slot.active.as_ref()?;
+        if active.id != execution {
             return None;
         }
-        let item = slot
-            .pending
-            .iter_mut()
-            .find(|item| item.delivery == DeliveryPolicy::Steer && !item.in_flight)?;
+        let active_agent = active.agent.as_ref();
+        let item = slot.pending.iter_mut().find(|item| {
+            item.delivery == DeliveryPolicy::Steer
+                && !item.in_flight
+                && (item.agent.is_none() || item.agent.as_ref() == active_agent)
+        })?;
         item.in_flight = true;
         Some(item.clone())
     }
@@ -75,11 +78,13 @@ impl Coordinator {
     ) -> SteerBoundary {
         if !self.shutting_down
             && self.conversations.get(&conversation).is_some_and(|slot| {
-                slot.active.as_ref().map(|a| a.id) == Some(execution)
-                    && slot
-                        .pending
-                        .iter()
-                        .any(|item| item.delivery == DeliveryPolicy::Steer)
+                slot.active.as_ref().is_some_and(|active| {
+                    active.id == execution
+                        && slot.pending.iter().any(|item| {
+                            item.delivery == DeliveryPolicy::Steer
+                                && (item.agent.is_none() || item.agent == active.agent)
+                        })
+                })
             })
         {
             return SteerBoundary::Continue;
@@ -250,6 +255,7 @@ impl Coordinator {
         slot.active = Some(ActiveSlot {
             id,
             initial_input: input.input,
+            agent: input.agent.clone(),
             cancel: cancel.clone(),
             finishing: false,
         });

@@ -170,7 +170,8 @@ impl JobTable {
                 entry.correlation,
             );
         }
-        self.evict(config);
+        // Eviction runs in JobRegistry::spawn_worker AFTER emit_completion queues
+        // any pending notification, preserving correlation liveness across the boundary.
         notify_target
     }
 

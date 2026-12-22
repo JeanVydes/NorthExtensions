@@ -23,6 +23,10 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 use uuid::Uuid;
 
+#[cfg(test)]
+#[path = "notifications_tests.rs"]
+mod tests;
+
 /// Upper bound on retained opaque `CorrelationId <-> ConversationId` correlations.
 const MAX_CORRELATIONS: usize = 4096;
 /// Maximum admission attempts for one notification under transient backpressure.
@@ -45,6 +49,7 @@ pub(crate) struct CorrelationTarget {
 pub(crate) struct CorrelationMap {
     by_correlation: HashMap<CorrelationId, CorrelationTarget>,
     by_target: HashMap<(ConversationId, AgentId), CorrelationId>,
+    pins: HashMap<CorrelationId, usize>,
     order: VecDeque<CorrelationId>,
 }
 
@@ -54,14 +59,15 @@ impl CorrelationMap {
         Self {
             by_correlation: HashMap::new(),
             by_target: HashMap::new(),
+            pins: HashMap::new(),
             order: VecDeque::new(),
         }
     }
 
     /// Returns the opaque `CorrelationId` assigned to `(conversation, agent)`,
-    /// refreshing recency without overwriting any other agent's correlation.
-    /// Evicts the oldest unpinned entry at capacity; returns `None` only when
-    /// every slot is pinned.
+    /// increments its in-flight pin count atomically so it cannot be evicted
+    /// before a tool registers its job, and skips both in-flight pinned and
+    /// provider-active entries during eviction.
     pub(crate) fn correlation_for(
         &mut self,
         conversation: ConversationId,
@@ -72,10 +78,15 @@ impl CorrelationMap {
         if let Some(&existing) = self.by_target.get(&key) {
             self.order.retain(|item| *item != existing);
             self.order.push_back(existing);
+            let count = self.pins.entry(existing).or_insert(0);
+            *count = count.saturating_add(1);
             return Some(existing);
         }
         while self.order.len() >= MAX_CORRELATIONS {
-            let pos = self.order.iter().position(|cid| !is_pinned(*cid))?;
+            let pos = self
+                .order
+                .iter()
+                .position(|cid| !self.pins.contains_key(cid) && !is_pinned(*cid))?;
             let victim = self.order.remove(pos)?;
             if let Some(target) = self.by_correlation.remove(&victim) {
                 self.by_target.remove(&(target.conversation, target.agent));
@@ -90,8 +101,19 @@ impl CorrelationMap {
             },
         );
         self.by_target.insert(key, correlation);
+        self.pins.insert(correlation, 1);
         self.order.push_back(correlation);
         Some(correlation)
+    }
+
+    /// Releases one in-flight pin acquired by [`Self::correlation_for`].
+    pub(crate) fn unpin(&mut self, correlation: CorrelationId) {
+        if let Some(count) = self.pins.get_mut(&correlation) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                self.pins.remove(&correlation);
+            }
+        }
     }
 
     /// Resolves an opaque `CorrelationId` back to its conversation and agent.
@@ -190,13 +212,42 @@ async fn deliver(inner: &Arc<Inner>, provider: &ExtensionId, notification: ToolN
     }
 }
 
+/// RAII pin holding one in-flight correlation reference from `ToolContext`
+/// creation until tool batch completion so LRU eviction cannot discard it.
+pub(crate) struct CorrelationPin {
+    inner: Arc<Inner>,
+    id: CorrelationId,
+}
+
+impl CorrelationPin {
+    pub(crate) fn new(inner: Arc<Inner>, id: CorrelationId) -> Self {
+        Self { inner, id }
+    }
+
+    pub(crate) fn id(&self) -> CorrelationId {
+        self.id
+    }
+}
+
+impl Drop for CorrelationPin {
+    fn drop(&mut self) {
+        self.inner.unpin_correlation(self.id);
+    }
+}
+
 impl Inner {
     pub(crate) fn record_dropped_notification(&self) {
         let _ = self.dropped_notifications.fetch_add(1, Ordering::Relaxed);
     }
 
-    pub(crate) fn dropped_notifications(&self) -> u64 {
-        self.dropped_notifications.load(Ordering::Relaxed)
+    pub(crate) fn dropped_notifications(&self) -> crate::NotificationDropStats {
+        let consumer = self.dropped_notifications.load(Ordering::Relaxed);
+        let provider = self.notification_sources().map_or(0, |sources| {
+            sources
+                .iter()
+                .fold(0_u64, |acc, src| acc.saturating_add(src.dropped_count()))
+        });
+        crate::NotificationDropStats { consumer, provider }
     }
 }
 
