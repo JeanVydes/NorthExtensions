@@ -67,6 +67,7 @@ pub(super) async fn load(
     let mut messages: Vec<Message> = Vec::new();
     let mut evidence = Vec::new();
     let mut items = Vec::new();
+    let mut provenances = Vec::new();
     let mut history_bytes = 0_usize;
     loop {
         let page = storage
@@ -93,6 +94,7 @@ pub(super) async fn load(
             }
             last = Some(entry.sequence);
             items.push(entry.reference.item_id);
+            provenances.push(entry.provenance);
             evidence.push(entry.evidence);
             messages.push(entry.message);
         }
@@ -115,6 +117,8 @@ pub(super) async fn load(
         snapshot,
         messages,
         evidence,
+        item_ids: items,
+        provenances,
         history_bytes,
         last_assistant: None,
         inferences: 0,
@@ -273,6 +277,8 @@ async fn append_one(
     state.history_bytes = state.history_bytes.saturating_add(size);
     state.messages.push(message);
     state.evidence.push(evidence);
+    state.item_ids.push(item_id);
+    state.provenances.push(provenance.clone());
     let reference = MessageRef {
         conversation_id: state.snapshot.conversation_id,
         segment_id: receipt.segment_id,

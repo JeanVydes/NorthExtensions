@@ -40,3 +40,7 @@ cardinality = "zero-or-more"
 [requires."north.tools.notifications"]
 version = "0.1.0"
 cardinality = "zero-or-more"
+
+[requires."north.agent-loop.context-manager"]
+version = "0.1.0"
+cardinality = "zero-or-one"

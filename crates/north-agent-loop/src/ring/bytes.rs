@@ -34,7 +34,8 @@ pub(super) fn entry_bytes(base: usize, event: &ObservationEvent, has_access: boo
         ObservationEvent::UsageUpdated { total } => usage_bytes(total),
         ObservationEvent::Terminal { outcome } => outcome.usage.attempts.iter().fold(
             std::mem::size_of::<crate::outcome::RunOutcome>()
-                .saturating_add(usage_bytes(&outcome.usage.total)),
+                .saturating_add(usage_bytes(&outcome.usage.total))
+                .saturating_add(usage_bytes(&outcome.usage.compaction_total)),
             |acc, attempt| {
                 acc.saturating_add(std::mem::size_of::<InferenceAttemptRecord>())
                     .saturating_add(attempt.execution.as_str().len())

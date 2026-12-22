@@ -1,6 +1,8 @@
 //! Owned conversational execution with linearized terminal boundary, steering
 //! consumption, bounded settlement, and fair permit handoff.
 
+mod compaction;
+mod compaction_validate;
 mod history;
 mod inference;
 mod recovery;
@@ -18,7 +20,8 @@ use crate::persistence::Storage;
 use crate::service::{LoopService, RunContext};
 use norte_core::Message;
 use north_conversations::{
-    ContentRevision, ConversationSnapshot, ConversationWriter, MessageEvidence, MessageRef, Wait,
+    ContentRevision, ConversationSnapshot, ConversationWriter, ItemId, MessageEvidence,
+    MessageProvenance, MessageRef, Wait,
 };
 use std::sync::Arc;
 use tokio::sync::OwnedSemaphorePermit;
@@ -30,6 +33,8 @@ pub(crate) struct RunState {
     pub(crate) revision: ContentRevision,
     pub(crate) messages: Vec<Message>,
     pub(crate) evidence: Vec<MessageEvidence>,
+    pub(crate) item_ids: Vec<ItemId>,
+    pub(crate) provenances: Vec<MessageProvenance>,
     pub(crate) history_bytes: usize,
     pub(crate) last_assistant: Option<MessageRef>,
     pub(crate) inferences: u32,

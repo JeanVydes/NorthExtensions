@@ -13,6 +13,9 @@ use std::sync::Arc;
 /// Maximum bounded re-checks when concurrent terminal-input evictions advance
 /// `history_epoch` during an out-of-lock historical store lookup.
 const MAX_RECONCILE_ATTEMPTS: usize = 8;
+/// Bounded predecessor segment traversal depth for longitudinal `ItemId`
+/// idempotency across compaction transitions (C9-W13, C9-W14).
+const MAX_SEGMENT_LOOKUP_DEPTH: usize = 64;
 
 enum PriorLookup {
     InMemory(ReconciliationState),
@@ -48,23 +51,40 @@ impl Inner {
             let task = self.tasks.spawn_blocking(move || {
                 let _permit = permit;
                 let Some(head) = store.head(conversation_id, &wait)? else {
-                    return Ok(None);
+                    return Ok(Ok(None));
                 };
-                store.resolve(
-                    MessageRef {
-                        conversation_id,
-                        segment_id: head.segment_id,
-                        item_id,
-                    },
-                    &wait,
-                )
+                let mut current = Some(head.segment_id);
+                for _ in 0..MAX_SEGMENT_LOOKUP_DEPTH {
+                    let Some(segment_id) = current else {
+                        return Ok(Ok(None));
+                    };
+                    if let Some(entry) = store.resolve(
+                        MessageRef {
+                            conversation_id,
+                            segment_id,
+                            item_id,
+                        },
+                        &wait,
+                    )? {
+                        return Ok(Ok(Some(entry)));
+                    }
+                    let Some(info) = store.segment_info(conversation_id, segment_id, &wait)? else {
+                        return Ok(Ok(None));
+                    };
+                    current = info.metadata.previous;
+                }
+                if current.is_some() {
+                    // Fail closed instead of risking duplicate execution past the traversal bound.
+                    return Ok(Err(LoopError::OutcomeUnknown));
+                }
+                Ok(Ok(None))
             });
             (epoch, task)
         };
         let entry = lookup
             .await
             .map_err(|_| LoopError::OutcomeUnknown)?
-            .map_err(storage)?;
+            .map_err(storage)??;
         let state = match entry {
             None => None,
             Some(entry)

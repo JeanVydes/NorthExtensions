@@ -1,0 +1,33 @@
+[extension]
+id = "north.compaction"
+name = "Context Compaction"
+version = "0.1.0"
+description = "Configurable boundary, background seamless, and manual conversation context compaction"
+
+[compatibility]
+extension_api = "0.1.0"
+
+[provides."north.agent-loop.context-manager"]
+version = "0.1.0"
+
+[provides."north.compaction.compact"]
+version = "0.1.0"
+
+[provides."north.compaction.status"]
+version = "0.1.0"
+
+[requires."north.conversations.store"]
+version = "0.2.0"
+cardinality = "exactly-one"
+
+[requires."north.inference.catalog"]
+version = "1.0.0"
+cardinality = "exactly-one"
+
+[requires."north.inference.execute"]
+version = "1.0.0"
+cardinality = "exactly-one"
+
+[requires."north.operations.contribute"]
+version = "0.1.0"
+cardinality = "exactly-one"

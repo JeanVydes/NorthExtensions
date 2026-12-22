@@ -68,8 +68,11 @@ pub struct InferenceAttemptRecord {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ExecutionUsage {
     /// Sum of observed token counts across all attempts (completed, failed,
-    /// and cancelled).
+    /// cancelled, and compaction inference).
     pub total: Usage,
+    /// Separate sum of observed token counts spent on compaction inference
+    /// (also included in `total`).
+    pub compaction_total: Usage,
     /// Per-attempt correlation records in execution order.
     pub attempts: Vec<InferenceAttemptRecord>,
 }
@@ -80,6 +83,13 @@ impl ExecutionUsage {
     pub fn record(&mut self, record: InferenceAttemptRecord) {
         add_usage(&mut self.total, &record.usage);
         self.attempts.push(record);
+    }
+
+    /// Records usage consumed by context compaction both separately in
+    /// `compaction_total` and inside `total`.
+    pub fn record_compaction(&mut self, usage: &Usage) {
+        add_usage(&mut self.compaction_total, usage);
+        add_usage(&mut self.total, usage);
     }
 }
 

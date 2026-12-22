@@ -2,6 +2,7 @@
 //! assistant commit with continuity settlement, and tool batch orchestration.
 
 use super::RunState;
+use super::compaction;
 use super::history;
 use super::inference;
 use super::settlement;
@@ -24,7 +25,8 @@ enum Decision {
 
 #[allow(
     clippy::too_many_arguments,
-    reason = "main turn loop orchestrates inference, assistant commit, tool batch, and steering"
+    clippy::too_many_lines,
+    reason = "main turn loop orchestrates inference, assistant commit, tool batch, steering, and optional compaction"
 )]
 pub(super) async fn drive_loop(
     service: &LoopService,
@@ -40,6 +42,7 @@ pub(super) async fn drive_loop(
     loop {
         context.check()?;
         commit_pending_steers(service, storage, state, wait, context).await?;
+        compaction::maybe_compact(service, storage, resolved, state, seen, wait, context).await?;
         if state.inferences >= limits.max_inferences.get() {
             return Ok(RunTermination::InferenceLimit);
         }

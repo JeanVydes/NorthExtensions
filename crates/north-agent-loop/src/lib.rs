@@ -17,6 +17,7 @@
 //! Without default features (`native`), only the public contracts and typed
 //! domain models are compiled.
 
+mod context_manager;
 mod contract;
 mod error;
 mod identity;
@@ -56,6 +57,10 @@ mod service;
 #[cfg(feature = "native")]
 pub use extension::extension;
 
+pub use context_manager::{
+    BudgetMeasurement, ContextBudgetSnapshot, ContextManager, ContextManagerContract,
+    ContextManagerError, ContextPrepareRequest, ContextStrategyKind, ContextTransition,
+};
 pub use contract::{AgentLoopContract, ExternalInputContract};
 pub use error::LoopError;
 pub use identity::{InputId, LoopExecutionId, ObservationCursor};
