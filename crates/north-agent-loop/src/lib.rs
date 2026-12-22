@@ -155,6 +155,12 @@ pub trait AgentLoop: Send + Sync {
         request: SubmitRequest,
         cancellation: CancellationToken,
     ) -> Result<RunOutcome, LoopError>;
+
+    /// Returns the number of correlated tool notifications dropped after
+    /// permanent rejection or exhausted admission retries.
+    fn dropped_notifications(&self) -> u64 {
+        0
+    }
 }
 
 /// Consumer-scoped handle for authenticated extension-originated inputs.

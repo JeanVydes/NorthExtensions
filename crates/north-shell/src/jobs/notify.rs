@@ -57,10 +57,12 @@ impl JobRegistry {
         let mut need_retry = false;
         if let Ok(mut subs) = self.subscribers.lock() {
             let max_pending = self.config.max_retained_results;
-            subs.retain_mut(|sub| match sub.sender.try_send(notification.clone()) {
-                Ok(()) => true,
-                Err(mpsc::error::TrySendError::Closed(_)) => false,
-                Err(mpsc::error::TrySendError::Full(_)) => {
+            subs.retain_mut(|sub| {
+                // Preserve FIFO order when older completions are still queued.
+                if !sub.pending.is_empty() {
+                    if sub.sender.is_closed() {
+                        return false;
+                    }
                     if !sub.pending.contains(&id) {
                         if sub.pending.len() >= max_pending {
                             let _ = sub.pending.pop_front();
@@ -69,7 +71,22 @@ impl JobRegistry {
                         sub.pending.push_back(id);
                     }
                     need_retry = true;
-                    true
+                    return true;
+                }
+                match sub.sender.try_send(notification.clone()) {
+                    Ok(()) => true,
+                    Err(mpsc::error::TrySendError::Closed(_)) => false,
+                    Err(mpsc::error::TrySendError::Full(_)) => {
+                        if !sub.pending.contains(&id) {
+                            if sub.pending.len() >= max_pending {
+                                let _ = sub.pending.pop_front();
+                                let _ = self.dropped_notifications.fetch_add(1, Ordering::Relaxed);
+                            }
+                            sub.pending.push_back(id);
+                        }
+                        need_retry = true;
+                        true
+                    }
                 }
             });
         }

@@ -131,6 +131,7 @@ async fn notifications_deliver_reliably_dedup_and_enforce_authority() -> R {
         5,
         "expected 5 unique notifications: {final_notes:?}"
     );
+    assert_eq!(loop_svc.dropped_notifications(), 0);
     running.shutdown().await?;
     Ok(())
 }

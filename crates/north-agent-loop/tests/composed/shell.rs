@@ -1,4 +1,4 @@
-//! Real composed-daemon witness tests for `north-shell` (W01-W06, W09-W11).
+//! Real composed-daemon witness tests for `north-shell` (discovery, W09, W01, W11, W02, W04).
 
 use super::shell_client::{
     JobResponseWire, ShellInput, call_shell_op, decode_response, exchange, install_shell_daemon,

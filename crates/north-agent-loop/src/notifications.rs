@@ -40,11 +40,11 @@ pub(crate) struct CorrelationTarget {
 }
 
 /// Bounded LRU bidirectional map between opaque tool correlation IDs and
-/// canonical conversation/agent targets. Active correlations pinned by tool
-/// providers are skipped during eviction.
+/// canonical `(ConversationId, AgentId)` targets. Active correlations pinned
+/// by tool providers are skipped during eviction.
 pub(crate) struct CorrelationMap {
     by_correlation: HashMap<CorrelationId, CorrelationTarget>,
-    by_conversation: HashMap<ConversationId, CorrelationId>,
+    by_target: HashMap<(ConversationId, AgentId), CorrelationId>,
     order: VecDeque<CorrelationId>,
 }
 
@@ -53,33 +53,32 @@ impl CorrelationMap {
     pub(crate) fn new() -> Self {
         Self {
             by_correlation: HashMap::new(),
-            by_conversation: HashMap::new(),
+            by_target: HashMap::new(),
             order: VecDeque::new(),
         }
     }
 
-    /// Returns the opaque `CorrelationId` assigned to `conversation`, updating
-    /// the originating `agent` and refreshing recency. Evicts the oldest
-    /// unpinned entry at capacity; returns `None` only when every slot is pinned.
+    /// Returns the opaque `CorrelationId` assigned to `(conversation, agent)`,
+    /// refreshing recency without overwriting any other agent's correlation.
+    /// Evicts the oldest unpinned entry at capacity; returns `None` only when
+    /// every slot is pinned.
     pub(crate) fn correlation_for(
         &mut self,
         conversation: ConversationId,
         agent: AgentId,
         is_pinned: impl Fn(CorrelationId) -> bool,
     ) -> Option<CorrelationId> {
-        if let Some(&existing) = self.by_conversation.get(&conversation) {
+        let key = (conversation, agent.clone());
+        if let Some(&existing) = self.by_target.get(&key) {
             self.order.retain(|item| *item != existing);
             self.order.push_back(existing);
-            if let Some(target) = self.by_correlation.get_mut(&existing) {
-                target.agent = agent;
-            }
             return Some(existing);
         }
         while self.order.len() >= MAX_CORRELATIONS {
             let pos = self.order.iter().position(|cid| !is_pinned(*cid))?;
             let victim = self.order.remove(pos)?;
             if let Some(target) = self.by_correlation.remove(&victim) {
-                self.by_conversation.remove(&target.conversation);
+                self.by_target.remove(&(target.conversation, target.agent));
             }
         }
         let correlation = CorrelationId::new();
@@ -90,7 +89,7 @@ impl CorrelationMap {
                 agent,
             },
         );
-        self.by_conversation.insert(conversation, correlation);
+        self.by_target.insert(key, correlation);
         self.order.push_back(correlation);
         Some(correlation)
     }
@@ -194,6 +193,10 @@ async fn deliver(inner: &Arc<Inner>, provider: &ExtensionId, notification: ToolN
 impl Inner {
     pub(crate) fn record_dropped_notification(&self) {
         let _ = self.dropped_notifications.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(crate) fn dropped_notifications(&self) -> u64 {
+        self.dropped_notifications.load(Ordering::Relaxed)
     }
 }
 
