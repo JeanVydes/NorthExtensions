@@ -31,11 +31,17 @@ pub mod inference;
 #[allow(unused_imports, reason = "re-exported for test binaries")]
 pub use inference::{FakeInference, usage};
 
+pub type R<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
+
+/// Builds a deterministic [`BindingDescriptor`] for compaction tests.
+///
+/// # Errors
+/// Returns an error if the alias, provider, model, or capabilities are invalid.
 pub fn binding(
     alias: &str,
     max_context: Option<u64>,
     max_output: Option<u64>,
-) -> BindingDescriptor {
+) -> R<BindingDescriptor> {
     let mut builder = GenerationCapabilities::builder();
     if let Some(mc) = max_context {
         builder = builder.max_context(mc);
@@ -43,14 +49,11 @@ pub fn binding(
     if let Some(mo) = max_output {
         builder = builder.max_output(mo);
     }
-    BindingDescriptor {
-        alias: BindingAlias::new(alias).unwrap(),
-        model: ModelRef::new(
-            ProviderId::new("openai").unwrap(),
-            ModelId::new("fake-model").unwrap(),
-        ),
-        capabilities: builder.build().unwrap(),
-    }
+    Ok(BindingDescriptor {
+        alias: BindingAlias::new(alias)?,
+        model: ModelRef::new(ProviderId::new("openai")?, ModelId::new("fake-model")?),
+        capabilities: builder.build()?,
+    })
 }
 
 pub struct FakeCatalog {
@@ -70,9 +73,10 @@ impl ModelCatalog for FakeCatalog {
                 .find(|b| b.alias == *alias)
                 .cloned()
                 .ok_or_else(|| SelectionError::BindingUnavailable(alias.clone())),
-            _ => Err(SelectionError::BindingUnavailable(
-                BindingAlias::new("unknown").unwrap(),
-            )),
+            ModelSelection::Model { provider, model } => Err(SelectionError::ModelUnavailable {
+                provider: provider.clone(),
+                model: model.clone(),
+            }),
         }
     }
 
@@ -114,7 +118,7 @@ impl Extension for CaptureStoreExt {
         CAPTURED
             .get_or_init(|| Mutex::new(BTreeMap::new()))
             .lock()
-            .unwrap()
+            .map_err(|_| ExtensionError::message("capture mutex poisoned"))?
             .insert(key, store);
         Ok(())
     }
@@ -130,15 +134,19 @@ pub struct TestStore {
     pub store: CapturedStore,
 }
 
-pub async fn open_store() -> TestStore {
-    let dir = tempfile::tempdir().unwrap();
+/// Opens an isolated `north-conversations` JSONL store via the extension host.
+///
+/// # Errors
+/// Returns an error if temporary directory creation, manifest parsing, or initialization fails.
+pub async fn open_store() -> R<TestStore> {
+    let dir = tempfile::tempdir()?;
     let cfg = dir.path().join("north.toml");
-    std::fs::write(&cfg, "").unwrap();
-    let root = InstanceRoot::for_config(&cfg).unwrap();
-    root.ensure_layout().unwrap();
-    let digest = ManifestDigest::parse_hex("ab".repeat(32)).unwrap();
+    std::fs::write(&cfg, "")?;
+    let root = InstanceRoot::for_config(&cfg)?;
+    root.ensure_layout()?;
+    let digest = ManifestDigest::parse_hex("ab".repeat(32))?;
     let conv_manifest =
-        manifest::parse(include_bytes!("../../north-conversations/extension.toml")).unwrap();
+        manifest::parse(include_bytes!("../../north-conversations/extension.toml"))?;
     let cap_manifest = manifest::parse(
         br#"[extension]
 id = "example.capture"
@@ -151,8 +159,7 @@ extension_api = "0.1.0"
 version = "0.2.0"
 cardinality = "exactly-one"
 "#,
-    )
-    .unwrap();
+    )?;
     let registrations = vec![
         Registration::new(
             conv_manifest,
@@ -162,32 +169,38 @@ cardinality = "exactly-one"
         ),
         Registration::new(cap_manifest, None, digest, capture_factory),
     ];
-    let running = initialize_all(registrations, &root, &EmptyHost)
-        .await
-        .unwrap();
-    let key = root.extension_dir(&ExtensionId::new("example.capture").unwrap());
+    let running = initialize_all(registrations, &root, &EmptyHost).await?;
+    let key = root.extension_dir(&ExtensionId::new("example.capture")?);
     let store = CAPTURED
         .get()
-        .unwrap()
+        .ok_or("capture map missing")?
         .lock()
-        .unwrap()
+        .map_err(|_| "capture mutex poisoned")?
         .remove(&key)
-        .unwrap();
-    TestStore {
+        .ok_or("captured store missing")?;
+    Ok(TestStore {
         _dir: dir,
         _running: running,
         store,
-    }
+    })
 }
 
-pub fn origin() -> ExtensionId {
-    ExtensionId::new("north.compaction").unwrap()
+/// Canonical test origin identifier for `north.compaction`.
+///
+/// # Errors
+/// Returns an error if the static extension identifier fails validation.
+pub fn origin() -> R<ExtensionId> {
+    Ok(ExtensionId::new("north.compaction")?)
 }
 
+/// Seeds a new conversation with the provided ordered messages.
+///
+/// # Errors
+/// Returns an error if creating the conversation fails.
 pub fn seed_conversation(
     store: &CapturedStore,
     messages: Vec<(ItemId, Message, MessageProvenance)>,
-) -> (ConversationId, SegmentId) {
+) -> R<(ConversationId, SegmentId)> {
     let id = ConversationId::generate();
     let new_messages = messages
         .into_iter()
@@ -198,20 +211,19 @@ pub fn seed_conversation(
             evidence: MessageEvidence::default(),
         })
         .collect();
-    store
-        .create(
-            CreateConversation {
-                id,
-                operation_id: OperationId::generate(),
-                name: ConversationName::new("test").unwrap(),
-                messages: new_messages,
-            },
-            &Wait::new(Duration::from_secs(5)),
-        )
-        .unwrap();
-    (id, SegmentId::root(id))
+    store.create(
+        CreateConversation {
+            id,
+            operation_id: OperationId::generate(),
+            name: ConversationName::new("test")?,
+            messages: new_messages,
+        },
+        &Wait::new(Duration::from_secs(5)),
+    )?;
+    Ok((id, SegmentId::root(id)))
 }
 
+#[must_use]
 pub fn make_request(
     conversation: ConversationId,
     segment_id: SegmentId,

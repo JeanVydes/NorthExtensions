@@ -8,8 +8,10 @@ use north_agent_loop::BudgetMeasurement;
 use north_compaction::{CompactionConfig, StrategyMode, evaluate_budget, reached, threshold_bps};
 use north_conversations::{ConversationId, ItemId, SegmentId};
 
+use support::R;
+
 #[test]
-fn c9_w26_rejects_invalid_and_unknown_config() {
+fn c9_w26_rejects_invalid_and_unknown_config() -> R {
     assert!(CompactionConfig::from_toml("").is_ok());
     assert!(
         CompactionConfig::from_toml(
@@ -50,20 +52,20 @@ fn c9_w26_rejects_invalid_and_unknown_config() {
     // Dangling symlink config.toml is rejected (never silently falls back to defaults).
     #[cfg(unix)]
     {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir()?;
         let target = dir.path().join("missing.toml");
-        std::os::unix::fs::symlink(&target, dir.path().join("config.toml")).unwrap();
+        std::os::unix::fs::symlink(&target, dir.path().join("config.toml"))?;
         assert!(CompactionConfig::load_dir(dir.path()).is_err());
     }
     // Fail-closed authority defaults: only north.agent-loop, no global status, no manual all.
     let def = CompactionConfig::default();
     assert!(
         def.authority
-            .allows_consumer(&north_extension_api::ExtensionId::new("north.agent-loop").unwrap())
+            .allows_consumer(&north_extension_api::ExtensionId::new("north.agent-loop")?)
     );
     assert!(
         !def.authority
-            .allows_consumer(&north_extension_api::ExtensionId::new("example.other").unwrap())
+            .allows_consumer(&north_extension_api::ExtensionId::new("example.other")?)
     );
     assert!(!def.authority.allow_global_status);
     assert!(
@@ -87,12 +89,13 @@ fn c9_w26_rejects_invalid_and_unknown_config() {
             .is_err()
     );
     // Boundary strategy parses cleanly.
-    let bd = CompactionConfig::from_toml("[compaction]\nstrategy = \"boundary\"\n").unwrap();
+    let bd = CompactionConfig::from_toml("[compaction]\nstrategy = \"boundary\"\n")?;
     assert_eq!(bd.strategy, StrategyMode::Boundary);
+    Ok(())
 }
 
 #[test]
-fn c9_w17_budget_accounts_for_reserves_multimodal_observed_unknown_and_model_switch() {
+fn c9_w17_budget_accounts_for_reserves_multimodal_observed_unknown_and_model_switch() -> R {
     let cfg = CompactionConfig::default();
     let conv = ConversationId::generate();
     let seg = SegmentId::root(conv);
@@ -102,7 +105,7 @@ fn c9_w17_budget_accounts_for_reserves_multimodal_observed_unknown_and_model_swi
             Role::User,
             vec![Part::Media(MediaPart {
                 kind: norte_core::MediaKind::Image,
-                mime: norte_core::MimeType::new("image/png").unwrap(),
+                mime: norte_core::MimeType::new("image/png")?,
                 source: MediaSource::Url("https://example.invalid/a.png".into()),
                 metadata: norte_core::MediaMetadata::default(),
             })],
@@ -112,7 +115,7 @@ fn c9_w17_budget_accounts_for_reserves_multimodal_observed_unknown_and_model_swi
 
     // Conservative estimate includes instructions, tools, text, multimodal,
     // output reserve, and reasoning reserve.
-    let large_model = support::binding("big", Some(4000), Some(200));
+    let large_model = support::binding("big", Some(4000), Some(200))?;
     let req = support::make_request(conv, seg, large_model, msgs.clone(), ids.clone(), None);
     let snap = evaluate_budget(&cfg, &req);
     assert_eq!(snap.measurement, BudgetMeasurement::ConservativeEstimate);
@@ -124,7 +127,7 @@ fn c9_w17_budget_accounts_for_reserves_multimodal_observed_unknown_and_model_swi
     let req_obs = support::make_request(
         conv,
         seg,
-        support::binding("big", Some(4000), Some(200)),
+        support::binding("big", Some(4000), Some(200))?,
         msgs.clone(),
         ids.clone(),
         Some(observed.clone()),
@@ -138,7 +141,7 @@ fn c9_w17_budget_accounts_for_reserves_multimodal_observed_unknown_and_model_swi
     let req_small = support::make_request(
         conv,
         seg,
-        support::binding("small", Some(2000), Some(100)),
+        support::binding("small", Some(2000), Some(100))?,
         msgs.clone(),
         ids.clone(),
         Some(observed),
@@ -151,7 +154,7 @@ fn c9_w17_budget_accounts_for_reserves_multimodal_observed_unknown_and_model_swi
     let req_unk = support::make_request(
         conv,
         seg,
-        support::binding("unknown", None, None),
+        support::binding("unknown", None, None)?,
         msgs,
         ids,
         None,
@@ -160,4 +163,5 @@ fn c9_w17_budget_accounts_for_reserves_multimodal_observed_unknown_and_model_swi
     assert_eq!(snap_unk.measurement, BudgetMeasurement::UnknownCapacity);
     assert_eq!(snap_unk.effective_input_budget, None);
     assert_eq!(snap_unk.utilization_bps, None);
+    Ok(())
 }

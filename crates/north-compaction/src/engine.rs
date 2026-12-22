@@ -95,14 +95,23 @@ impl CompactionEngine {
                 if !reached(&budget, threshold_bps(self.config.boundary_trigger_at)) {
                     return Ok(None);
                 }
-                let cand = self
+                let cand = match self
                     .prepare_candidate(
                         &request,
                         ContextStrategyKind::Boundary,
                         conv_alias,
                         &request.cancellation,
                     )
-                    .await?;
+                    .await
+                {
+                    Ok(cand) => cand,
+                    Err(CompactionError::NoSafeBoundary)
+                        if budget.utilization_bps.is_none_or(|bps| bps < 10_000) =>
+                    {
+                        return Ok(None);
+                    }
+                    Err(err) => return Err(err),
+                };
                 let t = cand.into_transition(request.content_revision);
                 self.record_pending_meta(request.segment_id, &t);
                 Ok(Some(t))
@@ -147,14 +156,23 @@ impl CompactionEngine {
         });
         match fallback {
             BackgroundFallback::Boundary => {
-                let cand = self
+                let cand = match self
                     .prepare_candidate(
                         request,
                         ContextStrategyKind::Boundary,
                         Some(request.binding.alias.as_str().to_owned()),
                         &request.cancellation,
                     )
-                    .await?;
+                    .await
+                {
+                    Ok(cand) => cand,
+                    Err(CompactionError::NoSafeBoundary)
+                        if budget.utilization_bps.is_none_or(|bps| bps < 10_000) =>
+                    {
+                        return Ok(None);
+                    }
+                    Err(err) => return Err(err),
+                };
                 let t = cand.into_transition(request.content_revision);
                 self.record_pending_meta(request.segment_id, &t);
                 Ok(Some(t))

@@ -1,0 +1,61 @@
+//! Unauthorized consumer fixture verifying `ContextManagerContract` uses
+//! `publish_scoped` and returns `AuthorityDenied` to non-authorized callers.
+use async_trait::async_trait;
+use north_agent_loop::{
+    ContextManagerContract, ContextManagerError, ContextPrepareRequest,
+};
+use north_conversations::{ConversationId, ContentRevision, SegmentId};
+use north_extension_api::{Extension, ExtensionContext, ExtensionError};
+use north_inference_api::ModelCatalogContract;
+use tokio_util::sync::CancellationToken;
+
+struct UnauthConsumer;
+
+#[async_trait]
+impl Extension for UnauthConsumer {
+    async fn initialize(
+        &mut self,
+        context: &mut ExtensionContext<'_>,
+    ) -> Result<(), ExtensionError> {
+        let manager = context.require::<ContextManagerContract>()?;
+        let catalog = context.require::<ModelCatalogContract>()?;
+        let binding = catalog
+            .default_binding()
+            .ok_or_else(|| ExtensionError::message("missing default binding"))?;
+        let conv = ConversationId::generate();
+        let req = ContextPrepareRequest {
+            conversation: conv,
+            segment_id: SegmentId::root(conv),
+            content_revision: ContentRevision::new(1),
+            binding,
+            instructions_bytes: 0,
+            tools_bytes: 0,
+            messages: Vec::new(),
+            item_ids: Vec::new(),
+            evidence: Vec::new(),
+            provenances: Vec::new(),
+            last_usage: None,
+            output_reserve: None,
+            reasoning_reserve: None,
+            available_segment_records: None,
+            cancellation: CancellationToken::new(),
+            force: false,
+        };
+        let marker = match manager.prepare(req).await {
+            Err(ContextManagerError::AuthorityDenied) => "denied",
+            Ok(_) => "unexpected-ok",
+            Err(_) => "unexpected-err",
+        };
+        std::fs::write(context.directory().root().join("marker.txt"), marker)
+            .map_err(|_| ExtensionError::message("write marker failed"))?;
+        Ok(())
+    }
+
+    async fn shutdown(&mut self) -> Result<(), ExtensionError> {
+        Ok(())
+    }
+}
+
+pub fn extension() -> Box<dyn Extension> {
+    Box::new(UnauthConsumer)
+}

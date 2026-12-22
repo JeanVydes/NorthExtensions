@@ -60,12 +60,12 @@ impl CompactionEngine {
             if self.shutdown.is_cancelled() {
                 return Err(CompactionError::ShuttingDown);
             }
-            Self::cancel_conversation_locked(&mut guard, conversation);
             if !self.store_ready_locked(&mut guard, candidate) {
                 return Err(CompactionError::Capacity(
                     "manual candidate exceeds max_retained_bytes".into(),
                 ));
             }
+            Self::cancel_conversation_locked(&mut guard, conversation);
             return Ok(ManualOutcome::Prepared {
                 conversation,
                 successor,
@@ -211,9 +211,9 @@ impl CompactionEngine {
                     messages: new_messages,
                 };
                 let res = store.transition(&mut writer, tx, &wait);
-                if store.release_writer(writer).is_err() && res.is_ok() {
-                    return Err(CompactionError::Storage("writer release failed".into()));
-                }
+                // Always attempt writer release; once `transition` has durably
+                // committed, never report failure or skip applied cleanup.
+                let _ = store.release_writer(writer);
                 res.map_err(|_| CompactionError::Storage("transition failed".into()))?;
                 Ok::<_, CompactionError>(candidate.budget)
             })

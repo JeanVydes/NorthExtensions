@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::Notify;
 
+#[must_use]
 pub fn usage(input_tokens: Option<u64>, output_tokens: Option<u64>) -> Usage {
     let mut u = Usage::default();
     u.input_tokens = input_tokens;
@@ -34,6 +35,7 @@ pub struct FakeInference {
 }
 
 impl FakeInference {
+    #[must_use]
     pub fn summary(text: &str, input_tokens: u64, output_tokens: u64) -> Arc<Self> {
         Arc::new(Self {
             calls: AtomicUsize::new(0),
@@ -58,6 +60,7 @@ impl FakeInference {
         })
     }
 
+    #[must_use]
     pub fn failing(reason: &str) -> Arc<Self> {
         Arc::new(Self {
             calls: AtomicUsize::new(0),
@@ -77,7 +80,7 @@ impl InferenceService for FakeInference {
             gate.notified().await;
         }
         let reply = {
-            let mut q = self.replies.lock().unwrap();
+            let mut q = self.replies.lock().map_err(|_| InferenceError::NotReady)?;
             if q.len() > 1 {
                 q.remove(0)
             } else {
@@ -90,12 +93,12 @@ impl InferenceService for FakeInference {
         };
         match reply {
             FakeReply::Summary(text, u) => Ok(InferenceResult {
-                execution: ExecutionId::new("exec-compact").unwrap(),
+                execution: ExecutionId::new("exec-compact")
+                    .map_err(|_| InferenceError::NotReady)?,
                 accumulated: Accumulated {
                     parts: vec![norte_core::Part::text(text)],
                     finish_reason: Some(FinishReason::Stop),
                     usage: u,
-                    ..Accumulated::default()
                 },
                 continuity: Ok(None),
             }),

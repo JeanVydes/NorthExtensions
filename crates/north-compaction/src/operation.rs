@@ -32,52 +32,73 @@ fn op_id(name: &str) -> Result<OperationContractId, OperationError> {
     })
 }
 
-/// Generic [`OperationSource`] exposing manual compaction and status queries
-/// without adding compaction semantics to RAEP.
+/// Generic [`OperationSource`] exposing either manual compaction or status
+/// queries (one operation per `contribute()` call, matching `north-daemon`'s
+/// per-contribution authorization contract) without adding compaction semantics
+/// to RAEP.
 pub struct CompactionOperationSource {
     engine: Arc<CompactionEngine>,
-    compact_id: OperationContractId,
-    status_id: OperationContractId,
+    kind: OperationKind,
+    id: OperationContractId,
+}
+
+#[derive(Clone, Copy)]
+enum OperationKind {
+    Compact,
+    Status,
 }
 
 impl CompactionOperationSource {
-    /// Builds the operation source for one installed [`CompactionEngine`].
+    /// Builds the `north.compaction.compact` operation source.
     ///
     /// # Errors
-    /// Returns [`OperationError`] if contract identifiers are invalid.
-    pub fn source(
+    /// Returns [`OperationError`] if the contract identifier is invalid.
+    pub fn compact_source(
         engine: Arc<CompactionEngine>,
     ) -> Result<Arc<dyn OperationSource>, OperationError> {
         Ok(Arc::new(Self {
             engine,
-            compact_id: op_id("north.compaction.compact")?,
-            status_id: op_id("north.compaction.status")?,
+            kind: OperationKind::Compact,
+            id: op_id("north.compaction.compact")?,
+        }))
+    }
+
+    /// Builds the `north.compaction.status` operation source.
+    ///
+    /// # Errors
+    /// Returns [`OperationError`] if the contract identifier is invalid.
+    pub fn status_source(
+        engine: Arc<CompactionEngine>,
+    ) -> Result<Arc<dyn OperationSource>, OperationError> {
+        Ok(Arc::new(Self {
+            engine,
+            kind: OperationKind::Status,
+            id: op_id("north.compaction.status")?,
         }))
     }
 }
 
 impl OperationSource for CompactionOperationSource {
     fn register(&self, registrar: &mut OperationRegistrar<'_>) -> Result<(), OperationError> {
-        registrar.register_supervised(CompactOperation {
-            engine: Arc::clone(&self.engine),
-            id: self.compact_id.clone(),
-        })?;
-        registrar.register_supervised(StatusOperation {
-            engine: Arc::clone(&self.engine),
-            id: self.status_id.clone(),
-        })
+        match self.kind {
+            OperationKind::Compact => registrar.register_supervised(CompactOperation {
+                engine: Arc::clone(&self.engine),
+                id: self.id.clone(),
+            }),
+            OperationKind::Status => registrar.register_supervised(StatusOperation {
+                engine: Arc::clone(&self.engine),
+                id: self.id.clone(),
+            }),
+        }
     }
 
     fn authorize(&self, check: &ScopeCheck) -> bool {
-        let Some(op) = check.operation.as_ref() else {
-            return false;
-        };
-        if op != &self.compact_id && op != &self.status_id {
+        if check.operation.as_ref() != Some(&self.id) {
             return false;
         }
         match (&check.scope, &check.resource) {
             (Scope::Standard(StandardScope::Discover), ResourceRef::Server) => true,
-            (Scope::Extension(name), ResourceRef::Session(_)) => name == &op.name,
+            (Scope::Extension(name), ResourceRef::Session(_)) => name == &self.id.name,
             _ => false,
         }
     }

@@ -32,6 +32,8 @@ fn has_usage(u: &norte_core::Usage) -> bool {
         || u.reasoning_tokens.is_some()
         || u.cache_read_tokens.is_some()
         || u.cache_write_tokens.is_some()
+        || u.audio_input_tokens.is_some()
+        || u.audio_output_tokens.is_some()
         || !u.extension.is_empty()
 }
 fn reference(r: north_conversations::MessageRef) -> WireReference {

@@ -10,6 +10,7 @@ use north_conversations::{ConversationId, ItemId, MessageProvenance, SegmentId};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
+use support::R;
 use tokio::sync::Notify;
 
 fn history_messages(count: usize, repeat: usize) -> (Vec<Message>, Vec<ItemId>) {
@@ -28,20 +29,19 @@ fn history_messages(count: usize, repeat: usize) -> (Vec<Message>, Vec<ItemId>) 
 }
 
 #[tokio::test]
-async fn c9_w02_boundary_compaction_preserves_policy_and_suffix_and_usage() {
-    let ts = support::open_store().await;
+async fn c9_w02_boundary_compaction_preserves_policy_and_suffix_and_usage() -> R {
+    let ts = support::open_store().await?;
     let store = ts.store;
     let cfg = CompactionConfig::from_toml(
         "[compaction]\nstrategy = \"boundary\"\nkeep_recent_messages = 2\n\
          [compaction.boundary]\ntrigger_at = 0.80\n",
-    )
-    .unwrap();
-    let b = support::binding("default", Some(1000), Some(100));
+    )?;
+    let b = support::binding("default", Some(1000), Some(100))?;
     let catalog = Arc::new(support::FakeCatalog {
         bindings: vec![b.clone()],
     });
     let inference = support::FakeInference::summary("condensed summary", 90, 20);
-    let engine = CompactionEngine::new(cfg, support::origin(), store, catalog, inference.clone());
+    let engine = CompactionEngine::new(cfg, support::origin()?, store, catalog, inference.clone());
     let mgr = ManagedContext::new(Arc::clone(&engine));
 
     let conv = ConversationId::generate();
@@ -51,20 +51,18 @@ async fn c9_w02_boundary_compaction_preserves_policy_and_suffix_and_usage() {
     ids.insert(0, ItemId::generate());
     let usage = support::usage(Some(800), Some(20));
     let req = support::make_request(conv, seg, b, msgs, ids, Some(usage));
-    let transition = mgr
-        .prepare(req)
-        .await
-        .unwrap()
-        .expect("expected transition");
+    let transition = mgr.prepare(req).await?.ok_or("expected transition")?;
     assert_eq!(transition.strategy, ContextStrategyKind::Boundary);
     assert_eq!(transition.covered_prefix_len, 5);
     assert_eq!(transition.replacement.len(), 2);
     assert_eq!(transition.replacement[0].message.role, Role::Developer);
     assert_eq!(
         transition.replacement[1].provenance,
-        MessageProvenance::Extension(support::origin())
+        MessageProvenance::Extension(support::origin()?)
     );
-    let cu = transition.compaction_usage.unwrap();
+    let cu = transition
+        .compaction_usage
+        .ok_or("expected compaction usage")?;
     assert_eq!((cu.input_tokens, cu.output_tokens), (Some(90), Some(20)));
     mgr.notify_applied(conv, transition.operation_id, transition.successor)
         .await;
@@ -73,24 +71,24 @@ async fn c9_w02_boundary_compaction_preserves_policy_and_suffix_and_usage() {
     assert_eq!(st.compaction_usage.input_tokens, Some(90));
     assert_eq!(inference.calls.load(Ordering::SeqCst), 1);
     engine.shutdown().await;
+    Ok(())
 }
 
 #[tokio::test]
-async fn c9_w03_w04_w05_w06_w07_background_seamless_and_suffix_preservation() {
-    let ts = support::open_store().await;
+async fn c9_w03_w04_w05_w06_w07_background_seamless_and_suffix_preservation() -> R {
+    let ts = support::open_store().await?;
     let store = ts.store;
     let cfg = CompactionConfig::from_toml(
         "[compaction]\nstrategy = \"background\"\nkeep_recent_messages = 2\n\
          [compaction.background]\nprepare_at = 0.70\napply_at = 0.90\n",
-    )
-    .unwrap();
-    let b = support::binding("default", Some(1150), Some(100));
+    )?;
+    let b = support::binding("default", Some(1150), Some(100))?;
     let catalog = Arc::new(support::FakeCatalog {
         bindings: vec![b.clone()],
     });
     let gate = Arc::new(Notify::new());
     let inference = support::FakeInference::gated("bg summary", Arc::clone(&gate));
-    let engine = CompactionEngine::new(cfg, support::origin(), store, catalog, inference.clone());
+    let engine = CompactionEngine::new(cfg, support::origin()?, store, catalog, inference.clone());
 
     let conv = ConversationId::generate();
     let seg = SegmentId::root(conv);
@@ -104,10 +102,8 @@ async fn c9_w03_w04_w05_w06_w07_background_seamless_and_suffix_preservation() {
         ids.clone(),
         Some(support::usage(Some(750), None)),
     );
-    assert!(engine.evaluate_boundary(req75).await.unwrap().is_none());
-    tokio::time::timeout(Duration::from_secs(2), inference.entered.notified())
-        .await
-        .expect("bg prep started");
+    assert!(engine.evaluate_boundary(req75).await?.is_none());
+    tokio::time::timeout(Duration::from_secs(2), inference.entered.notified()).await?;
     assert_eq!(engine.status().active_preparations, 1);
 
     msgs.push(Message::user("appended during prep 1"));
@@ -122,7 +118,7 @@ async fn c9_w03_w04_w05_w06_w07_background_seamless_and_suffix_preservation() {
         ids.clone(),
         Some(support::usage(Some(820), None)),
     );
-    assert!(engine.evaluate_boundary(req82).await.unwrap().is_none());
+    assert!(engine.evaluate_boundary(req82).await?.is_none());
     assert_eq!(inference.calls.load(Ordering::SeqCst), 1);
 
     gate.notify_waiters();
@@ -144,30 +140,29 @@ async fn c9_w03_w04_w05_w06_w07_background_seamless_and_suffix_preservation() {
     );
     let applied = engine
         .evaluate_boundary(req92)
-        .await
-        .unwrap()
-        .expect("expected bg transition");
+        .await?
+        .ok_or("expected bg transition")?;
     assert_eq!(applied.strategy, ContextStrategyKind::Background);
     assert_eq!(applied.covered_prefix_len, 4);
     assert_eq!(inference.calls.load(Ordering::SeqCst), 1);
     engine.shutdown().await;
+    Ok(())
 }
 
 #[tokio::test]
-async fn c9_w08_rejects_stale_candidate_when_prefix_changes() {
-    let ts = support::open_store().await;
+async fn c9_w08_rejects_stale_candidate_when_prefix_changes() -> R {
+    let ts = support::open_store().await?;
     let store = ts.store;
     let cfg = CompactionConfig::from_toml(
         "[compaction]\nstrategy = \"background\"\nkeep_recent_messages = 2\n\
          [compaction.background]\nprepare_at = 0.70\napply_at = 0.90\nfallback = \"fail\"\n",
-    )
-    .unwrap();
-    let b = support::binding("default", Some(1150), Some(100));
+    )?;
+    let b = support::binding("default", Some(1150), Some(100))?;
     let catalog = Arc::new(support::FakeCatalog {
         bindings: vec![b.clone()],
     });
     let inference = support::FakeInference::summary("ok summary", 10, 5);
-    let engine = CompactionEngine::new(cfg, support::origin(), store, catalog, inference);
+    let engine = CompactionEngine::new(cfg, support::origin()?, store, catalog, inference);
 
     let conv = ConversationId::generate();
     let seg = SegmentId::root(conv);
@@ -180,7 +175,7 @@ async fn c9_w08_rejects_stale_candidate_when_prefix_changes() {
         ids.clone(),
         Some(support::usage(Some(750), None)),
     );
-    assert!(engine.evaluate_boundary(req75).await.unwrap().is_none());
+    assert!(engine.evaluate_boundary(req75).await?.is_none());
     for _ in 0..50 {
         if engine.status().retained_candidates == 1 {
             break;
@@ -200,13 +195,14 @@ async fn c9_w08_rejects_stale_candidate_when_prefix_changes() {
     assert_eq!(engine.status().candidates_invalidated, 1);
     assert_eq!(engine.status().fallbacks_executed, 1);
     engine.shutdown().await;
+    Ok(())
 }
 
 #[tokio::test]
-async fn c9_w11_c9_w16_boundary_never_splits_tool_call_and_strips_continuity() {
+async fn c9_w11_c9_w16_boundary_never_splits_tool_call_and_strips_continuity() -> R {
     let call_id = CallId::new();
     let token = norte_core::ContinuityToken::new(
-        norte_core::WireFamily::new("test.wire").unwrap(),
+        norte_core::WireFamily::new("test.wire")?,
         norte_core::ContinuityScope::Any,
         1,
         vec![1, 2, 3],
@@ -225,17 +221,18 @@ async fn c9_w11_c9_w16_boundary_never_splits_tool_call_and_strips_continuity() {
             Role::Assistant,
             vec![Part::ToolCall(ToolCallPart {
                 call_id,
-                name: "read".parse().unwrap(),
-                arguments: serde_json::json!({}),
+                name: "read".parse()?,
+                arguments: serde_json::from_str("{}")?,
                 continuity: None,
             })],
         ),
         Message::tool(vec![ToolResultPart::text(call_id, "contents")]),
         Message::user("recent"),
     ];
-    let boundary = north_compaction::select_boundary(&msgs, 2).unwrap();
+    let boundary = north_compaction::select_boundary(&msgs, 2).ok_or("expected boundary")?;
     assert_eq!(boundary.covered_prefix_len, 2);
     let mut stripped = msgs[1].clone();
     north_compaction::strip_message_continuity(&mut stripped);
     assert!(matches!(&stripped.parts[0], Part::Text(t) if t.continuity.is_none()));
+    Ok(())
 }

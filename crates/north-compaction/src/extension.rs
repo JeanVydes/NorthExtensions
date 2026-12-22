@@ -81,10 +81,15 @@ impl Extension for CompactionExtension {
 
         let authority = config.authority.clone();
         let engine = CompactionEngine::new(config, origin, store, models, inference);
-        let source = CompactionOperationSource::source(Arc::clone(&engine))
+        let compact = CompactionOperationSource::compact_source(Arc::clone(&engine))
+            .map_err(|err| ExtensionError::message(format!("compaction operations: {err}")))?;
+        let status = CompactionOperationSource::status_source(Arc::clone(&engine))
             .map_err(|err| ExtensionError::message(format!("compaction operations: {err}")))?;
         operations
-            .contribute(source)
+            .contribute(compact)
+            .map_err(|err| ExtensionError::message(format!("compaction operations: {err}")))?;
+        operations
+            .contribute(status)
             .map_err(|err| ExtensionError::message(format!("compaction operations: {err}")))?;
 
         // Bind ContextManagerContract strictly to authorized consumers

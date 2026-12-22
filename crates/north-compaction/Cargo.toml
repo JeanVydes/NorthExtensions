@@ -29,7 +29,10 @@ north-conversations = { path = "../north-conversations", version = "=0.1.0", fea
 north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "d600709bff65a4af7e44c79303a97df1a047e426", version = "=0.1.0" }
 north-runtime = { workspace = true }
 north-selection = { workspace = true }
+raep-client = { git = "https://github.com/JeanVydes/RAEP", rev = "5c42b87a85cf28968bc4d3cbe611d9690a373d70", version = "=0.2.0" }
+raep-net = { git = "https://github.com/JeanVydes/RAEP", rev = "5c42b87a85cf28968bc4d3cbe611d9690a373d70", version = "=0.2.0" }
 raep-types = { git = "https://github.com/JeanVydes/RAEP", rev = "5c42b87a85cf28968bc4d3cbe611d9690a373d70", version = "=0.2.0" }
+semver = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 
