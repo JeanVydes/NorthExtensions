@@ -1,5 +1,4 @@
-//! Targeted regression tests for independent C.7 audit findings:
-//! C7-R03..R07, C7-R12, and retrospective findings C7-R27..R32.
+//! Regression tests for C.7 audit findings (C7-R03..R07, R12, R27..R33).
 #![cfg(feature = "native")]
 
 mod support;
@@ -293,6 +292,8 @@ async fn conflict_detection_immutable_errors_and_byte_bounded_ring_c7_r04_to_r07
 }
 #[path = "audit_remediations/ownership.rs"]
 mod ownership;
+#[path = "audit_remediations/reconcile_race.rs"]
+mod reconcile_race;
 #[path = "audit_remediations/retrospective.rs"]
 mod retrospective;
 #[path = "audit_remediations/stale_store.rs"]

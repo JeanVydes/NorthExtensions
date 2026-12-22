@@ -1,25 +1,35 @@
 //! Supervised streaming inference, bounded retries, correlated usage
 //! accounting, and complete native assistant materialization.
 
+mod materialize;
+pub(crate) use materialize::materialize;
+pub(super) use materialize::materialize_partial;
+
 use super::tool_authority;
 use crate::LoopError;
 use crate::observe::ObservationEvent;
 use crate::outcome::{AttemptStatus, ExecutionPhase, ExecutionUsage, InferenceAttemptRecord};
 use crate::retry;
 use crate::service::{LoopService, RunContext};
-use norte_core::{
-    Accumulated, FinishReason, GenerationId, Message, MessageOrigin, MessageStatus, Role,
-    StreamEvent, Usage,
-};
-use north_agents::ResolvedAgent;
+use norte_core::{Accumulated, FinishReason, Message, StreamEvent, Usage};
 use north_inference_api::{InferenceError, InferenceRequest, InferenceResult};
 use north_tools::ToolSnapshot;
 
-/// Recoverable partial assistant content captured when a stream ends due to
-/// cancellation or a terminal provider/transport error.
+/// Recoverable partial content from a cancelled or terminally failed stream.
 pub(super) struct PartialAssistant {
     pub(super) accumulated: Box<Accumulated>,
     pub(super) finish: FinishReason,
+}
+
+fn save_partial(
+    target: &mut Option<PartialAssistant>,
+    partial: Option<Box<Accumulated>>,
+    finish: FinishReason,
+) {
+    *target = partial.map(|accumulated| PartialAssistant {
+        accumulated,
+        finish,
+    });
 }
 
 /// Runs one supervised streaming inference step with bounded transient retries
@@ -93,48 +103,81 @@ pub(super) async fn infer_step(
                 return Ok((result, record_index));
             }
             Err(failed) => {
-                let partial_usage = failed
-                    .partial
-                    .as_ref()
-                    .map_or_else(Usage::default, |acc| acc.usage.clone());
-                let is_cancelled =
-                    cancelled_mid_stream || matches!(failed.error, InferenceError::Cancelled);
-                record_attempt(
+                if let Some(next_retry) = handle_stream_failure(
+                    service,
+                    failed,
+                    execution_id,
+                    attempt_ordinal,
+                    retry_attempt,
+                    cancelled_mid_stream,
+                    &mut spent,
                     usage,
+                    partial,
                     context,
-                    InferenceAttemptRecord {
-                        execution: execution_id,
-                        attempt: attempt_ordinal,
-                        retry_attempt,
-                        status: if is_cancelled {
-                            AttemptStatus::Cancelled
-                        } else {
-                            AttemptStatus::Failed
-                        },
-                        usage: partial_usage,
-                        committed_message: None,
-                    },
-                );
-                if is_cancelled || context.cancellation.is_cancelled() {
-                    *partial = failed.partial.map(|accumulated| PartialAssistant {
-                        accumulated,
-                        finish: FinishReason::Cancelled,
-                    });
-                    return Err(context.stopped());
-                }
-                if let Some(next_retry) =
-                    maybe_wait_retry(service, &failed.error, retry_attempt, &mut spent, context)
-                        .await?
+                )
+                .await?
                 {
                     retry_attempt = next_retry;
-                    continue;
                 }
-                *partial = failed.partial.map(|accumulated| PartialAssistant {
-                    accumulated,
-                    finish: FinishReason::Other("stream_error".into()),
-                });
-                return Err(LoopError::Inference(std::sync::Arc::new(failed.error)));
             }
+        }
+    }
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "settles usage and partial assistant state on stream failure or retry backoff stop"
+)]
+async fn handle_stream_failure(
+    service: &LoopService,
+    failed: north_inference_api::InferenceFailure,
+    execution_id: north_inference_api::ExecutionId,
+    attempt_ordinal: u32,
+    retry_attempt: u32,
+    cancelled_mid_stream: bool,
+    spent: &mut u32,
+    usage: &mut ExecutionUsage,
+    partial: &mut Option<PartialAssistant>,
+    context: &RunContext,
+) -> Result<Option<u32>, LoopError> {
+    let partial_usage = failed
+        .partial
+        .as_ref()
+        .map_or_else(Usage::default, |acc| acc.usage.clone());
+    let is_cancelled = cancelled_mid_stream || matches!(failed.error, InferenceError::Cancelled);
+    record_attempt(
+        usage,
+        context,
+        InferenceAttemptRecord {
+            execution: execution_id,
+            attempt: attempt_ordinal,
+            retry_attempt,
+            status: if is_cancelled {
+                AttemptStatus::Cancelled
+            } else {
+                AttemptStatus::Failed
+            },
+            usage: partial_usage,
+            committed_message: None,
+        },
+    );
+    if is_cancelled || context.cancellation.is_cancelled() {
+        save_partial(partial, failed.partial, FinishReason::Cancelled);
+        return Err(context.stopped());
+    }
+    match maybe_wait_retry(service, &failed.error, retry_attempt, spent, context).await {
+        Ok(Some(next_retry)) => Ok(Some(next_retry)),
+        Ok(None) => {
+            save_partial(
+                partial,
+                failed.partial,
+                FinishReason::Other("stream_error".into()),
+            );
+            Err(LoopError::Inference(std::sync::Arc::new(failed.error)))
+        }
+        Err(wait_err) => {
+            save_partial(partial, failed.partial, FinishReason::Cancelled);
+            Err(wait_err)
         }
     }
 }
@@ -234,62 +277,4 @@ fn emit_provisional(context: &RunContext, event: StreamEvent) {
         // disclosed through provisional observation.
         _ => {}
     }
-}
-
-/// Materializes the settled native assistant message without another inference.
-pub(crate) fn materialize(
-    accumulated: Accumulated,
-    resolved: &ResolvedAgent,
-) -> Result<Message, LoopError> {
-    let finish = accumulated
-        .finish_reason
-        .ok_or(LoopError::InvalidModelResponse)?;
-    let status = match finish {
-        FinishReason::Length => MessageStatus::Truncated,
-        FinishReason::Cancelled => MessageStatus::Interrupted,
-        FinishReason::Stop
-        | FinishReason::ToolCalls
-        | FinishReason::ContentFilter
-        | FinishReason::Refusal
-        | FinishReason::Other(_) => MessageStatus::Complete,
-        _ => return Err(LoopError::InvalidModelResponse),
-    };
-    let origin = MessageOrigin::new(
-        resolved.binding().model.clone(),
-        GenerationId::new(),
-        finish,
-        accumulated.usage,
-        status,
-    );
-    Ok(Message::new(Role::Assistant, accumulated.parts).with_origin(origin))
-}
-
-/// Materializes recoverable partial content from a cancelled or terminally
-/// failed stream with explicit `MessageStatus::Interrupted` and the real
-/// termination reason, stripping continuity and unexecutable tool calls.
-pub(super) fn materialize_partial(
-    mut accumulated: Accumulated,
-    resolved: &ResolvedAgent,
-    finish: FinishReason,
-) -> Message {
-    accumulated.parts.retain_mut(|part| match part {
-        norte_core::Part::Text(text) => {
-            text.continuity = None;
-            !text.text.is_empty()
-        }
-        norte_core::Part::Reasoning(reasoning) => {
-            reasoning.continuity = None;
-            !reasoning.text.is_empty()
-        }
-        norte_core::Part::Media(_) => true,
-        _ => false,
-    });
-    let origin = MessageOrigin::new(
-        resolved.binding().model.clone(),
-        GenerationId::new(),
-        finish,
-        accumulated.usage,
-        MessageStatus::Interrupted,
-    );
-    Message::new(Role::Assistant, accumulated.parts).with_origin(origin)
 }

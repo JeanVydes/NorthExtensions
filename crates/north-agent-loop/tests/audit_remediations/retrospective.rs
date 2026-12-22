@@ -1,22 +1,16 @@
 //! Regression tests for retrospective C.7 audit findings C7-R27, C7-R28,
-//! C7-R30, C7-R31, and C7-R32.
-use super::stale_store::StaleNegativeResolve;
-use super::{req, setup, submit_req};
-use crate::support::{R, consumer, host, inference};
+//! C7-R30, and C7-R33.
+use super::{setup, submit_req};
+use crate::support::{R, inference};
 use norte_core::{
     Accumulated, FinishReason, MessageOrigin, MessageStatus, Part, ProviderError,
     ProviderErrorKind, Role, TextPart, Usage,
 };
-use north_agent_loop::{
-    DeliveryPolicy, InputId, LoopError, ObserveRequest, ReconciliationState, SubmitDisposition,
-    WakePolicy,
-};
-use north_conversations::{ConversationStore, ConversationWriter, MessageProvenance};
+use north_agent_loop::{InputId, LoopError, ObserveRequest, SubmitDisposition};
+use north_conversations::MessageProvenance;
 use north_inference_api::InferenceError;
-use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 #[tokio::test]
@@ -148,87 +142,68 @@ async fn usage_extension_keys_are_accounted_in_ring_byte_budget_c7_r30() -> R {
 }
 
 #[tokio::test]
-async fn run_retains_own_record_across_eviction_c7_r31() -> R {
-    let (fixture, conv_a, conv_b) = setup(
-        Some("[observation]\nmax_retained_executions = 1\n".to_owned()),
-        (0..8)
-            .map(|i| inference::Response::Text(format!("reply-{i}")))
-            .collect(),
+async fn partial_preserved_when_cancelled_during_retry_backoff_c7_r33() -> R {
+    let provider = ProviderError::new(ProviderErrorKind::RateLimited, "slow down");
+    let mut usage = Usage::default();
+    usage.output_tokens = Some(6);
+    let partial = Accumulated {
+        parts: vec![Part::Text(TextPart::new("before backoff"))],
+        finish_reason: None,
+        usage,
+    };
+    let (fixture, conv_a, _) = setup(
+        Some("[retry]\nmax_retries = 1\nbase_delay_ms = 5000\nmax_delay_ms = 10000\n".to_owned()),
+        vec![inference::Response::ErrorWithPartial(
+            InferenceError::execution(norte_core::Error::Provider(Box::new(provider))),
+            partial,
+        )],
         None,
     )
     .await?;
     let service = fixture.take_service()?;
-    let mut tasks = Vec::new();
-    for i in 0..8 {
-        let conv = if i % 2 == 0 { conv_a } else { conv_b };
-        let req = req(
-            conv,
-            InputId::generate(),
-            &format!("msg-{i}"),
-            DeliveryPolicy::Submit,
-            WakePolicy::WakeIfIdle,
-        );
-        let svc = Arc::clone(&service);
-        tasks.push(tokio::spawn(async move {
-            svc.run(req, CancellationToken::new()).await
-        }));
-    }
-    for task in tasks {
-        let outcome = task.await?;
-        assert!(matches!(outcome, Ok(_) | Err(LoopError::Capacity)));
-    }
-    fixture.stop().await
-}
-
-#[tokio::test]
-async fn stale_negative_store_lookup_rechecks_after_eviction_c7_r32() -> R {
-    let source = host::Fixture::start(host::Options {
-        scenario: "manual=true\n".to_owned(),
-        ..host::Options::default()
-    })
-    .await?;
-    let base_store = consumer::take_store(&source.consumer_dir())?;
-    let (tx, rx) = mpsc::channel();
-    let wrapped = Arc::new(StaleNegativeResolve {
-        inner: base_store,
-        armed: AtomicBool::new(true),
-        paused: Notify::new(),
-        release: Mutex::new(Some(rx)),
-    });
-    let (fixture, conv_a, _) = setup(
-        Some("[observation]\nmax_retained_executions = 1\n".to_owned()),
-        (0..6)
-            .map(|_| inference::Response::Text("ok".to_owned()))
-            .collect(),
-        Some(Arc::clone(&wrapped) as Arc<dyn ConversationStore<Writer = ConversationWriter>>),
-    )
-    .await?;
-    let service = fixture.take_service()?;
-    let duplicate_req = submit_req(conv_a, InputId::generate(), "same-input");
-
+    let cancel = CancellationToken::new();
     let svc = Arc::clone(&service);
-    let dup = duplicate_req.clone();
-    let slow_submit = tokio::spawn(async move { svc.submit(dup).await });
+    let token = cancel.clone();
+    let run_task = tokio::spawn(async move {
+        svc.run(submit_req(conv_a, InputId::generate(), "hi"), token)
+            .await
+    });
 
-    tokio::time::timeout(Duration::from_secs(5), wrapped.paused.notified()).await?;
-
-    service.run(duplicate_req, CancellationToken::new()).await?;
-    for _ in 0..5 {
-        service
-            .run(
-                submit_req(conv_a, InputId::generate(), "evict"),
-                CancellationToken::new(),
-            )
-            .await?;
+    let mut saw_retry = false;
+    for _ in 0..200 {
+        if let Some(exec) = service.active_execution(conv_a).await?
+            && let Ok(page) = service
+                .observe(ObserveRequest {
+                    execution: exec,
+                    after: None,
+                    limit: 64,
+                })
+                .await
+            && page.events.iter().any(|record| {
+                matches!(
+                    record.event,
+                    north_agent_loop::ObservationEvent::RetryScheduled { .. }
+                )
+            })
+        {
+            saw_retry = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    tx.send(())?;
+    assert!(saw_retry, "did not observe RetryScheduled before timeout");
+    cancel.cancel();
 
-    let receipt = slow_submit.await??;
-    assert!(matches!(
-        receipt.disposition,
-        SubmitDisposition::Duplicate(ReconciliationState::Historical { .. })
-    ));
-    assert_eq!(fixture.inference.requests()?.len(), 6);
-    fixture.stop().await?;
-    source.stop().await
+    let result = run_task.await?;
+    assert!(matches!(result, Err(LoopError::Cancelled)));
+    assert_eq!(fixture.inference.requests()?.len(), 1);
+    let entries = fixture.entries_for(conv_a)?;
+    assert_eq!(entries.len(), 2);
+    let saved = entries.last().ok_or("missing partial assistant entry")?;
+    assert_eq!(saved.provenance, MessageProvenance::Model);
+    assert_eq!(saved.message.text(), "before backoff");
+    let origin: &MessageOrigin = saved.message.origin.as_ref().ok_or("missing origin")?;
+    assert_eq!(origin.status, MessageStatus::Interrupted);
+    assert_eq!(origin.finish_reason, FinishReason::Cancelled);
+    fixture.stop().await
 }
