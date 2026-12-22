@@ -24,7 +24,7 @@ pub use discovery::DiscoveryLimits;
 pub use error::{ToolCompositionError, ToolProviderError};
 pub use identity::{InvalidGroupId, ToolGroupId, ToolId};
 pub use notifications::{
-    DEFAULT_NOTIFICATION_CAPACITY, ToolNotification, ToolNotificationContract,
+    DEFAULT_NOTIFICATION_CAPACITY, NotificationAck, ToolNotification, ToolNotificationContract,
     ToolNotificationSource,
 };
 pub use provider::{ToolProvider, ToolProviderContract};

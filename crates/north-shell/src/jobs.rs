@@ -14,7 +14,7 @@ use norte_core::{Cancellation, CorrelationId, ToolContext, ToolOutput};
 use norte_tools::{ShellHandle, ShellRequest, ShellStart, ShellTool};
 pub(crate) use notify::NotificationHandle;
 use notify::Subscriber;
-use render::{format_completion, render_detached_view, render_with_job};
+use render::{render_detached_view, render_with_job};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use table::{JobEntry, JobState, JobTable, TerminalSnapshot};
@@ -36,6 +36,7 @@ pub(crate) struct JobRegistry {
     tasks: TaskTracker,
     table: Mutex<JobTable>,
     subscribers: Mutex<Vec<Subscriber>>,
+    next_subscriber_id: AtomicU64,
     notify_pump: Notify,
     pump_started: AtomicBool,
     dropped_notifications: AtomicU64,
@@ -52,6 +53,7 @@ impl JobRegistry {
             tasks: TaskTracker::new(),
             table: Mutex::new(JobTable::new()),
             subscribers: Mutex::new(Vec::new()),
+            next_subscriber_id: AtomicU64::new(1),
             notify_pump: Notify::new(),
             pump_started: AtomicBool::new(false),
             dropped_notifications: AtomicU64::new(0),
@@ -247,16 +249,7 @@ impl JobRegistry {
         self.tasks.spawn(async move {
             let _permit = permit;
             let output = Arc::new(handle.wait().await);
-            let (should_notify, correlation) = match registry.lock_table() {
-                Ok(mut table) => table.mark_finished(id, Arc::clone(&output), &registry.config),
-                Err(_) => (false, None),
-            };
-            if should_notify && let Some(correlation) = correlation {
-                registry.emit_completion(id, correlation, format_completion(id, &output));
-            }
-            if let Ok(mut table) = registry.lock_table() {
-                table.evict(&registry.config);
-            }
+            registry.finish_and_notify(id, &output);
         });
     }
 
@@ -265,10 +258,14 @@ impl JobRegistry {
     }
 
     pub(crate) fn is_correlation_active(&self, correlation: CorrelationId) -> bool {
-        // Lock subscribers -> table (matches flush_pending_notifications).
-        if let Ok(subs) = self.subscribers.lock()
-            && subs.iter().any(|s| s.has_pending_correlation(correlation))
-        {
+        // Hold `subscribers` across the `table` check (matching
+        // `finish_and_notify` and `flush_pending_notifications`) so eviction
+        // cannot open a false-negative window while a notification transitions
+        // from table retention into `pending` or `in_transit`.
+        let Ok(subs) = self.subscribers.lock() else {
+            return false;
+        };
+        if subs.iter().any(|s| s.pins_correlation(correlation)) {
             return true;
         }
         let Ok(mut table) = self.lock_table() else {
