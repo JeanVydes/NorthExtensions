@@ -185,6 +185,21 @@ and `item` are caller-owned stable identities for the initial user-message
 commit: retrying the same submission reuses them, and a committed submission is
 never silently resumed into another inference or tool execution.
 
+All producers share the 64-part and 4 MiB decoded input limits. The encoded
+message, including metadata, must fit in 8 MiB. Pending messages together
+must fit in the configured history byte budget. Removal frees the reservation.
+Use `submit` for asynchronous queuing. A rejected `run` leaves no pending
+input. Abandoning a duplicate observer leaves the original owner in control.
+
+While the input fingerprint is retained, reconciliation checks the complete
+request, including agent and delivery policy. A committed input still running
+returns `duplicate-active`. A retained failure returns `duplicate-failed`
+with the original execution ID and termination. After eviction the loop
+resolves the stable item in the active segment and compares native content
+and provenance. A match returns `duplicate-historical` with a reference only.
+The store cannot recover an expired execution, agent or delivery policy.
+Callers must reuse the original operation and item identities.
+
 ## Agent selection
 
 Selection happens for every execution. `agent: Some(id)` selects exactly that
@@ -286,6 +301,19 @@ byte-bounded per-execution observation ring (`max_events_per_execution`,
 `max_bytes`). Opaque provider continuity tokens are never exposed in
 observations, and terminal outcomes or errors remain immutable across repeated
 reconciliation queries.
+
+On cancellation the loop waits for the admission receipt and settles the
+stream. Recoverable text, reasoning and media are committed with model
+provenance and interrupted status, excluding unverified continuity and
+unfinished tool calls. The execution retains attempt accounting and terminal
+status separately from the event ring. RAEP exposes typed event fields,
+part indices, call IDs, references and token counters. Opaque vendor data
+stays local. A live provider grant gates progress at emission and replay.
+A withheld record advances the cursor and sets the gap flag.
+
+Provider transport retries and scheduled loop retries consume one shared
+budget per inference step. A provider delay beyond the configured maximum
+or remaining deadline ends the attempt without an early retry.
 
 ## Authority model
 

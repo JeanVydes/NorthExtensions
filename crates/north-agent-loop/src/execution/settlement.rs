@@ -167,3 +167,34 @@ pub(super) async fn settle_one(
     });
     Ok(())
 }
+
+pub(super) async fn failed_call(
+    service: &LoopService,
+    storage: &Storage,
+    state: &mut RunState,
+    call: CallId,
+    rest: &[ToolCallPart],
+    context: &RunContext,
+) -> Result<(), LoopError> {
+    state.tool_calls = state.tool_calls.saturating_add(1);
+    settle_one(
+        service,
+        storage,
+        state,
+        call,
+        "The tool was started but no usable result was available. Its effects are unknown.",
+        ToolSettlementKind::Failed,
+        context,
+    )
+    .await?;
+    settle_calls(
+        service,
+        storage,
+        state,
+        rest,
+        TOOL_NOT_EXECUTED_ABORTED,
+        ToolSettlementKind::NotExecuted,
+        context,
+    )
+    .await
+}

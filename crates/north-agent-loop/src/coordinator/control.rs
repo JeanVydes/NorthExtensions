@@ -80,7 +80,7 @@ impl Coordinator {
     /// Reconciles an existing `(conversation, input_id)` entry, rejecting
     /// reuse with any semantically conflicting payload, provenance, agent,
     /// identity, or delivery/wake policy.
-    pub(super) fn reconcile(
+    pub(crate) fn reconcile(
         &self,
         key: (ConversationId, InputId),
         incoming: InputFingerprint,
@@ -110,6 +110,30 @@ impl Coordinator {
                 reference,
                 ..
             } => {
+                if let Some(entry) = self.executions.get(execution)
+                    && entry.active
+                {
+                    return Ok(Some(ReconciliationState::Active {
+                        execution: *execution,
+                        phase: entry.record.phase(),
+                    }));
+                }
+                if let Some(reference) = reference {
+                    let Some(entry) = self.executions.get(execution) else {
+                        return Ok(Some(ReconciliationState::Historical {
+                            reference: *reference,
+                        }));
+                    };
+                    if let Some(termination) = entry.record.termination()
+                        && entry.record.terminal_outcome().is_none()
+                    {
+                        return Ok(Some(ReconciliationState::Failed {
+                            execution: *execution,
+                            termination,
+                            reference: *reference,
+                        }));
+                    }
+                }
                 let outcome = self
                     .executions
                     .get(execution)

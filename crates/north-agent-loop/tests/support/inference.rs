@@ -45,6 +45,7 @@ pub enum Response {
     Finish(FinishReason),
     Parts(Vec<Part>),
     Native(Vec<Part>, FinishReason),
+    Admission(Arc<Gate>, Arc<Gate>),
     Gate(Arc<Gate>),
     GateWithUsage {
         gate: Arc<Gate>,
@@ -149,6 +150,13 @@ impl InferenceService for Scripted {
     ) -> Result<InferenceStream, InferenceError> {
         let execution = self.record_request(&request)?;
         let response = self.next()?;
+        if let Response::Admission(admission, provider) = response {
+            let stream = build_stream(execution, Response::Gate(provider))?;
+            admission.started.notify_one();
+            admission.release.notified().await;
+            admission.finished.notify_one();
+            return Ok(stream);
+        }
         build_stream(execution, response)
     }
 }

@@ -29,8 +29,10 @@ pub(super) async fn infer_step(
     messages: &[Message],
     evidence: &[north_conversations::MessageEvidence],
     usage: &mut ExecutionUsage,
+    partial: &mut Option<Box<Accumulated>>,
 ) -> Result<(InferenceResult, usize), LoopError> {
     let mut retry_attempt: u32 = 0;
+    let mut spent = 0_u32;
     loop {
         context.check()?;
         tool_authority::authorize(messages, evidence, authority)?;
@@ -43,17 +45,15 @@ pub(super) async fn infer_step(
         let attempt_ordinal =
             u32::try_from(usage.attempts.len().saturating_add(1)).unwrap_or(u32::MAX);
         let request = build_request();
-        let stream_result = tokio::select! {
-            biased;
-            () = context.cancellation.cancelled() => return Err(context.stopped()),
-            started = service.inner.services.inference.infer_stream(request) => started,
-        };
+        // Keep the admission receipt alive. A cancelled owner still has to
+        // cancel and settle the handle before releasing its writer and lease.
+        let stream_result = service.inner.services.inference.infer_stream(request).await;
         let mut stream = match stream_result {
             Ok(stream) => stream,
             Err(InferenceError::Cancelled) => return Err(context.stopped()),
             Err(error) => {
                 if let Some(next_retry) =
-                    maybe_wait_retry(service, &error, retry_attempt, context).await?
+                    maybe_wait_retry(service, &error, retry_attempt, &mut spent, context).await?
                 {
                     retry_attempt = next_retry;
                     continue;
@@ -109,10 +109,12 @@ pub(super) async fn infer_step(
                     },
                 );
                 if is_cancelled || context.cancellation.is_cancelled() {
+                    *partial = failed.partial;
                     return Err(context.stopped());
                 }
                 if let Some(next_retry) =
-                    maybe_wait_retry(service, &failed.error, retry_attempt, context).await?
+                    maybe_wait_retry(service, &failed.error, retry_attempt, &mut spent, context)
+                        .await?
                 {
                     retry_attempt = next_retry;
                     continue;
@@ -153,6 +155,7 @@ fn record_attempt(
     record: InferenceAttemptRecord,
 ) {
     usage.record(record);
+    context.record.update_usage(usage);
     context.record.emit(ObservationEvent::UsageUpdated {
         total: usage.total.clone(),
     });
@@ -162,16 +165,14 @@ async fn maybe_wait_retry(
     service: &LoopService,
     error: &InferenceError,
     prior_retries: u32,
+    spent: &mut u32,
     context: &RunContext,
 ) -> Result<Option<u32>, LoopError> {
-    let Some(decision) = retry::classify(
-        error,
-        prior_retries,
-        context.remaining(),
-        &service.inner.limits,
-    ) else {
+    let Some(decision) = retry::classify(error, *spent, context.remaining(), &service.inner.limits)
+    else {
         return Ok(None);
     };
+    *spent = decision.spent;
     let next_retry = prior_retries.saturating_add(1);
     let delay_ms = u64::try_from(decision.delay.as_millis()).unwrap_or(u64::MAX);
     context.record.set_phase(ExecutionPhase::RetryWaiting);
@@ -200,11 +201,19 @@ fn emit_provisional(context: &RunContext, event: StreamEvent) {
                 .record
                 .emit(ObservationEvent::ProvisionalReasoningDelta { index, text });
         }
-        StreamEvent::ToolCallStart { call_id, name, .. } => {
+        StreamEvent::ToolCallStart {
+            call_id,
+            name,
+            index,
+        } => {
             if let Ok(name) = norte_core::ToolName::new(name) {
                 context
                     .record
-                    .emit(ObservationEvent::ProvisionalToolCallStarted { call_id, name });
+                    .emit(ObservationEvent::ProvisionalToolCallStarted {
+                        call_id,
+                        name,
+                        index,
+                    });
             }
         }
         // Continuity fragments, raw signatures, and internal deltas are never

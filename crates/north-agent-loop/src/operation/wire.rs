@@ -18,7 +18,6 @@ pub(super) enum WireCommand {
     /// Submit an interactive input and await terminal settlement.
     Run {
         conversation: String,
-        #[serde(default)]
         agent: Option<String>,
         #[serde(default)]
         task: Option<String>,
@@ -34,7 +33,6 @@ pub(super) enum WireCommand {
     /// Admit an interactive input and return immediately with its receipt.
     Submit {
         conversation: String,
-        #[serde(default)]
         agent: Option<String>,
         #[serde(default)]
         task: Option<String>,
@@ -166,19 +164,20 @@ pub(super) struct WireOutcome {
     pub(super) termination: &'static str,
     pub(super) inferences: u32,
     pub(super) tool_calls: u32,
-    pub(super) input_tokens: Option<u64>,
-    pub(super) output_tokens: Option<u64>,
+    #[serde(flatten)]
+    pub(super) usage: WireUsage,
     pub(super) attempts: Vec<WireAttempt>,
 }
 
 #[derive(Serialize, JsonSchema)]
 pub(super) struct WireAttempt {
+    pub(super) committed_message: Option<WireReference>,
     pub(super) execution: String,
     pub(super) attempt: u32,
     pub(super) retry_attempt: u32,
     pub(super) status: &'static str,
-    pub(super) input_tokens: Option<u64>,
-    pub(super) output_tokens: Option<u64>,
+    #[serde(flatten)]
+    pub(super) usage: WireUsage,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -190,6 +189,8 @@ pub(super) struct WireReference {
 
 #[derive(Serialize, JsonSchema)]
 pub(super) struct WireReceipt {
+    pub(super) reference: Option<WireReference>,
+    pub(super) termination: Option<&'static str>,
     pub(super) input_id: String,
     pub(super) conversation: String,
     pub(super) disposition: &'static str,
@@ -207,6 +208,9 @@ pub(super) struct WireCancel {
 
 #[derive(Serialize, JsonSchema)]
 pub(super) struct WireObservationPage {
+    pub(super) termination: Option<&'static str>,
+    pub(super) total: WireUsage,
+    pub(super) attempts: Vec<WireAttempt>,
     pub(super) execution: String,
     pub(super) conversation: String,
     pub(super) phase: &'static str,
@@ -220,6 +224,77 @@ pub(super) struct WireObservationPage {
 #[derive(Serialize, JsonSchema)]
 pub(super) struct WireObservation {
     pub(super) cursor: u64,
-    pub(super) event: &'static str,
-    pub(super) detail: Option<String>,
+    #[serde(flatten)]
+    pub(super) event: WireEvent,
+}
+#[derive(Serialize, JsonSchema)]
+pub(super) struct WireUsage {
+    pub(super) input_tokens: Option<u64>,
+    pub(super) output_tokens: Option<u64>,
+    pub(super) reasoning_tokens: Option<u64>,
+    pub(super) cache_read_tokens: Option<u64>,
+    pub(super) cache_write_tokens: Option<u64>,
+    pub(super) audio_input_tokens: Option<u64>,
+    pub(super) audio_output_tokens: Option<u64>,
+    pub(super) extension: std::collections::BTreeMap<String, u64>,
+}
+#[derive(Serialize, JsonSchema)]
+#[serde(tag = "event", rename_all = "kebab-case")]
+pub(super) enum WireEvent {
+    PhaseChanged {
+        phase: &'static str,
+    },
+    InferenceStarted {
+        execution: String,
+        attempt: u32,
+        retry_attempt: u32,
+    },
+    ProvisionalTextDelta {
+        index: u32,
+        text: String,
+    },
+    ProvisionalReasoningDelta {
+        index: u32,
+        text: String,
+    },
+    ProvisionalToolCallStarted {
+        index: u32,
+        call_id: String,
+        name: String,
+    },
+    RetryScheduled {
+        retry_attempt: u32,
+        delay_ms: u64,
+        reason: &'static str,
+    },
+    RetryStarted {
+        retry_attempt: u32,
+    },
+    MessageCommitted {
+        reference: WireReference,
+        provenance: &'static str,
+        extension: Option<String>,
+    },
+    ToolStarted {
+        call_id: String,
+        name: String,
+    },
+    ToolProgress {
+        call_id: String,
+        message: String,
+    },
+    ToolSettled {
+        call_id: String,
+        status: &'static str,
+    },
+    PendingInputConsumed {
+        input: String,
+        reference: WireReference,
+    },
+    UsageUpdated {
+        total: WireUsage,
+    },
+    Terminal {
+        outcome: Box<WireOutcome>,
+    },
 }

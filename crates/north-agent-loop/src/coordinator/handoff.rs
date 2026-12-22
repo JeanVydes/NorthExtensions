@@ -140,6 +140,7 @@ impl Coordinator {
             self.retained_order.push_back(execution);
         }
         self.evict_retained(limits);
+        self.evict_terminal_inputs(limits);
         let initial_input = self.conversations.get_mut(&conversation).and_then(|slot| {
             if slot.active.as_ref().map(|a| a.id) == Some(execution) {
                 slot.active.take().map(|a| a.initial_input)
@@ -180,7 +181,7 @@ impl Coordinator {
         None
     }
 
-    fn has_runnable(&self, conversation: ConversationId) -> bool {
+    pub(super) fn has_runnable(&self, conversation: ConversationId) -> bool {
         self.conversations.get(&conversation).is_some_and(|slot| {
             slot.pending.iter().any(|item| {
                 item.delivery == DeliveryPolicy::Interrupt || item.wake == WakePolicy::WakeIfIdle

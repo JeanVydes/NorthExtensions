@@ -295,3 +295,5 @@ async fn conflict_detection_immutable_errors_and_byte_bounded_ring_c7_r04_to_r07
     );
     fixture.stop().await
 }
+#[path = "audit_remediations/ownership.rs"]
+mod ownership;

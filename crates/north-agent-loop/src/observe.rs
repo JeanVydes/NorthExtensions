@@ -81,6 +81,8 @@ pub enum ObservationEvent {
     },
     /// Provisional notice that the model began streaming a tool call.
     ProvisionalToolCallStarted {
+        /// Native index of the streamed tool-call part.
+        index: u32,
         /// Native tool-call identity.
         call_id: CallId,
         /// Tool name emitted by the model.
@@ -174,6 +176,10 @@ pub struct ObserveRequest {
 /// outcome when available.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ObservationPage {
+    /// Attempt accounting retained independently of event eviction.
+    pub usage: crate::outcome::ExecutionUsage,
+    /// Terminal status including executions settled with an error.
+    pub termination: Option<crate::outcome::RunTermination>,
     /// Observed execution identifier.
     pub execution: LoopExecutionId,
     /// Target conversation.

@@ -34,7 +34,7 @@ impl InputFingerprint {
         provenance: &MessageProvenance,
         delivery: DeliveryPolicy,
         wake: WakePolicy,
-    ) -> Result<Self, LoopError> {
+    ) -> Result<(Self, usize), LoopError> {
         let mut hasher = Sha256::new();
         hasher.update(b"north.agent-loop.input-fingerprint/v1\0");
         feed(&mut hasher, conversation.to_string().as_bytes());
@@ -65,9 +65,11 @@ impl InputFingerprint {
             WakePolicy::None => 0_u8,
             WakePolicy::WakeIfIdle => 1_u8,
         }]);
-        let encoded = serde_json::to_vec(message).map_err(|_| LoopError::InvalidInput)?;
+        let mut encoded = BoundedMessage(Vec::new());
+        serde_json::to_writer(&mut encoded, message).map_err(|_| LoopError::InvalidInput)?;
+        let encoded = encoded.0;
         feed(&mut hasher, &encoded);
-        Ok(Self(hasher.finalize().into()))
+        Ok((Self(hasher.finalize().into()), encoded.len()))
     }
 }
 
@@ -80,6 +82,7 @@ fn feed(hasher: &mut Sha256, bytes: &[u8]) {
 /// One validated input carried through admission, queuing, and commit.
 #[derive(Clone)]
 pub(crate) struct AdmittedInput {
+    pub(crate) bytes: usize,
     pub(crate) conversation: ConversationId,
     pub(crate) agent: Option<AgentId>,
     pub(crate) input: InputId,
@@ -173,5 +176,22 @@ impl InputState {
             | Self::Active { fingerprint, .. }
             | Self::Committed { fingerprint, .. } => *fingerprint,
         }
+    }
+}
+
+// Bound escaped text, base64 expansion and metadata before hashing.
+struct BoundedMessage(Vec<u8>);
+impl std::io::Write for BoundedMessage {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if self.0.len().saturating_add(buf.len())
+            > crate::request::MAX_INPUT_BYTES.saturating_mul(2)
+        {
+            return Err(std::io::ErrorKind::InvalidData.into());
+        }
+        self.0.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
     }
 }

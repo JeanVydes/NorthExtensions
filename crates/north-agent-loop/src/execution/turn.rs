@@ -43,7 +43,8 @@ pub(super) async fn drive_loop(
         if state.inferences >= limits.max_inferences.get() {
             return Ok(RunTermination::InferenceLimit);
         }
-        let (result, attempt_idx) = inference::infer_step(
+        let mut partial = None;
+        let inference = inference::infer_step(
             service,
             || {
                 crate::projection::inference_request(
@@ -58,8 +59,13 @@ pub(super) async fn drive_loop(
             &state.messages,
             &state.evidence,
             &mut state.usage,
+            &mut partial,
         )
-        .await?;
+        .await;
+        if let Some(recovered) = partial {
+            commit_interrupted(service, storage, resolved, state, context, *recovered).await?;
+        }
+        let (result, attempt_idx) = inference?;
         let continuity = result.continuity;
         let accumulated = result.accumulated;
         state.inferences = state
@@ -89,6 +95,7 @@ pub(super) async fn drive_loop(
         };
         if let Some(attempt) = state.usage.attempts.get_mut(attempt_idx) {
             attempt.committed_message = Some(reference);
+            context.record.update_usage(&state.usage);
         }
         state.last_assistant = Some(reference);
         if let Err(evidence_err) = continuity {
@@ -175,4 +182,47 @@ fn classify(finish: &norte_core::FinishReason, calls_empty: bool) -> Result<Deci
         return Err(LoopError::InvalidModelResponse);
     }
     Ok(terminal)
+}
+
+async fn commit_interrupted(
+    service: &LoopService,
+    storage: &Storage,
+    resolved: &ResolvedAgent,
+    state: &mut RunState,
+    context: &RunContext,
+    mut recovered: norte_core::Accumulated,
+) -> Result<(), LoopError> {
+    recovered.parts.retain_mut(|part| match part {
+        norte_core::Part::Text(text) => {
+            text.continuity = None;
+            !text.text.is_empty()
+        }
+        norte_core::Part::Reasoning(reasoning) => {
+            reasoning.continuity = None;
+            !reasoning.text.is_empty()
+        }
+        norte_core::Part::Media(_) => true,
+        _ => false,
+    });
+    if !recovered.parts.is_empty() {
+        recovered.finish_reason = Some(norte_core::FinishReason::Cancelled);
+        let message = inference::materialize(recovered, resolved)?;
+        let wait = settlement::settlement_wait(service, context);
+        let reference = history::commit_assistant(
+            service,
+            storage,
+            state,
+            message,
+            MessageEvidence::default(),
+            &wait,
+            context,
+        )
+        .await?;
+        if let Some(attempt) = state.usage.attempts.last_mut() {
+            attempt.committed_message = Some(reference);
+        }
+        context.record.update_usage(&state.usage);
+        state.last_assistant = Some(reference);
+    }
+    Ok(())
 }

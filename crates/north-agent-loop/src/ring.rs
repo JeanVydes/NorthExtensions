@@ -25,11 +25,13 @@ pub(crate) struct ExecutionRecord {
 }
 
 struct RingEntry {
+    access: Option<north_tools::ToolAccess>,
     record: ObservationRecord,
     bytes: usize,
 }
 
 struct RingState {
+    usage: crate::outcome::ExecutionUsage,
     phase: ExecutionPhase,
     next_seq: u64,
     capacity: usize,
@@ -61,6 +63,7 @@ impl ExecutionRecord {
                 events: VecDeque::new(),
                 stream_gap: false,
                 terminal: None,
+                usage: crate::ExecutionUsage::default(),
             }),
             terminal: Arc::new(Notify::new()),
         }
@@ -76,6 +79,16 @@ impl ExecutionRecord {
     /// Terminal termination kind if already finished.
     pub(crate) fn termination(&self) -> Option<RunTermination> {
         let guard = self.state.lock().ok()?;
+        Self::status(&guard)
+    }
+
+    pub(crate) fn update_usage(&self, usage: &crate::outcome::ExecutionUsage) {
+        if let Ok(mut guard) = self.state.lock() {
+            guard.usage.clone_from(usage);
+        }
+    }
+
+    fn status(guard: &RingState) -> Option<RunTermination> {
         match guard.terminal.as_ref()? {
             Ok(outcome) => Some(outcome.termination),
             Err(error) => Some(match error {
@@ -110,6 +123,12 @@ impl ExecutionRecord {
     pub(crate) fn emit(&self, event: ObservationEvent) {
         if let Ok(mut guard) = self.state.lock() {
             guard.push(event);
+        }
+    }
+
+    pub(crate) fn progress(&self, access: north_tools::ToolAccess, event: ObservationEvent) {
+        if let Ok(mut guard) = self.state.lock() {
+            guard.append(event, Some(access));
         }
     }
 
@@ -157,6 +176,8 @@ impl ExecutionRecord {
     pub(crate) fn read_page(&self, request: ObserveRequest) -> ObservationPage {
         let Ok(guard) = self.state.lock() else {
             return ObservationPage {
+                usage: crate::ExecutionUsage::default(),
+                termination: None,
                 execution: self.id,
                 conversation: self.conversation,
                 phase: ExecutionPhase::Terminal,
@@ -174,7 +195,7 @@ impl ExecutionRecord {
             _ => false,
         };
         let limit = request.limit.clamp(1, guard.capacity);
-        let events: Vec<ObservationRecord> = guard
+        let entries: Vec<_> = guard
             .events
             .iter()
             .filter(|entry| {
@@ -183,28 +204,42 @@ impl ExecutionRecord {
                     .is_none_or(|after| entry.record.cursor > after)
             })
             .take(limit)
-            .map(|entry| entry.record.clone())
+            .map(|entry| (entry.record.clone(), entry.access.clone()))
             .collect();
-        let next_cursor = events.last().map(|rec| rec.cursor).or(request.after);
+        let next_cursor = entries.last().map(|(rec, _)| rec.cursor).or(request.after);
         let outcome = match guard.terminal.as_ref() {
             Some(Ok(outcome)) => Some(outcome.clone()),
             _ => None,
         };
-        ObservationPage {
+        let mut page = ObservationPage {
+            usage: guard.usage.clone(),
+            termination: Self::status(&guard),
             execution: self.id,
             conversation: self.conversation,
             phase: guard.phase,
             earliest_cursor: earliest,
             next_cursor,
             gap: evicted_gap || guard.stream_gap,
-            events,
+            events: Vec::new(),
             outcome,
+        };
+        drop(guard);
+        for (record, access) in entries {
+            if access.is_none_or(|grant| grant.permits_progress()) {
+                page.events.push(record);
+            } else {
+                page.gap = true;
+            }
         }
+        page
     }
 }
 
 impl RingState {
     fn push(&mut self, event: ObservationEvent) {
+        self.append(event, None);
+    }
+    fn append(&mut self, event: ObservationEvent, access: Option<north_tools::ToolAccess>) {
         let bytes = event_bytes(&event);
         let cursor = ObservationCursor::new(self.next_seq);
         self.next_seq = self.next_seq.saturating_add(1);
@@ -222,6 +257,7 @@ impl RingState {
         }
         self.retained_bytes = self.retained_bytes.saturating_add(bytes);
         self.events.push_back(RingEntry {
+            access,
             record: ObservationRecord { cursor, event },
             bytes,
         });

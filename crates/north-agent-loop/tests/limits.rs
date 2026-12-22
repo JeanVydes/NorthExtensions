@@ -215,7 +215,7 @@ async fn the_tool_output_budget_is_aggregate_for_the_run() -> R {
         tools: vec![echo_config()],
         responses: vec![
             inference::Response::Calls(vec![call()]),
-            inference::Response::Calls(vec![call()]),
+            inference::Response::Calls(vec![call(), call()]),
             inference::Response::Text("never".to_owned()),
         ],
         loop_config: Some(
@@ -226,6 +226,29 @@ async fn the_tool_output_budget_is_aggregate_for_the_run() -> R {
     .await?;
     let result = fixture.result()?;
     assert!(result.contains("RequestLimit"), "{result}");
+    let history = fixture.history()?;
+    let results: Vec<_> = history
+        .iter()
+        .flat_map(|m| &m.parts)
+        .filter_map(|p| match p {
+            norte_core::Part::ToolResult(r) => Some(r),
+            _ => None,
+        })
+        .collect();
+    let [_, failed, unstarted] = results.as_slice() else {
+        return Err("expected three results".into());
+    };
+    assert!(failed.is_error && unstarted.is_error);
+    assert!(
+        matches!(failed.parts.as_slice(),[norte_core::Part::Text(t)] if t.text.contains("was started"))
+    );
+    assert!(
+        matches!(unstarted.parts.as_slice(),[norte_core::Part::Text(t)] if t.text.contains("not executed"))
+    );
+    assert_eq!(
+        support::tools::calls(&fixture.root, "example.tool-provider-a")?.len(),
+        2
+    );
     fixture.stop().await?;
     Ok(())
 }

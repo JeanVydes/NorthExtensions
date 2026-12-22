@@ -16,6 +16,7 @@ use std::time::Duration;
 pub(crate) struct RetryDecision {
     pub(crate) reason: RetryReason,
     pub(crate) delay: Duration,
+    pub(crate) spent: u32,
 }
 
 /// Classifies an inference failure against the configured retry policy and
@@ -41,6 +42,12 @@ pub(crate) fn classify(
     let shift = prior_retries.min(16);
     let factor = 1_u32.checked_shl(shift).unwrap_or(u32::MAX);
     let exp_delay = limits.retry_base_delay.saturating_mul(factor);
+    if provider
+        .retry_after
+        .is_some_and(|hint| hint > limits.retry_max_delay)
+    {
+        return None;
+    }
     let hinted = provider
         .retry_after
         .map_or(exp_delay, |hint| exp_delay.max(hint));
@@ -48,5 +55,9 @@ pub(crate) fn classify(
     if delay >= remaining_deadline {
         return None;
     }
-    Some(RetryDecision { reason, delay })
+    Some(RetryDecision {
+        reason,
+        delay,
+        spent: effective_attempts.checked_add(1)?,
+    })
 }

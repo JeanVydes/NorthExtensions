@@ -51,7 +51,19 @@ impl Coordinator {
     pub(super) fn evict_terminal_inputs(&mut self, limits: &LoopLimits) {
         let max_inputs = limits.max_retained_executions.get().saturating_mul(4);
         while self.terminal_input_order.len() > max_inputs {
-            let Some(oldest) = self.terminal_input_order.pop_front() else {
+            let Some(index) =
+                self.terminal_input_order
+                    .iter()
+                    .position(|key| match self.inputs.get(key) {
+                        Some(InputState::Committed { execution, .. }) => {
+                            !self.executions.contains_key(execution)
+                        }
+                        _ => true,
+                    })
+            else {
+                break;
+            };
+            let Some(oldest) = self.terminal_input_order.remove(index) else {
                 break;
             };
             if matches!(self.inputs.get(&oldest), Some(InputState::Committed { .. })) {
@@ -67,6 +79,9 @@ impl Coordinator {
             .is_some_and(|slot| slot.active.is_none() && slot.pending.is_empty())
         {
             self.conversations.remove(&conv);
+        }
+        if !self.has_runnable(conv) {
+            self.waiting_conversations.retain(|queued| *queued != conv);
         }
     }
 

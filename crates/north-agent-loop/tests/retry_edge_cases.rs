@@ -133,3 +133,94 @@ async fn cancellation_interrupts_retry_waiting_promptly() -> R {
     );
     fixture.stop().await
 }
+
+#[tokio::test]
+async fn transport_cost_accumulates_and_long_hints_are_never_shortened() -> R {
+    for (hint, expected) in [(None, 2), (Some(Duration::from_secs(60)), 1)] {
+        let failure = || {
+            let mut err = ProviderError::new(ProviderErrorKind::Transport, "transient");
+            err.transport_retries = 1;
+            err.retry_after = hint;
+            inference::Response::ErrorWithUsage(
+                InferenceError::execution(norte_core::Error::provider(err)),
+                Usage::default(),
+            )
+        };
+        let (fixture, conv) = start_fixture(
+            "[retry]\nmax_retries = 3\nbase_delay_ms = 1\nmax_delay_ms = 5\n".to_owned(),
+            vec![
+                failure(),
+                failure(),
+                inference::Response::Text("extra retry".into()),
+            ],
+        )
+        .await?;
+        let service = fixture.take_service()?;
+        let request = submit_req(conv, "budget");
+        let SubmitDisposition::Started { execution } =
+            service.submit(request.clone()).await?.disposition
+        else {
+            return Err("expected started".into());
+        };
+        assert!(matches!(
+            service.await_execution(execution).await,
+            Err(LoopError::Inference(_))
+        ));
+        assert_eq!(fixture.inference.requests()?.len(), expected);
+        assert!(
+            matches!(service.submit(request.clone()).await?.disposition,SubmitDisposition::Duplicate(north_agent_loop::ReconciliationState::Failed{execution:id,..}) if id==execution)
+        );
+        assert!(matches!(
+            service
+                .run(request, tokio_util::sync::CancellationToken::new())
+                .await,
+            Err(LoopError::Inference(_))
+        ));
+        let page = service
+            .observe(ObserveRequest {
+                execution,
+                after: None,
+                limit: 1,
+            })
+            .await?;
+        assert_eq!(page.usage.attempts.len(), expected);
+        assert_eq!(
+            page.termination,
+            Some(north_agent_loop::RunTermination::Failed)
+        );
+        fixture.stop().await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn cancellation_waits_for_pending_admission_and_provider_settlement() -> R {
+    let admission = std::sync::Arc::new(inference::Gate::default());
+    let provider = std::sync::Arc::new(inference::Gate::default());
+    let (fixture, conv) = start_fixture(
+        String::new(),
+        vec![inference::Response::Admission(
+            admission.clone(),
+            provider.clone(),
+        )],
+    )
+    .await?;
+    let service = fixture.take_service()?;
+    let SubmitDisposition::Started { execution } =
+        service.submit(submit_req(conv, "hold")).await?.disposition
+    else {
+        return Err("expected started".into());
+    };
+    admission.started.notified().await;
+    provider.started.notified().await;
+    service.cancel(CancelTarget::Execution(execution)).await?;
+    assert_eq!(service.active_execution(conv).await?, Some(execution));
+    admission.release.notify_one();
+    assert!(matches!(
+        service.await_execution(execution).await,
+        Err(LoopError::Cancelled)
+    ));
+    tokio::time::timeout(Duration::from_secs(5), admission.finished.notified()).await?;
+    tokio::time::timeout(Duration::from_secs(5), provider.finished.notified()).await?;
+    fixture.stop().await
+}

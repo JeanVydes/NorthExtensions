@@ -16,19 +16,7 @@ use tokio_util::sync::CancellationToken;
 #[async_trait::async_trait]
 impl AgentLoop for LoopService {
     async fn submit(&self, request: SubmitRequest) -> Result<SubmitReceipt, LoopError> {
-        validate_user_message(&request.message)?;
-        validate_policy(request.delivery, request.wake)?;
-        self.inner.admit_input(
-            request.conversation,
-            request.agent,
-            request.input,
-            request.operation,
-            request.item,
-            request.message,
-            MessageProvenance::User,
-            request.delivery,
-            request.wake,
-        )
+        self.admit_user(request, false).await
     }
 
     async fn cancel(&self, target: CancelTarget) -> Result<CancelOutcome, LoopError> {
@@ -92,26 +80,33 @@ impl AgentLoop for LoopService {
         request: SubmitRequest,
         cancellation: CancellationToken,
     ) -> Result<RunOutcome, LoopError> {
-        if cancellation.is_cancelled() {
-            return Err(LoopError::Cancelled);
-        }
-        let receipt = self.submit(request).await?;
+        let receipt = tokio::select! {
+            biased;
+            ()=cancellation.cancelled()=>return Err(LoopError::Cancelled),
+            receipt=self.admit_user(request,true)=>receipt?,
+        };
+        let owner = matches!(
+            receipt.disposition,
+            SubmitDisposition::Started { .. } | SubmitDisposition::Interrupting { .. }
+        );
         let execution = match receipt.disposition {
             SubmitDisposition::Started { execution }
             | SubmitDisposition::Interrupting {
                 replacement: execution,
                 ..
-            } => execution,
-            SubmitDisposition::Duplicate(ReconciliationState::Active { execution, .. }) => {
-                execution
             }
+            | SubmitDisposition::Duplicate(
+                ReconciliationState::Failed { execution, .. }
+                | ReconciliationState::Active { execution, .. },
+            ) => execution,
             SubmitDisposition::Duplicate(ReconciliationState::Committed {
                 outcome: Some(outcome),
                 ..
             }) => return Ok(*outcome),
-            SubmitDisposition::Duplicate(ReconciliationState::Committed {
-                outcome: None, ..
-            }) => return Err(LoopError::AlreadySubmitted),
+            SubmitDisposition::Duplicate(
+                ReconciliationState::Historical { .. }
+                | ReconciliationState::Committed { outcome: None, .. },
+            ) => return Err(LoopError::AlreadySubmitted),
             SubmitDisposition::Steered { active } => active,
             SubmitDisposition::Queued { .. }
             | SubmitDisposition::Duplicate(ReconciliationState::Pending { .. }) => {
@@ -127,6 +122,12 @@ impl AgentLoop for LoopService {
             coord.execution_record(execution)
         }
         .ok_or(LoopError::ExecutionNotFound)?;
+        if !owner {
+            return tokio::select! {
+                result = record.wait() => result,
+                () = cancellation.cancelled() => Err(LoopError::Cancelled),
+            };
+        }
         let mut cancel_on_drop = CancelOnDrop {
             inner: Arc::clone(&self.inner),
             execution,
@@ -158,5 +159,30 @@ impl Drop for CancelOnDrop {
         {
             let _ = coord.cancel(CancelTarget::Execution(self.execution));
         }
+    }
+}
+
+impl LoopService {
+    async fn admit_user(
+        &self,
+        request: SubmitRequest,
+        wait_for_execution: bool,
+    ) -> Result<SubmitReceipt, LoopError> {
+        validate_user_message(&request.message)?;
+        validate_policy(request.delivery, request.wake)?;
+        self.inner
+            .admit_input(
+                request.conversation,
+                request.agent,
+                request.input,
+                request.operation,
+                request.item,
+                request.message,
+                MessageProvenance::User,
+                request.delivery,
+                request.wake,
+                wait_for_execution,
+            )
+            .await
     }
 }

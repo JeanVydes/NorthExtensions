@@ -6,11 +6,7 @@ use norte_core::{BlobId, MediaKind, MediaPart, MediaSource, Message, MimeType, P
 use north_operation_api::RuntimeError;
 use std::str::FromStr;
 
-/// Maximum parts accepted in a single RAEP user message.
-const MAX_WIRE_PARTS: usize = 64;
-/// Maximum decoded byte budget across all parts of one RAEP user message.
-const MAX_WIRE_INPUT_BYTES: usize = 4 * 1024 * 1024;
-
+use crate::request::{MAX_INPUT_BYTES as MAX_WIRE_INPUT_BYTES, MAX_PARTS as MAX_WIRE_PARTS};
 /// Decodes either a shorthand `task` string or a multimodal `parts` list into
 /// a validated native `norte_core::Message` with `Role::User`.
 pub(super) fn decode_user_message(

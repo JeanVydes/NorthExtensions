@@ -123,6 +123,7 @@ pub(super) async fn execute(
                     name: call.name.clone(),
                 });
                 let sink: Arc<dyn ProgressSink> = Arc::new(RingProgressSink {
+                    access: resolved.tools().access(&call.name),
                     call_id,
                     record: Arc::clone(&context.record),
                 });
@@ -167,16 +168,17 @@ pub(super) async fn execute(
                     Ok(output) => {
                         match disclosure::result(limits, &mut state.output_budget, call_id, output)
                         {
-                            Ok(part) => (part, ToolSettlementKind::Completed),
+                            Ok(part) => {
+                                let status = if part.is_error {
+                                    ToolSettlementKind::Failed
+                                } else {
+                                    ToolSettlementKind::Completed
+                                };
+                                (part, status)
+                            }
                             Err(err) => {
-                                settle_calls(
-                                    service,
-                                    storage,
-                                    state,
-                                    remaining,
-                                    TOOL_NOT_EXECUTED_ABORTED,
-                                    ToolSettlementKind::Failed,
-                                    context,
+                                super::settlement::failed_call(
+                                    service, storage, state, call_id, after_this, context,
                                 )
                                 .await?;
                                 return Err(err);
@@ -210,14 +212,8 @@ pub(super) async fn execute(
                             .await?;
                             return finish_stop(&stopped_err, termination);
                         }
-                        settle_calls(
-                            service,
-                            storage,
-                            state,
-                            remaining,
-                            TOOL_NOT_EXECUTED_ABORTED,
-                            ToolSettlementKind::Failed,
-                            context,
+                        super::settlement::failed_call(
+                            service, storage, state, call_id, after_this, context,
                         )
                         .await?;
                         return Err(LoopError::ToolExecution(Arc::new(error)));

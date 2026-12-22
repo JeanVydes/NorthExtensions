@@ -2,6 +2,7 @@
 
 mod dispatch;
 mod input;
+mod names;
 mod project;
 mod wire;
 

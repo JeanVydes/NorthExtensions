@@ -110,11 +110,21 @@ pub(super) struct StatusDto {
 #[derive(Deserialize)]
 pub(super) struct ObservationEventDto {
     pub(super) event: String,
+    pub(super) index: Option<u32>,
+    pub(super) call_id: Option<String>,
+    pub(super) status: Option<String>,
+    pub(super) total: Option<TokenCounts>,
+}
+#[derive(Deserialize)]
+pub(super) struct TokenCounts {
+    pub(super) input_tokens: Option<u64>,
+    pub(super) output_tokens: Option<u64>,
 }
 
 #[derive(Deserialize)]
 pub(super) struct ObservationPageDto {
     pub(super) phase: String,
+    pub(super) total: TokenCounts,
     pub(super) gap: bool,
     pub(super) events: Vec<ObservationEventDto>,
 }
@@ -122,4 +132,36 @@ pub(super) struct ObservationPageDto {
 #[derive(Deserialize)]
 pub(super) struct ActiveDto {
     pub(super) execution: Option<String>,
+}
+
+impl ObservationPageDto {
+    pub(super) fn check_tool_batch(&self) -> super::support::R {
+        let mut indices = std::collections::BTreeSet::new();
+        let mut calls = std::collections::BTreeSet::new();
+        for event in self
+            .events
+            .iter()
+            .filter(|e| e.event == "provisional-tool-call-started")
+        {
+            indices.insert(event.index.ok_or("missing tool part index")?);
+            calls.insert(event.call_id.as_deref().ok_or("missing call identity")?);
+        }
+        assert_eq!(indices.len(), 2);
+        let settled: Vec<_> = self
+            .events
+            .iter()
+            .filter(|e| e.event == "tool-settled")
+            .map(|e| (e.call_id.as_deref(), e.status.as_deref()))
+            .collect();
+        let [
+            (Some(first), Some("completed")),
+            (Some(second), Some("not-executed")),
+        ] = settled.as_slice()
+        else {
+            return Err(format!("bad settlements {settled:?}").into());
+        };
+        assert_ne!(first, second);
+        assert_eq!(calls, std::collections::BTreeSet::from([*first, *second]));
+        Ok(())
+    }
 }

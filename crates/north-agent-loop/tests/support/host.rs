@@ -242,9 +242,17 @@ impl Fixture {
     /// Every committed entry (including provenance and evidence).
     #[allow(dead_code, reason = "shared fixture used by several test targets")]
     pub fn entries(&self) -> R<Vec<north_conversations::MessageEntry>> {
+        self.entries_for(self.conversation()?)
+    }
+
+    /// Reopens one real JSONL conversation through the public store.
+    pub fn entries_for(
+        &self,
+        id: north_conversations::ConversationId,
+    ) -> R<Vec<north_conversations::MessageEntry>> {
         let store = self.read_store()?;
         let wait = north_conversations::Wait::new(std::time::Duration::from_secs(5));
-        let Some(snapshot) = store.head(self.conversation()?, &wait)? else {
+        let Some(snapshot) = store.head(id, &wait)? else {
             return Ok(Vec::new());
         };
         let (mut after, mut entries) = (None, Vec::new());

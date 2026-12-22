@@ -118,7 +118,7 @@ impl Storage {
 }
 
 /// Maps storage wait semantics to the loop's own stop categories.
-fn storage(error: StoreError) -> LoopError {
+pub(crate) fn storage(error: StoreError) -> LoopError {
     match error {
         StoreError::OutcomeUnknown { .. } => LoopError::OutcomeUnknown,
         StoreError::Cancelled => LoopError::Cancelled,

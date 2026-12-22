@@ -47,6 +47,12 @@ impl ComposedTools {
         self.access.get(exposed).is_some_and(ToolAccess::permitted)
     }
 
+    /// Captures the live grant for one exposed name, preserving alias resolution.
+    #[must_use]
+    pub fn access(&self, exposed: &ToolName) -> Option<ToolAccess> {
+        self.access.get(exposed).cloned()
+    }
+
     /// Takes the native registry.
     #[must_use]
     pub fn into_registry(self) -> ToolRegistry {

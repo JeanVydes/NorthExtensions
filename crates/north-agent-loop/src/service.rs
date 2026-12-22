@@ -2,9 +2,10 @@
 //! coordinator wiring.
 
 mod api;
+mod historical;
 
 use crate::LoopError;
-use crate::coordinator::{AdmittedInput, Coordinator, Dispatch, InputFingerprint};
+use crate::coordinator::{Coordinator, Dispatch, InputFingerprint};
 use crate::execution;
 use crate::identity::{InputId, LoopExecutionId};
 use crate::limits::{AuthorityPolicy, LoopLimits};
@@ -46,6 +47,7 @@ pub(crate) struct Inner {
     pub(crate) limits: LoopLimits,
     pub(crate) authority: AuthorityPolicy,
     permits: Arc<Semaphore>,
+    lookups: Arc<Semaphore>,
     pub(crate) shutdown: CancellationToken,
     pub(crate) coordinator: Mutex<Coordinator>,
     tasks: TaskTracker,
@@ -106,6 +108,7 @@ impl LoopService {
         Self {
             inner: Arc::new(Inner {
                 services,
+                lookups: Arc::new(Semaphore::new(limits.max_total_pending.get())),
                 permits: Arc::new(Semaphore::new(limits.max_concurrent_runs.get())),
                 shutdown: CancellationToken::new(),
                 coordinator: Mutex::new(Coordinator::new()),
@@ -138,59 +141,6 @@ impl Inner {
         self.tasks.wait().await;
     }
 
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "admits one fully typed interactive or external input into the coordinator"
-    )]
-    pub(crate) fn admit_input(
-        self: &Arc<Self>,
-        conversation: ConversationId,
-        agent: Option<AgentId>,
-        input: InputId,
-        operation: OperationId,
-        item: ItemId,
-        message: Message,
-        provenance: MessageProvenance,
-        delivery: DeliveryPolicy,
-        wake: WakePolicy,
-    ) -> Result<SubmitReceipt, LoopError> {
-        let fingerprint = InputFingerprint::compute(
-            conversation,
-            agent.as_ref(),
-            operation,
-            item,
-            &message,
-            &provenance,
-            delivery,
-            wake,
-        )?;
-        let admitted = AdmittedInput {
-            conversation,
-            agent,
-            input,
-            operation,
-            item,
-            message,
-            provenance,
-            delivery,
-            wake,
-            fingerprint,
-            in_flight: false,
-            preallocated: None,
-        };
-        let (receipt, dispatch) = {
-            let mut coord = self
-                .coordinator
-                .lock()
-                .map_err(|_| LoopError::OutcomeUnknown)?;
-            coord.admit(admitted, &self.permits, &self.shutdown, &self.limits)?
-        };
-        if let Some(dispatch) = dispatch {
-            self.spawn_dispatch(dispatch);
-        }
-        Ok(receipt)
-    }
-
     pub(crate) fn remove_pending_owned(
         &self,
         conversation: ConversationId,
@@ -215,7 +165,7 @@ impl Inner {
         loop {
             let conversation = dispatch.input.conversation;
             let exec_id = dispatch.id;
-            let permit = Arc::clone(&dispatch.permit);
+            let permit = dispatch.permit;
             let context = match self.build_context(exec_id, dispatch.cancel, dispatch.record) {
                 Ok(ctx) => ctx,
                 Err(error) => {

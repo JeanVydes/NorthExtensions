@@ -140,6 +140,20 @@ pub enum SubmitDisposition {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ReconciliationState {
+    /// The message survived its execution's retention window.
+    Historical {
+        /// Durable reference without a retained execution result.
+        reference: MessageRef,
+    },
+    /// Committed input whose retained execution settled with an error.
+    Failed {
+        /// Original execution, available through observation and await.
+        execution: LoopExecutionId,
+        /// Terminal failure classification.
+        termination: crate::RunTermination,
+        /// Durable input reference.
+        reference: MessageRef,
+    },
     /// The input is currently executing.
     Active {
         /// Active execution identifier.
@@ -205,12 +219,33 @@ pub enum RemovePendingOutcome {
 }
 
 #[cfg(feature = "native")]
+pub(crate) const MAX_INPUT_BYTES: usize = 4 * 1024 * 1024;
+#[cfg(feature = "native")]
+pub(crate) const MAX_PARTS: usize = 64;
+
+#[cfg(feature = "native")]
 pub(crate) fn validate_user_message(message: &Message) -> Result<(), LoopError> {
     if message.role != Role::User || message.origin.is_some() {
         return Err(LoopError::InvalidInput);
     }
-    if message.parts.is_empty() {
+    if message.parts.is_empty() || message.parts.len() > MAX_PARTS {
         return Err(LoopError::InvalidInput);
+    }
+    let mut bytes = 0usize;
+    for part in &message.parts {
+        let size = match part {
+            Part::Text(text) => text.text.len(),
+            Part::Media(media) => match &media.source {
+                norte_core::MediaSource::Inline(data) => data.len(),
+                norte_core::MediaSource::Url(url) => url.len(),
+                _ => 0,
+            },
+            _ => return Err(LoopError::InvalidInput),
+        };
+        bytes = bytes.saturating_add(size);
+        if bytes > MAX_INPUT_BYTES {
+            return Err(LoopError::InvalidInput);
+        }
     }
     let mut has_content = false;
     for part in &message.parts {

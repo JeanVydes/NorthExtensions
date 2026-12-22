@@ -26,10 +26,7 @@ async fn wait_file(path: &Path) -> R {
     Ok(())
 }
 
-/// W02 (streaming + disconnect/reconnect + C7-R10/C7-R05 reconciliation),
-/// W03 (cancel during streaming), W04 (cancel during tool preserving real output),
-/// W05 (multimodal RAEP + steer + remove-pending + interrupt),
-/// W08 (503 retry + quota no-retry + usage), W09 (crash recovery), W10 (authority).
+/// Exercise streaming, reconciliation, cancellation, multimodal input and steering.
 #[allow(
     clippy::too_many_lines,
     reason = "sequential real-daemon acceptance suite sharing one live northd instance"
@@ -67,7 +64,7 @@ pub(super) async fn run_primary_witnesses(
     .await?;
     assert_eq!(rec.disposition, "started");
     let w02_exec = rec.execution.ok_or("w02 execution")?;
-    c1.shutdown().await?; // Disconnect while still streaming!
+    c1.shutdown().await?;
 
     let mut c2 = connect(address).await?;
     let b2 = attach(&mut c2).await?;
@@ -78,7 +75,7 @@ pub(super) async fn run_primary_witnesses(
         w02_page
             .events
             .iter()
-            .any(|e| e.event == "provisional-text-delta")
+            .any(|e| e.event == "provisional-text-delta" && e.index == Some(1))
     );
     let dup = submit(
         &mut c2,
@@ -106,8 +103,9 @@ pub(super) async fn run_primary_witnesses(
         "conflicting InputId must be rejected"
     );
 
-    // W03: explicit RAEP cancellation during streaming inference.
-    let w03 = submit(&mut c2, &b2, conv_b, "w03-slow-stream", None, None, None).await?;
+    let id = InputId::generate().to_string();
+    let repeat = "w03-slow-stream";
+    let w03 = submit(&mut c2, &b2, conv_b, repeat, None, None, Some(&id)).await?;
     let w03_exec = w03.execution.ok_or("w03 execution")?;
     let deadline = Instant::now()
         .checked_add(Duration::from_secs(10))
@@ -126,6 +124,9 @@ pub(super) async fn run_primary_witnesses(
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
+    let active = submit(&mut c2, &b2, conv_b, repeat, None, None, Some(&id)).await?;
+    assert_eq!(active.disposition, "duplicate-active");
+    assert_eq!(active.execution.as_ref(), Some(&w03_exec));
     assert_eq!(
         cancel_exec(&mut c2, &b2, &w03_exec).await?.status,
         "signalled"
@@ -136,7 +137,14 @@ pub(super) async fn run_primary_witnesses(
     assert_eq!(w03_after.termination.as_deref(), Some("cancelled"));
     let w03_obs = observe(&mut c2, &b2, &w03_exec).await?;
     assert_eq!(w03_obs.phase, "terminal");
-    assert!(w03_obs.events.iter().any(|e| e.event == "usage-updated"));
+    assert_eq!(w03_obs.total.input_tokens, Some(9));
+    assert!(w03_obs.events.iter().any(|e| e.event == "usage-updated"
+        && e.total.as_ref().is_some_and(|t| t.output_tokens == Some(2))));
+    let partial = entries(conversations, conv_b)?
+        .pop()
+        .ok_or("missing interrupted message")?;
+    assert_eq!(partial.message.text(), "holding");
+    assert_eq!(partial.provenance, MessageProvenance::Model);
 
     // W04 + C7-R01 + C7-R02: cancel during active tool preserves completed real
     // output and immediately settles unstarted second call as error without running it.
@@ -151,6 +159,8 @@ pub(super) async fn run_primary_witnesses(
     assert_eq!(w04_done.termination, "cancelled");
     assert_eq!(w04_done.tool_calls, 1);
     assert!(!tool_dir.join("w04_never_run.txt").exists());
+    let page = observe(&mut c2, &b2, &w04_exec).await?;
+    page.check_tool_batch()?;
     let b_entries = entries(conversations, conv_b)?;
     let tool_ext = MessageProvenance::Extension(ExtensionId::new("example.tool-provider-a")?);
     let loop_ext = MessageProvenance::Extension(ExtensionId::new("north.agent-loop")?);

@@ -73,6 +73,7 @@ pub(crate) async fn run_owned(
                         }
                         Err(err) => {
                             release_writer(&storage, &mut state).await;
+                            drop(storage);
                             return finalize_terminal(
                                 service,
                                 conversation,
@@ -89,6 +90,7 @@ pub(crate) async fn run_owned(
                 Arc::clone(&permit),
             );
             release_writer(&storage, &mut state).await;
+            drop(storage);
             let settled = settlement::settle(context, &state, termination);
             return finalize_terminal(service, conversation, context, Ok(settled), permit);
         },

@@ -1,6 +1,4 @@
-//! C.7 streaming observation, bounded gap reporting, opaque continuity
-//! protection, transient retry classification, usage accounting across failed/
-//! cancelled attempts, and incremental history bounds (AL-04, AL-05).
+//! Streaming observation, retry accounting and incremental history bounds.
 #![cfg(feature = "native")]
 
 mod support;
@@ -115,7 +113,6 @@ async fn transient_retries_preserve_failed_usage_and_permanent_errors_never_retr
     assert_eq!(a1.status, AttemptStatus::Failed);
     assert_eq!(a2.status, AttemptStatus::Completed);
     assert!(a2.committed_message.is_some());
-    // Usage across failed AND successful attempts summed without double-counting.
     assert_eq!(outcome.usage.total.input_tokens, Some(33));
     assert_eq!(outcome.usage.total.output_tokens, Some(13));
     assert_eq!(fixture.inference.requests()?.len(), 3);
@@ -144,7 +141,6 @@ async fn transient_retries_preserve_failed_usage_and_permanent_errors_never_retr
         }
     )));
 
-    // QuotaExceeded must fail immediately with 0 retries (requests: 3 -> 4).
     let perm_receipt = service.submit(submit_req(conv, "permanent")).await?;
     let SubmitDisposition::Started { execution: perm } = perm_receipt.disposition else {
         return Err("expected Started".into());
@@ -166,7 +162,7 @@ async fn streaming_observation_hides_continuity_reports_gaps_and_retains_cancell
     );
     let gate = Arc::new(inference::Gate::default());
     let (fixture, conv) = start_fixture(
-        Some("[observation]\nmax_events_per_execution = 4\n".to_owned()),
+        Some("[observation]\nmax_events_per_execution = 1\n".to_owned()),
         vec![
             inference::Response::StreamEvents {
                 events: vec![
@@ -211,8 +207,6 @@ async fn streaming_observation_hides_continuity_reports_gaps_and_retains_cancell
     let outcome = service.await_execution(execution).await?;
     assert_eq!(outcome.termination, RunTermination::Completed);
 
-    // Ring capacity is 4, so >4 events evicted oldest records -> gap == true,
-    // and opaque continuity payload never appears in any observation event.
     let page = service
         .observe(ObserveRequest {
             execution,
@@ -226,7 +220,6 @@ async fn streaming_observation_hides_continuity_reports_gaps_and_retains_cancell
     let debug_dump = format!("{:?}", page.events);
     assert!(!debug_dump.contains("SECRET_OPAQUE_CONTINUITY"));
 
-    // Cancelling mid-stream preserves observed partial usage in observations.
     let cancel_receipt = service.submit(submit_req(conv, "cancel-usage")).await?;
     let SubmitDisposition::Started {
         execution: cancelled_exec,
@@ -248,12 +241,42 @@ async fn streaming_observation_hides_continuity_reports_gaps_and_retains_cancell
             limit: 16,
         })
         .await?;
-    assert!(cancel_page.events.iter().any(|r| matches!(
-        &r.event,
-        ObservationEvent::UsageUpdated { total }
-            if total.input_tokens == Some(21) && total.output_tokens == Some(9)
-    )));
+    assert!(cancel_page.gap);
+    assert!(
+        !cancel_page
+            .events
+            .iter()
+            .any(|r| matches!(r.event, ObservationEvent::UsageUpdated { .. }))
+    );
+    assert_eq!(cancel_page.usage.total, usage(21, 9));
+    check_partial(&fixture.entries_for(conv)?, &cancel_page)?;
     fixture.stop().await
+}
+
+fn check_partial(
+    entries: &[north_conversations::MessageEntry],
+    cancel_page: &north_agent_loop::ObservationPage,
+) -> R {
+    let last = entries.last().ok_or("missing partial")?;
+    assert_eq!(last.message.text(), "halfway");
+    assert_eq!(
+        last.provenance,
+        north_conversations::MessageProvenance::Model
+    );
+    assert!(last.evidence.is_empty());
+    assert_eq!(
+        last.message.origin.as_ref().map(|o| o.status),
+        Some(norte_core::MessageStatus::Interrupted)
+    );
+    assert_eq!(
+        cancel_page
+            .usage
+            .attempts
+            .last()
+            .and_then(|a| a.committed_message),
+        Some(last.reference)
+    );
+    Ok(())
 }
 
 #[tokio::test]

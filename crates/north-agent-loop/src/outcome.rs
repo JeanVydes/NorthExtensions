@@ -97,6 +97,10 @@ fn add_usage(total: &mut Usage, delta: &Usage) {
     add_opt(&mut total.cache_write_tokens, delta.cache_write_tokens);
     add_opt(&mut total.audio_input_tokens, delta.audio_input_tokens);
     add_opt(&mut total.audio_output_tokens, delta.audio_output_tokens);
+    for (key, count) in &delta.extension {
+        let amount = total.extension.entry(key.clone()).or_default();
+        *amount = amount.saturating_add(*count);
+    }
 }
 
 /// Where the execution committed its result, its correlated usage, and why it

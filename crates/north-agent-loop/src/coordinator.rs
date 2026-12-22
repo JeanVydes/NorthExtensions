@@ -55,6 +55,8 @@ impl Coordinator {
     pub(crate) fn admit(
         &mut self,
         input: AdmittedInput,
+        prior: Option<crate::ReconciliationState>,
+        wait_for_execution: bool,
         permits: &Arc<Semaphore>,
         shutdown: &CancellationToken,
         limits: &LoopLimits,
@@ -63,7 +65,9 @@ impl Coordinator {
             return Err(LoopError::ShuttingDown);
         }
         let key = (input.conversation, input.input);
-        if let Some(existing) = self.reconcile(key, input.fingerprint)? {
+        // Prefer the current state if an execution advanced during the store
+        // lookup. An evicted or removed prior receipt must never start fresh work.
+        if let Some(existing) = self.reconcile(key, input.fingerprint)?.or(prior) {
             return Ok((
                 SubmitReceipt {
                     input: input.input,
@@ -79,9 +83,15 @@ impl Coordinator {
             .get(&conv)
             .is_some_and(|slot| slot.active.is_some())
         {
+            if wait_for_execution && input.delivery != DeliveryPolicy::Interrupt {
+                return Err(LoopError::Capacity);
+            }
             return self.admit_while_active(input, shutdown, limits);
         }
         if input.wake == WakePolicy::None {
+            if wait_for_execution {
+                return Err(LoopError::Capacity);
+            }
             self.push_pending(input, limits)?;
             return Ok((
                 SubmitReceipt {
@@ -93,7 +103,7 @@ impl Coordinator {
             ));
         }
         let Ok(permit) = Arc::clone(permits).try_acquire_owned() else {
-            if matches!(input.delivery, DeliveryPolicy::Submit) {
+            if wait_for_execution || matches!(input.delivery, DeliveryPolicy::Submit) {
                 return Err(LoopError::Capacity);
             }
             self.push_pending(input, limits)?;
@@ -215,7 +225,14 @@ impl Coordinator {
     }
 
     fn push_pending(&mut self, input: AdmittedInput, limits: &LoopLimits) -> Result<(), LoopError> {
-        if self.total_pending >= limits.max_total_pending.get() {
+        let bytes = self
+            .conversations
+            .values()
+            .flat_map(|s| &s.pending)
+            .fold(input.bytes, |total, item| total.saturating_add(item.bytes));
+        if bytes > limits.max_history_bytes.get()
+            || self.total_pending >= limits.max_total_pending.get()
+        {
             return Err(LoopError::PendingQueueFull);
         }
         let slot = self.conversations.entry(input.conversation).or_default();
