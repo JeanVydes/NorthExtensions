@@ -165,11 +165,12 @@ async fn verify_reconnect_interrupt_and_notify(
     let binding2 = loop_client::attach(&mut client2).await?;
     let sess2 = ResourceRef::Session(binding2.session.clone());
     // PTY-07: Ctrl+C stops foreground sleep without killing the shell.
+    // Split the sentinel word via printf so PTY echo never matches it.
     write_pty(
         &mut client2,
         &binding2,
         job_id,
-        "sleep 30; echo SHOULD_NOT_RUN\n",
+        "sleep 30; printf 'SHOULD_%s\\n' NOT_RUN\n",
     )
     .await?;
     tokio::time::sleep(Duration::from_millis(150)).await;
