@@ -1,22 +1,21 @@
 //! Supervised, provider-neutral compaction inference through North's public
 //! `ModelCatalog` and `InferenceService`.
 //!
-//! Historical messages are stripped of opaque provider continuity tokens and
-//! framed explicitly as untrusted data with zero tool declarations so a
-//! prompt-injected message inside history can never become privileged
-//! instructions or execute external effects.
+//! Historical messages are stripped recursively of opaque provider continuity
+//! tokens, inline media payloads are replaced with compact descriptors so they
+//! never blow `max_input_bytes`, and content is framed as untrusted data with
+//! zero tool declarations.
 
 use crate::candidate::strip_message_continuity;
 use crate::config::CompactionConfig;
 use crate::error::CompactionError;
-use norte_core::{Message, ModelRequest, Part, Role, Usage};
+use norte_core::{MediaSource, Message, ModelRequest, Part, Role, Usage};
 use north_inference_api::{BindingDescriptor, InferenceRequest, InferenceService, ModelCatalog};
 use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-/// System instruction governing the compaction summarizer.
 const COMPACTION_SYSTEM_PROMPT: &str = "\
 You are a context compaction assistant. Summarize the provided conversation history \
 inside <conversation_history> tags so an engineering agent can continue seamlessly. \
@@ -34,6 +33,15 @@ pub struct SummaryOutput {
     pub usage: Usage,
     /// Wall-clock duration in milliseconds.
     pub duration_ms: u64,
+}
+
+/// Failure of one compaction summarization along with any billable usage
+/// reported by the provider before validation rejected the output.
+pub struct SummaryFailure {
+    /// Typed compaction failure.
+    pub error: CompactionError,
+    /// Billable usage returned by the inference call, if it completed.
+    pub usage: Option<Usage>,
 }
 
 /// Resolves the compaction model binding: explicit `config.model_binding` if
@@ -68,20 +76,21 @@ pub fn resolve_binding(
 /// messages only).
 ///
 /// # Errors
-/// Returns a typed [`CompactionError`] on timeout, cancellation, input size
-/// overflow, empty output, or inference failure.
+/// Returns [`SummaryFailure`] preserving any billable usage reported before
+/// output validation failed.
 pub async fn summarize_prefix(
     inference: &Arc<dyn InferenceService>,
     binding: &BindingDescriptor,
     config: &CompactionConfig,
     prefix: &[Message],
     cancellation: &CancellationToken,
-) -> Result<SummaryOutput, CompactionError> {
-    let transcript = format_untrusted_transcript(prefix)?;
+) -> Result<SummaryOutput, Box<SummaryFailure>> {
+    let fail = |error: CompactionError| Box::new(SummaryFailure { error, usage: None });
+    let transcript = format_untrusted_transcript(prefix).map_err(fail)?;
     if transcript.len() > config.max_input_bytes.get() {
-        return Err(CompactionError::BudgetExceeded(
+        return Err(fail(CompactionError::BudgetExceeded(
             "compaction input exceeds max_input_bytes".into(),
-        ));
+        )));
     }
     let messages = vec![
         Message::system(COMPACTION_SYSTEM_PROMPT),
@@ -91,6 +100,21 @@ pub async fn summarize_prefix(
     ];
     let mut model_req = ModelRequest::new(binding.model.clone(), messages);
     model_req.tools = Vec::new();
+    let cap_tokens = (config.max_summary_bytes.get() as u64 / 2).max(256);
+    let min_out = binding.capabilities.min_output().unwrap_or(1);
+    let mut bounded_out = cap_tokens.max(min_out);
+    if let Some(max) = binding.capabilities.max_output() {
+        bounded_out = bounded_out.min(max);
+    }
+    if matches!(
+        binding
+            .capabilities
+            .generation()
+            .support(norte_core::SupportedParam::MaxOutputTokens),
+        norte_core::ParameterSupport::Supported
+    ) {
+        model_req.params.max_output_tokens = Some(bounded_out);
+    }
     let req = InferenceRequest {
         binding: binding.alias.clone(),
         request: model_req,
@@ -100,17 +124,20 @@ pub async fn summarize_prefix(
     let fut = inference.infer(req);
     let result = tokio::select! {
         biased;
-        () = cancellation.cancelled() => return Err(CompactionError::Cancelled),
+        () = cancellation.cancelled() => return Err(fail(CompactionError::Cancelled)),
         res = tokio::time::timeout(config.preparation_timeout, fut) => match res {
             Ok(inner) => inner,
-            Err(_) => return Err(CompactionError::TimedOut),
+            Err(_) => return Err(fail(CompactionError::TimedOut)),
         }
     };
     let duration_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
     let response = result.map_err(|err| {
         let _ = err;
-        CompactionError::Inference("supervised compaction inference failed".into())
+        fail(CompactionError::Inference(
+            "supervised compaction inference failed".into(),
+        ))
     })?;
+    let usage = response.accumulated.usage;
     let mut text = String::new();
     for part in &response.accumulated.parts {
         if let Part::Text(t) = part {
@@ -119,32 +146,39 @@ pub async fn summarize_prefix(
     }
     let trimmed = text.trim();
     if trimmed.is_empty() {
-        return Err(CompactionError::EmptySummary);
+        return Err(Box::new(SummaryFailure {
+            error: CompactionError::EmptySummary,
+            usage: Some(usage),
+        }));
     }
     let formatted = format!("[Compacted conversation summary]\n{trimmed}");
     if formatted.len() > config.max_summary_bytes.get() {
-        return Err(CompactionError::SummaryTooLarge);
+        return Err(Box::new(SummaryFailure {
+            error: CompactionError::SummaryTooLarge,
+            usage: Some(usage),
+        }));
     }
     Ok(SummaryOutput {
         text: formatted,
-        usage: response.accumulated.usage,
+        usage,
         duration_ms,
     })
 }
 
 fn format_untrusted_transcript(prefix: &[Message]) -> Result<String, CompactionError> {
-    let mut sanitized = Vec::with_capacity(prefix.len());
-    for message in prefix {
-        let mut copy = message.clone();
-        strip_message_continuity(&mut copy);
-        if matches!(copy.role, Role::System | Role::Developer) {
+    let mut out = String::new();
+    for (idx, message) in prefix.iter().enumerate() {
+        if matches!(message.role, Role::System | Role::Developer) {
             continue;
         }
-        sanitized.push(copy);
-    }
-    let mut out = String::new();
-    for (idx, msg) in sanitized.iter().enumerate() {
-        let role = match msg.role {
+        let mut copy = message.clone();
+        strip_message_continuity(&mut copy);
+        copy.parts = copy
+            .parts
+            .into_iter()
+            .map(|part| redact_inline_media(part, 0))
+            .collect();
+        let role = match copy.role {
             Role::User => "user",
             Role::Assistant => "assistant",
             Role::Tool => "tool",
@@ -152,7 +186,7 @@ fn format_untrusted_transcript(prefix: &[Message]) -> Result<String, CompactionE
             Role::Developer => "developer",
             _ => "other",
         };
-        let encoded = serde_json::to_string(&msg.parts)
+        let encoded = serde_json::to_string(&copy.parts)
             .map_err(|_| CompactionError::InvalidSummary("encode transcript".into()))?;
         let escaped = escape_history_tags(&encoded);
         let _ = writeln!(out, "[{idx}:{role}] {escaped}");
@@ -160,9 +194,31 @@ fn format_untrusted_transcript(prefix: &[Message]) -> Result<String, CompactionE
     Ok(out)
 }
 
+fn redact_inline_media(part: Part, depth: usize) -> Part {
+    if depth > 64 {
+        return part;
+    }
+    match part {
+        Part::Media(media) if matches!(media.source, MediaSource::Inline(_)) => {
+            Part::text(format!(
+                "[inline media: {}, {} bytes]",
+                media.mime.as_str(),
+                media.inline_len()
+            ))
+        }
+        Part::ToolResult(mut result) => {
+            result.parts = result
+                .parts
+                .into_iter()
+                .map(|nested| redact_inline_media(nested, depth.saturating_add(1)))
+                .collect();
+            Part::ToolResult(result)
+        }
+        other => other,
+    }
+}
+
 fn escape_history_tags(input: &str) -> String {
-    // Neutralize any case variant of <conversation_history> or </conversation_history>
-    // so untrusted history text cannot break out of the data delimiter.
     let lower = input.to_ascii_lowercase();
     let mut out = String::with_capacity(input.len());
     let mut cursor = 0_usize;

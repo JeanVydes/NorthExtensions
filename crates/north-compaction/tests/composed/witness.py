@@ -49,12 +49,13 @@ class Handler(BaseHTTPRequestHandler):
                  "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
                  "usage": {"prompt_tokens": 77, "completion_tokens": 13, "total_tokens": 90}},
             ])
+        prompt_tokens = sum(len(str(m.get("content", ""))) for m in msgs)
         send_sse(self, [
             {"id": "turn", "object": "chat.completion.chunk",
              "choices": [{"index": 0, "delta": {"content": f"reply-{count}"}}]},
             {"id": "turn", "object": "chat.completion.chunk",
              "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
-             "usage": {"prompt_tokens": 220, "completion_tokens": 12, "total_tokens": 232}},
+             "usage": {"prompt_tokens": max(20, prompt_tokens), "completion_tokens": 12, "total_tokens": max(32, prompt_tokens + 12)}},
         ])
 
     def log_message(self, *_):

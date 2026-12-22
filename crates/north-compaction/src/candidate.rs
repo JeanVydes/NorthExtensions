@@ -7,7 +7,7 @@
 
 use crate::config::CompactionConfig;
 use crate::error::CompactionError;
-use norte_core::{Message, Part, Usage};
+use norte_core::{Message, Usage};
 use north_agent_loop::{ContextBudgetSnapshot, ContextStrategyKind, ContextTransition};
 use north_conversations::{
     ContentRevision, ConversationId, ItemId, MessageEvidence, MessageProvenance, NewMessage,
@@ -229,17 +229,9 @@ pub fn validate_reduction(
     Ok(())
 }
 
-/// Strips opaque provider continuity tokens from a cloned message before
-/// sending historical content to the compaction model.
+/// Strips opaque provider continuity tokens from a cloned message (including
+/// tokens nested inside `Part::ToolResult.parts`) using Norte's canonical
+/// recursive helper (CACHE-R05).
 pub fn strip_message_continuity(message: &mut Message) {
-    for part in &mut message.parts {
-        match part {
-            Part::Text(p) => p.continuity = None,
-            Part::Reasoning(p) => p.continuity = None,
-            Part::ToolCall(p) => p.continuity = None,
-            Part::ProviderToolCall(p) => p.continuity = None,
-            Part::ProviderToolResult(p) => p.continuity = None,
-            Part::Media(_) | Part::ToolResult(_) | Part::Refusal(_) | Part::Extension(_) | _ => {}
-        }
-    }
+    *message = message.clone().without_continuity();
 }

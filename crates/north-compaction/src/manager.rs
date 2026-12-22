@@ -1,7 +1,7 @@
 //! `north-agent-loop` [`ContextManager`] adapter backed by [`CompactionEngine`].
 
 use crate::engine::CompactionEngine;
-use crate::observe::CompactionEvent;
+use norte_core::Usage;
 use north_agent_loop::{
     ContextManager, ContextManagerError, ContextPrepareRequest, ContextTransition,
 };
@@ -47,18 +47,14 @@ impl ContextManager for ManagedContext {
     async fn notify_rejected(
         &self,
         conversation: ConversationId,
-        _operation_id: OperationId,
+        operation_id: OperationId,
         reason: ContextManagerError,
     ) {
         self.engine
-            .observer
-            .record(CompactionEvent::CandidateInvalidated {
-                conversation,
-                reason: match reason {
-                    ContextManagerError::CandidateStale => "stale_at_commit",
-                    ContextManagerError::Conflict => "conflict_at_commit",
-                    _ => "rejected_at_commit",
-                },
-            });
+            .record_rejected(conversation, operation_id, &reason);
+    }
+
+    fn take_unaccounted_usage(&self, conversation: ConversationId) -> Option<Usage> {
+        self.engine.take_unaccounted_usage(conversation)
     }
 }

@@ -3,13 +3,16 @@
 //! Only validated UUID identities become path components; names, model
 //! identifiers, and message data never reach the filesystem layout.
 
+use crate::storage::jsonl::cache::ClosedSegmentCache;
 use crate::{ConversationId, SegmentId};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// All directories and lock files of one plugin directory.
 #[derive(Clone, Debug)]
 pub struct Layout {
     root: PathBuf,
+    closed_cache: Arc<ClosedSegmentCache>,
 }
 
 impl Layout {
@@ -18,7 +21,13 @@ impl Layout {
     pub fn new(plugin_directory: &Path) -> Self {
         Self {
             root: plugin_directory.to_path_buf(),
+            closed_cache: Arc::new(ClosedSegmentCache::default()),
         }
+    }
+
+    /// Derived cache for validated immutable closed segments.
+    pub(crate) fn closed_cache(&self) -> &ClosedSegmentCache {
+        &self.closed_cache
     }
 
     /// The plugin directory.

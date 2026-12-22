@@ -4,12 +4,14 @@
 use crate::boundary::select_boundary;
 use crate::candidate::{CompactionCandidate, PrefixDigest, compute_prefix_digest};
 use crate::engine::CompactionEngine;
+use crate::engine_meta::PendingMeta;
 use crate::error::CompactionError;
 use crate::observe::CompactionEvent;
+use norte_core::Usage;
 use north_agent_loop::{
     ContextBudgetSnapshot, ContextPrepareRequest, ContextStrategyKind, ContextTransition,
 };
-use north_conversations::{ConversationId, OperationId, SegmentId};
+use north_conversations::{ConversationId, OperationId};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::time::Instant;
@@ -24,13 +26,16 @@ pub(crate) struct EngineState {
     pub(crate) ready_order: VecDeque<ConversationId>,
     pub(crate) ready_bytes: usize,
     pub(crate) in_flight: BTreeMap<(ConversationId, PrefixDigest), CancellationToken>,
+    pub(crate) active_manual: usize,
     pub(crate) active_by_conv: BTreeMap<ConversationId, usize>,
     pub(crate) failures: BTreeMap<(ConversationId, PrefixDigest), (u32, Instant)>,
     pub(crate) failure_order: VecDeque<(ConversationId, PrefixDigest)>,
-    pub(crate) pending_meta: BTreeMap<OperationId, (SegmentId, ContextStrategyKind, u64, u64)>,
+    pub(crate) pending_meta: BTreeMap<OperationId, PendingMeta>,
     pub(crate) pending_order: VecDeque<OperationId>,
     pub(crate) applied_ops: BTreeSet<OperationId>,
     pub(crate) applied_order: VecDeque<OperationId>,
+    pub(crate) unaccounted_usage: BTreeMap<ConversationId, Usage>,
+    pub(crate) unaccounted_order: VecDeque<ConversationId>,
 }
 
 impl CompactionEngine {
@@ -63,22 +68,37 @@ impl CompactionEngine {
             if self.shutdown.is_cancelled() {
                 return;
             }
-            let key = (request.conversation, digest);
-            if guard
-                .ready
-                .get(&request.conversation)
-                .is_some_and(|c| c.prefix_digest == digest)
-                || guard.in_flight.contains_key(&key)
-                || self.is_cooling_down(&guard, request.conversation, digest)
+            // Prevent redundant background LLM calls on every turn between
+            // prepare_at (70%) and apply_at (90%) when a valid ready candidate
+            // already covers a prefix of this segment or a preparation is
+            // already in flight for this conversation.
+            if let Some(existing) = guard.ready.get(&request.conversation)
+                && existing
+                    .validate_against(
+                        request.conversation,
+                        request.segment_id,
+                        &request.item_ids,
+                        &request.messages,
+                        &request.provenances,
+                        &request.evidence,
+                        Some(request.binding.alias.as_str()),
+                        self.config.policy_digest,
+                    )
+                    .is_ok()
             {
                 return;
             }
+            let key = (request.conversation, digest);
             let per_conv = guard
                 .active_by_conv
                 .get(&request.conversation)
                 .copied()
                 .unwrap_or(0);
-            if guard.in_flight.len() >= self.config.max_concurrent_preparations.get()
+            let total_active = guard.in_flight.len().saturating_add(guard.active_manual);
+            if per_conv > 0
+                || guard.in_flight.contains_key(&key)
+                || self.is_cooling_down(&guard, request.conversation, digest)
+                || total_active >= self.config.max_concurrent_preparations.get()
                 || per_conv >= self.config.max_preparations_per_conversation.get()
             {
                 return;
@@ -89,7 +109,7 @@ impl CompactionEngine {
                 .or_default() = per_conv.saturating_add(1);
             guard.in_flight.insert(key, child_cancel.clone());
             // Register task with TaskTracker BEFORE dropping state lock so
-            // shutdown() cannot observe an empty tracker mid-admission (P2 #4).
+            // shutdown() cannot observe an empty tracker mid-admission.
             self.spawn_bg(request.clone(), digest, child_cancel);
         }
         self.observer.record(CompactionEvent::PreparationStarted {
@@ -121,7 +141,6 @@ impl CompactionEngine {
             Ok(candidate) => {
                 let _ = self.store_ready_locked(&mut guard, candidate);
             }
-            // Explicit cancellation or shutdown never poisons failure cooldown (P2 #15).
             Err(CompactionError::Cancelled | CompactionError::ShuttingDown) => {}
             Err(_) => Self::record_failure_locked(&mut guard, conversation, digest),
         }
@@ -133,6 +152,9 @@ impl CompactionEngine {
         candidate: CompactionCandidate,
     ) -> bool {
         if candidate.retained_bytes > self.config.max_retained_bytes.get() {
+            if let Some(ref usage) = candidate.compaction_usage {
+                Self::record_unaccounted_usage_locked(guard, candidate.conversation, usage);
+            }
             self.observer.record(CompactionEvent::CandidateInvalidated {
                 conversation: candidate.conversation,
                 reason: "exceeds_max_retained_bytes",
@@ -142,6 +164,9 @@ impl CompactionEngine {
         if let Some(prev) = guard.ready.remove(&candidate.conversation) {
             guard.ready_bytes = guard.ready_bytes.saturating_sub(prev.retained_bytes);
             guard.ready_order.retain(|id| *id != candidate.conversation);
+            if let Some(ref usage) = prev.compaction_usage {
+                Self::record_unaccounted_usage_locked(guard, prev.conversation, usage);
+            }
         }
         while !guard.ready.is_empty()
             && (guard.ready.len() >= self.config.max_retained_candidates.get()
@@ -153,6 +178,9 @@ impl CompactionEngine {
             };
             if let Some(evicted) = guard.ready.remove(&oldest) {
                 guard.ready_bytes = guard.ready_bytes.saturating_sub(evicted.retained_bytes);
+                if let Some(ref usage) = evicted.compaction_usage {
+                    Self::record_unaccounted_usage_locked(guard, evicted.conversation, usage);
+                }
             }
         }
         let conv = candidate.conversation;
@@ -215,35 +243,5 @@ impl CompactionEngine {
             cand
         };
         self.check_and_convert(cand, req, "prefix_or_policy_changed")
-    }
-
-    fn check_and_convert(
-        &self,
-        cand: CompactionCandidate,
-        req: &ContextPrepareRequest,
-        reason: &'static str,
-    ) -> Option<ContextTransition> {
-        if cand
-            .validate_against(
-                req.conversation,
-                req.segment_id,
-                &req.item_ids,
-                &req.messages,
-                &req.provenances,
-                &req.evidence,
-                Some(req.binding.alias.as_str()),
-                self.config.policy_digest,
-            )
-            .is_ok()
-        {
-            let transition = cand.into_transition(req.content_revision);
-            self.record_pending_meta(req.segment_id, &transition);
-            return Some(transition);
-        }
-        self.observer.record(CompactionEvent::CandidateInvalidated {
-            conversation: req.conversation,
-            reason,
-        });
-        None
     }
 }

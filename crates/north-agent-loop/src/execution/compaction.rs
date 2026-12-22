@@ -4,14 +4,16 @@
 //! this execution owns the `ConversationWriter`. No lock or writer is passed
 //! to the [`ContextManager`].
 
-use super::compaction_validate::validate_and_assemble;
+use super::compaction_validate::{
+    count_continuity_tokens, enforce_hard_bounds_without_manager, validate_and_assemble,
+};
 use super::{RunState, recovery};
 use crate::LoopError;
 use crate::context_manager::{ContextManagerError, ContextPrepareRequest, ContextTransition};
 use crate::observe::ObservationEvent;
 use crate::persistence::Storage;
 use crate::service::{LoopService, RunContext};
-use norte_core::{CallId, ReasoningRequest};
+use norte_core::{CallId, ReasoningRequest, Role};
 use north_agents::ResolvedAgent;
 use north_conversations::TransitionConversation;
 use north_conversations::Wait;
@@ -20,7 +22,8 @@ use std::sync::Arc;
 
 /// Checks the optional [`crate::context_manager::ContextManager`] at a safe
 /// turn boundary and commits any returned transition atomically under the
-/// held `ConversationWriter`.
+/// held `ConversationWriter`. Also enforces hard model input and host
+/// continuity bounds even when no context manager is installed.
 #[allow(
     clippy::too_many_arguments,
     reason = "bridges turn-boundary snapshot, held writer, seen call IDs, and usage accounting"
@@ -34,19 +37,28 @@ pub(super) async fn maybe_compact(
     wait: &Wait,
     context: &RunContext,
 ) -> Result<(), LoopError> {
+    let request = build_request(service, resolved, state, context);
+    let continuity_exceeded = request.continuity_token_count > request.max_continuity_tokens;
     let Some(manager) = service.inner.services.context_manager.as_ref() else {
-        return Ok(());
+        return enforce_hard_bounds_without_manager(&request);
     };
     let manager = Arc::clone(manager);
-    let request = build_request(resolved, state, context);
-    let transition = match manager.prepare(request).await {
+    let conversation = state.snapshot.conversation_id;
+    drain_unaccounted_usage(manager.as_ref(), conversation, state, context);
+    let prepared = manager.prepare(request).await;
+    drain_unaccounted_usage(manager.as_ref(), conversation, state, context);
+    let transition = match prepared {
         Ok(Some(transition)) => transition,
-        Ok(None) => return Ok(()),
+        Ok(None) => {
+            if continuity_exceeded {
+                return Err(LoopError::HistoryLimit);
+            }
+            return Ok(());
+        }
         Err(error) => return Err(map_manager_error(&error)),
     };
     let operation_id = transition.operation_id;
     let successor = transition.successor;
-    let conversation = state.snapshot.conversation_id;
     match apply_transition(storage, state, seen, transition, wait, context).await {
         Ok(()) => {
             manager
@@ -70,7 +82,23 @@ pub(super) async fn maybe_compact(
     }
 }
 
+fn drain_unaccounted_usage(
+    manager: &dyn crate::context_manager::ContextManager,
+    conversation: north_conversations::ConversationId,
+    state: &mut RunState,
+    context: &RunContext,
+) {
+    if let Some(usage) = manager.take_unaccounted_usage(conversation) {
+        state.usage.record_compaction(&usage);
+        context.record.update_usage(&state.usage);
+        context.record.emit(ObservationEvent::UsageUpdated {
+            total: state.usage.total.clone(),
+        });
+    }
+}
+
 fn build_request(
+    service: &LoopService,
     resolved: &ResolvedAgent,
     state: &RunState,
     context: &RunContext,
@@ -79,18 +107,42 @@ fn build_request(
     let instructions_bytes = definition.instructions.as_str().len();
     let tools_bytes =
         serde_json::to_vec(&resolved.tools().registry().specs()).map_or(0, |bytes| bytes.len());
-    let last_usage = state
-        .usage
-        .attempts
+    // Derive observed usage directly from the latest committed assistant
+    // message on the active segment matching the current model so resumed
+    // conversations see prior usage and post-compaction segments never reuse
+    // stale pre-compaction usage.
+    let (last_usage, last_usage_message_count) = state
+        .messages
         .iter()
+        .enumerate()
         .rev()
-        .find(|attempt| attempt.status == crate::AttemptStatus::Completed)
-        .map(|attempt| attempt.usage.clone());
+        .find_map(|(idx, msg)| {
+            if msg.role != Role::Assistant {
+                return None;
+            }
+            let origin = msg.origin.as_ref()?;
+            if origin.model != resolved.binding().model {
+                return None;
+            }
+            origin.usage.input_tokens?;
+            Some((Some(origin.usage.clone()), Some(idx.saturating_add(1))))
+        })
+        .unwrap_or((None, None));
     let output_reserve = definition.generation.max_output_tokens;
     let reasoning_reserve = match definition.reasoning {
         ReasoningRequest::Budget(tokens) => Some(u64::from(tokens)),
         _ => None,
     };
+    let available_segment_records = service
+        .inner
+        .services
+        .conversations
+        .max_segment_records()
+        .map(|cap| {
+            usize::try_from(cap.saturating_sub(state.snapshot.record_count)).unwrap_or(usize::MAX)
+        });
+    let continuity_limits = service.inner.services.inference.continuity_limits();
+    let continuity_token_count = count_continuity_tokens(&state.messages);
     ContextPrepareRequest {
         conversation: state.snapshot.conversation_id,
         segment_id: state.snapshot.segment_id,
@@ -103,9 +155,13 @@ fn build_request(
         evidence: state.evidence.clone(),
         provenances: state.provenances.clone(),
         last_usage,
+        last_usage_message_count,
         output_reserve,
         reasoning_reserve,
-        available_segment_records: None,
+        available_segment_records,
+        continuity_token_count,
+        max_continuity_tokens: continuity_limits.max_tokens,
+        max_continuity_token_bytes: continuity_limits.max_token_bytes,
         cancellation: context.cancellation.clone(),
         force: false,
     }

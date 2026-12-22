@@ -50,6 +50,7 @@ fn snapshot_of(
         },
         through: last.sequence,
         commit_digest: last.digest,
+        record_count: scan.record_count,
     })
 }
 
@@ -223,48 +224,4 @@ pub(crate) fn execute_read(
         None
     };
     Ok(MessagePage { entries, next })
-}
-
-/// Resolves one historical message reference without retaining
-/// unrelated message payloads; the segment is still fully validated.
-pub(crate) fn execute_resolve(
-    layout: &Layout,
-    config: &StorageConfig,
-    reference: MessageRef,
-) -> Result<Option<MessageEntry>, StoreError> {
-    let chain = match load_chain(layout, config, reference.conversation_id) {
-        Ok(chain) => chain,
-        Err(StoreError::NotFound { .. } | StoreError::RetiredConversation { .. }) => {
-            return Ok(None);
-        }
-        Err(error) => return Err(error),
-    };
-    if chain.index_of(reference.segment_id).is_none() {
-        return Ok(None);
-    }
-    let path = layout.segment_file(reference.conversation_id, reference.segment_id);
-    let mut found: Option<MessageEntry> = None;
-    {
-        let mut on_entry =
-            |entry: crate::storage::jsonl::recovery::scan::ScannedEntry| -> Result<(), StoreError> {
-                if found.is_none() && entry.item_id == reference.item_id {
-                    found = Some(MessageEntry {
-                        reference,
-                        sequence: entry.sequence,
-                        message: entry.message,
-                        provenance: entry.provenance,
-                        evidence: entry.evidence,
-                    });
-                }
-                Ok(())
-            };
-        crate::storage::jsonl::recovery::scan::scan_segment_each(
-            &path,
-            reference.conversation_id,
-            reference.segment_id,
-            config,
-            Some(&mut on_entry),
-        )?;
-    }
-    Ok(found)
 }

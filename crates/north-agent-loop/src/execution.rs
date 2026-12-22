@@ -100,15 +100,15 @@ pub(crate) async fn run_owned(
             return finalize_terminal(service, conversation, context, Ok(settled), permit);
         },
         Ok(Finished::Released(outcome)) => {
-            finalize_terminal(service, conversation, context, Ok(outcome), permit)
+            finalize_terminal(service, conversation, context, Ok(*outcome), permit)
         }
         Err(error) => finalize_terminal(service, conversation, context, Err(error), permit),
     }
 }
 
 enum Finished {
-    Clean(RunState, RunTermination),
-    Released(RunOutcome),
+    Clean(Box<RunState>, RunTermination),
+    Released(Box<RunOutcome>),
 }
 
 async fn release_writer(storage: &Storage, state: &mut RunState) {
@@ -182,11 +182,13 @@ async fn run_body(
     )
     .await
     {
-        Ok(RunTermination::Completed) => Ok(Finished::Clean(state, RunTermination::Completed)),
+        Ok(RunTermination::Completed) => {
+            Ok(Finished::Clean(Box::new(state), RunTermination::Completed))
+        }
         Ok(other) => {
             let outcome = settlement::settle(context, &state, other);
             release_writer(&storage, &mut state).await;
-            Ok(Finished::Released(outcome))
+            Ok(Finished::Released(Box::new(outcome)))
         }
         Err(error) => {
             release_writer(&storage, &mut state).await;

@@ -95,10 +95,10 @@ pub(super) fn validate_and_assemble(
         if !used_ids.insert(id) {
             return Err(invalid("duplicate ItemId across replacement and suffix"));
         }
-        // Invalidate continuity proofs and opaque tokens on surviving suffix
-        // messages because the preceding context changed (C9-W16).
-        let mut message = orig_msg.clone();
-        strip_continuity(&mut message);
+        // Invalidate continuity proofs and opaque tokens (including nested
+        // ToolResult parts) on surviving suffix messages because preceding
+        // context changed (C9-W16, CACHE-R05).
+        let message = orig_msg.clone().without_continuity();
         let evidence = MessageEvidence {
             continuity: None,
             disclosures: orig_ev.disclosures.clone(),
@@ -156,13 +156,16 @@ fn validate_replacement_item(
     if item.evidence.continuity.is_some() || item.evidence.disclosures.iter().next().is_some() {
         return Err("replacement cannot carry continuity or tool disclosures");
     }
-    if has_continuity(&item.message) {
+    if item.message.has_continuity() {
         return Err("replacement cannot carry continuity tokens");
     }
     if matches!(item.message.role, Role::System | Role::Developer) {
         let matched = (0..split).find(|idx| {
             state.item_ids.get(*idx) == Some(&item.id)
-                && state.messages.get(*idx) == Some(&item.message)
+                && state
+                    .messages
+                    .get(*idx)
+                    .is_some_and(|orig| orig.clone().without_continuity() == item.message)
                 && state.provenances.get(*idx) == Some(&item.provenance)
         });
         let Some(idx) = matched else {
@@ -177,37 +180,67 @@ fn validate_replacement_item(
     if matches!(item.provenance, MessageProvenance::User) {
         return Err("synthetic replacement cannot spoof user provenance");
     }
-    if item
-        .message
-        .parts
-        .iter()
-        .any(|part| matches!(part, Part::ToolCall(_) | Part::ToolResult(_)))
-    {
+    if item.message.parts.iter().any(|part| {
+        matches!(
+            part,
+            Part::ToolCall(_)
+                | Part::ToolResult(_)
+                | Part::ProviderToolCall(_)
+                | Part::ProviderToolResult(_)
+        )
+    }) {
         return Err("synthetic replacement cannot fabricate tool calls or results");
     }
     Ok(())
 }
 
-fn has_continuity(message: &Message) -> bool {
-    message.parts.iter().any(|part| match part {
-        Part::Text(p) => p.continuity.is_some(),
-        Part::Reasoning(p) => p.continuity.is_some(),
-        Part::ToolCall(p) => p.continuity.is_some(),
-        Part::ProviderToolCall(p) => p.continuity.is_some(),
-        Part::ProviderToolResult(p) => p.continuity.is_some(),
-        Part::Media(_) | Part::ToolResult(_) | Part::Refusal(_) | Part::Extension(_) | _ => false,
-    })
+/// Counts all continuity tokens recursively across `messages` (including nested
+/// `ToolResult` parts).
+pub(super) fn count_continuity_tokens(messages: &[Message]) -> usize {
+    let mut total = 0_usize;
+    let mut visited = 0_usize;
+    for msg in messages {
+        let _ = msg.try_visit_continuity(64, 65_536, &mut visited, &mut |_| {
+            total = total.saturating_add(1);
+            Ok(())
+        });
+    }
+    total
 }
 
-fn strip_continuity(message: &mut Message) {
-    for part in &mut message.parts {
-        match part {
-            Part::Text(p) => p.continuity = None,
-            Part::Reasoning(p) => p.continuity = None,
-            Part::ToolCall(p) => p.continuity = None,
-            Part::ProviderToolCall(p) => p.continuity = None,
-            Part::ProviderToolResult(p) => p.continuity = None,
-            Part::Media(_) | Part::ToolResult(_) | Part::Refusal(_) | Part::Extension(_) | _ => {}
-        }
+/// Enforces hard model context and host continuity bounds even when no
+/// [`crate::context_manager::ContextManager`] is installed.
+pub(super) fn enforce_hard_bounds_without_manager(
+    request: &crate::context_manager::ContextPrepareRequest,
+) -> Result<(), LoopError> {
+    if request.continuity_token_count > request.max_continuity_tokens {
+        return Err(LoopError::HistoryLimit);
     }
+    let caps = &request.binding.capabilities;
+    let Some(window) = caps.max_context() else {
+        return Ok(());
+    };
+    let reserved_output = request.output_reserve.unwrap_or(0);
+    let output_includes_reasoning = caps
+        .features()
+        .contains(&norte_core::Feature::OutputIncludesReasoning);
+    let reserved_reasoning = if output_includes_reasoning {
+        0
+    } else {
+        request.reasoning_reserve.unwrap_or(0)
+    };
+    let mut effective = window
+        .saturating_sub(reserved_output)
+        .saturating_sub(reserved_reasoning);
+    if let Some(max_input) = caps.max_input() {
+        effective = effective.min(max_input);
+    }
+    if let Some(observed) = request.last_usage.as_ref().and_then(|u| {
+        u.input_tokens
+            .map(|i| i.saturating_add(u.output_tokens.unwrap_or(0)))
+    }) && observed > effective
+    {
+        return Err(LoopError::HistoryLimit);
+    }
+    Ok(())
 }

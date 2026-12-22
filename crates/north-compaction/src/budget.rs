@@ -1,57 +1,56 @@
 //! Effective context-budget calculation.
 //!
-//! Distinguishes authoritative provider-reported `Usage`, exact token counts
-//! (when a future host exposes `TokenCounter`), conservative non-exact
-//! estimates, and unknown model capacity. Never presents a heuristic estimate
-//! as exact and never assumes a universal `chars / 4` ratio.
+//! Distinguishes authoritative provider-reported `Usage` (+ post-inference
+//! appended delta), exact token counts (when a host exposes `TokenCounter`),
+//! conservative non-exact estimates, and unknown model capacity. Respects
+//! `max_input`, overlapping reasoning/output reserves, recursive multimodal
+//! parts inside `ToolResult`, and host continuity-object bounds (CACHE-R04).
 
 use crate::config::CompactionConfig;
-use norte_core::{Message, Part, Usage};
+use norte_core::{Feature, Message, Part, Usage};
 use north_agent_loop::{BudgetMeasurement, ContextBudgetSnapshot, ContextPrepareRequest};
 
+const MAX_PART_DEPTH: usize = 64;
+
 /// Evaluates the effective context budget for `request`.
-///
-/// Accounts for:
-/// - Model `max_context` (capped by `host_context_ceiling` when set).
-/// - Generation output reservation (requested `max_output_tokens`, model
-///   `max_output`, or `default_output_reserve`).
-/// - Explicit reasoning reservation (`ReasoningRequest::Budget`).
-/// - System and agent instructions bytes.
-/// - Active tool declarations/schemas bytes.
-/// - Active message payloads, tool calls/results, multimodal parts, provider
-///   continuity overhead, and per-message structural framing.
-/// - Prior observed provider `Usage` (`input_tokens + output_tokens`), keeping
-///   conservative fallback for unobserved or newly appended messages.
 #[must_use]
 pub fn evaluate_budget(
     config: &CompactionConfig,
     request: &ContextPrepareRequest,
 ) -> ContextBudgetSnapshot {
-    let model_context = request.binding.capabilities.max_context();
+    let caps = &request.binding.capabilities;
+    let model_context = caps.max_context();
     let context_window = match (model_context, config.host_context_ceiling) {
         (Some(model), Some(ceiling)) => Some(model.min(ceiling)),
         (Some(model), None) => Some(model),
         (None, Some(ceiling)) => Some(ceiling),
         (None, None) => None,
     };
-    let reserved_output = request
-        .output_reserve
-        .or_else(|| request.binding.capabilities.max_output())
-        .unwrap_or(config.default_output_reserve);
-    let reserved_reasoning = request.reasoning_reserve.unwrap_or(0);
+    let reserved_output = request.output_reserve.unwrap_or_else(|| {
+        caps.max_output()
+            .map_or(config.default_output_reserve, |model_max| {
+                model_max.min(config.default_output_reserve)
+            })
+    });
+    let output_includes_reasoning = caps.features().contains(&Feature::OutputIncludesReasoning);
+    let raw_reasoning = request.reasoning_reserve.unwrap_or(0);
+    // Avoid double-subtracting reasoning when provider max_output already covers it.
+    let reserved_reasoning = if output_includes_reasoning {
+        raw_reasoning.saturating_sub(reserved_output)
+    } else {
+        raw_reasoning
+    };
     let effective_input_budget = context_window.map(|window| {
-        window
+        let base = window
             .saturating_sub(reserved_output)
-            .saturating_sub(reserved_reasoning)
+            .saturating_sub(reserved_reasoning);
+        caps.max_input().map_or(base, |limit| base.min(limit))
     });
 
     let estimated = estimate_request_tokens(config, request);
     let (current_input_tokens, measurement) = if context_window.is_none() {
         (estimated, BudgetMeasurement::UnknownCapacity)
-    } else if let Some(observed) = observed_tokens(request.last_usage.as_ref()) {
-        // Use the larger of authoritative observed usage and conservative
-        // estimate so newly appended messages or tool schemas after the last
-        // inference are never undercounted.
+    } else if let Some(observed) = observed_with_delta(config, request) {
         if observed >= estimated {
             (observed, BudgetMeasurement::Observed)
         } else {
@@ -61,15 +60,16 @@ pub fn evaluate_budget(
         (estimated, BudgetMeasurement::ConservativeEstimate)
     };
 
-    let utilization_bps = effective_input_budget.and_then(|budget| {
-        if budget == 0 {
-            return Some(10_000);
-        }
-        let scaled = u128::from(current_input_tokens)
-            .saturating_mul(10_000)
-            .checked_div(u128::from(budget))?;
-        Some(u32::try_from(scaled.min(10_000)).unwrap_or(10_000))
-    });
+    let token_bps =
+        effective_input_budget.and_then(|budget| ratio_bps(current_input_tokens, budget));
+    let continuity_bps = continuity_utilization_bps(request);
+    let utilization_bps = match (token_bps, continuity_bps) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (Some(a), None) => Some(a),
+        // Only trigger on continuity pressure when approaching the host cap (CACHE-R04).
+        (None, Some(b)) if b >= 7_000 => Some(b),
+        _ => None,
+    };
 
     ContextBudgetSnapshot {
         context_window,
@@ -81,6 +81,28 @@ pub fn evaluate_budget(
         utilization_bps,
         post_transition_input_tokens: None,
     }
+}
+
+/// Utilization in basis points of host continuity-object capacity (CACHE-R04).
+#[must_use]
+pub fn continuity_utilization_bps(request: &ContextPrepareRequest) -> Option<u32> {
+    if request.continuity_token_count == 0 {
+        return None;
+    }
+    ratio_bps(
+        request.continuity_token_count as u64,
+        request.max_continuity_tokens as u64,
+    )
+}
+
+fn ratio_bps(current: u64, limit: u64) -> Option<u32> {
+    if limit == 0 {
+        return Some(10_000);
+    }
+    let scaled = u128::from(current)
+        .saturating_mul(10_000)
+        .checked_div(u128::from(limit))?;
+    Some(u32::try_from(scaled.min(10_000)).unwrap_or(10_000))
 }
 
 /// Conservatively estimates input tokens for a slice of messages plus fixed
@@ -114,59 +136,87 @@ fn estimate_request_tokens(config: &CompactionConfig, request: &ContextPrepareRe
 }
 
 fn estimate_message_tokens(config: &CompactionConfig, message: &Message) -> u64 {
-    let divisor = config.conservative_bytes_per_token.get();
     let mut total = 0_u64;
     for part in &message.parts {
-        match part {
-            Part::Text(p) => {
-                total = total.saturating_add(div_ceil(p.text.len() as u64, divisor));
-                if p.continuity.is_some() {
-                    total = total.saturating_add(64);
-                }
-            }
-            Part::Reasoning(p) => {
-                total = total.saturating_add(div_ceil(p.text.len() as u64, divisor));
-                if p.continuity.is_some() {
-                    total = total.saturating_add(64);
-                }
-            }
-            Part::Media(_) => {
-                total = total.saturating_add(config.multimodal_part_tokens);
-            }
-            Part::ToolCall(p) => {
-                let bytes = serde_json::to_vec(&p.arguments).map_or(0_u64, |b| b.len() as u64);
-                total = total
-                    .saturating_add(div_ceil(
-                        bytes.saturating_add(p.name.as_str().len() as u64),
-                        divisor,
-                    ))
-                    .saturating_add(16);
-                if p.continuity.is_some() {
-                    total = total.saturating_add(64);
-                }
-            }
-            Part::ToolResult(p) => {
-                let bytes = serde_json::to_vec(p).map_or(0_u64, |b| b.len() as u64);
-                total = total
-                    .saturating_add(div_ceil(bytes, divisor))
-                    .saturating_add(8);
-            }
-            _ => {
-                let bytes = serde_json::to_vec(part).map_or(0_u64, |b| b.len() as u64);
-                total = total.saturating_add(div_ceil(bytes, divisor));
-            }
-        }
+        total = total.saturating_add(estimate_part_tokens(config, part, 0));
     }
     total
 }
 
+fn estimate_part_tokens(config: &CompactionConfig, part: &Part, depth: usize) -> u64 {
+    if depth > MAX_PART_DEPTH {
+        return 64;
+    }
+    let divisor = config.conservative_bytes_per_token.get();
+    match part {
+        Part::Text(p) => {
+            let cites = serde_json::to_vec(&p.citations).map_or(0_u64, |b| b.len() as u64);
+            let mut n = div_ceil((p.text.len() as u64).saturating_add(cites), divisor);
+            if p.continuity.is_some() {
+                n = n.saturating_add(64);
+            }
+            n
+        }
+        Part::Reasoning(p) => {
+            let mut n = div_ceil(p.text.len() as u64, divisor);
+            if p.continuity.is_some() {
+                n = n.saturating_add(64);
+            }
+            n
+        }
+        Part::Media(_) => config.multimodal_part_tokens,
+        Part::ToolCall(p) => {
+            let args = serde_json::to_vec(&p.arguments).map_or(0_u64, |b| b.len() as u64);
+            let name_and_id = (p.name.as_str().len() as u64).saturating_add(36);
+            let mut n = div_ceil(args.saturating_add(name_and_id), divisor).saturating_add(16);
+            if p.continuity.is_some() {
+                n = n.saturating_add(64);
+            }
+            n
+        }
+        Part::ToolResult(p) => {
+            let mut n = 8_u64;
+            for nested in &p.parts {
+                n = n.saturating_add(estimate_part_tokens(
+                    config,
+                    nested,
+                    depth.saturating_add(1),
+                ));
+            }
+            if let Some(structured) = &p.structured {
+                let bytes = serde_json::to_vec(structured).map_or(0_u64, |b| b.len() as u64);
+                n = n.saturating_add(div_ceil(bytes, divisor));
+            }
+            n
+        }
+        other => {
+            let bytes = serde_json::to_vec(other).map_or(0_u64, |b| b.len() as u64);
+            let mut n = div_ceil(bytes, divisor);
+            if other.continuity().is_some() {
+                n = n.saturating_add(64);
+            }
+            n
+        }
+    }
+}
+
+fn observed_with_delta(config: &CompactionConfig, request: &ContextPrepareRequest) -> Option<u64> {
+    let base = observed_tokens(request.last_usage.as_ref())?;
+    let delta_slice = request
+        .last_usage_message_count
+        .and_then(|count| request.messages.get(count..))
+        .unwrap_or(&[]);
+    let mut delta = 0_u64;
+    for msg in delta_slice {
+        delta = delta
+            .saturating_add(config.per_message_overhead_tokens)
+            .saturating_add(estimate_message_tokens(config, msg));
+    }
+    Some(base.saturating_add(delta))
+}
+
 fn observed_tokens(usage: Option<&Usage>) -> Option<u64> {
     let usage = usage?;
-    // Per Norte Usage contract, cache_read_tokens and cache_write_tokens are
-    // already included inside input_tokens, and reasoning_tokens /
-    // audio_output_tokens are accounted inside output_tokens; audio_input_tokens
-    // may be reported separately depending on provider, so keep conservative
-    // estimate comparison in evaluate_budget.
     let input = usage.input_tokens?;
     Some(input.saturating_add(usage.output_tokens.unwrap_or(0)))
 }
@@ -179,7 +229,6 @@ fn div_ceil(numerator: u64, denominator: u64) -> u64 {
 #[must_use]
 pub fn threshold_bps(threshold: f64) -> u32 {
     let scaled = (threshold * 10_000.0).round().clamp(1.0, 10_000.0);
-    // Value is clamped to [1.0, 10_000.0].
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,

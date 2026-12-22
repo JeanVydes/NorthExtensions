@@ -6,8 +6,8 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 NEUTRAL = {"norte-core", "norte-types", "norte-macros", "norte-tools"}
-NORTE_REV = "175ba2829e80d9e5587c13a2b928813b0dbafe13"
-NORTH_REV = "d600709bff65a4af7e44c79303a97df1a047e426"
+NORTE_REV = "1ef8d0a6c4ff5055f195230752c7945e05fa6150"
+NORTH_REV = "0cac18f4afdfdef8616870dc06be24dac26d6b2a"
 RAEP_REV = "5c42b87a85cf28968bc4d3cbe611d9690a373d70"
 
 

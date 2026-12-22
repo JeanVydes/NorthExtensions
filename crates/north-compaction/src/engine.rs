@@ -72,10 +72,21 @@ impl CompactionEngine {
         if let Some(manual) = self.take_ready_if_manual(&request) {
             return Ok(Some(manual));
         }
+        let budget = evaluate_budget(&self.config, &request);
         if !self.config.enabled && !request.force {
+            if request.continuity_token_count > request.max_continuity_tokens {
+                return Err(CompactionError::BudgetExceeded(
+                    "conversation continuity tokens exceed inference limit while compaction is disabled".into(),
+                ));
+            }
+            if budget.utilization_bps.is_some_and(|bps| bps >= 10_000) {
+                return Err(CompactionError::BudgetExceeded(
+                    "context exceeds effective model input budget while compaction is disabled"
+                        .into(),
+                ));
+            }
             return Ok(None);
         }
-        let budget = evaluate_budget(&self.config, &request);
         let conv_alias = Some(request.binding.alias.as_str().to_owned());
         if request.force {
             let cand = self
@@ -105,9 +116,15 @@ impl CompactionEngine {
                     .await
                 {
                     Ok(cand) => cand,
-                    Err(CompactionError::NoSafeBoundary)
-                        if budget.utilization_bps.is_none_or(|bps| bps < 10_000) =>
-                    {
+                    Err(CompactionError::NoSafeBoundary) => {
+                        if budget.utilization_bps.is_some_and(|bps| bps >= 10_000)
+                            || request.continuity_token_count > request.max_continuity_tokens
+                        {
+                            return Err(CompactionError::BudgetExceeded(
+                                "context reached effective limit with no safe compaction boundary"
+                                    .into(),
+                            ));
+                        }
                         return Ok(None);
                     }
                     Err(err) => return Err(err),
@@ -140,7 +157,7 @@ impl CompactionEngine {
     }
 
     async fn run_fallback(
-        &self,
+        self: &Arc<Self>,
         request: &ContextPrepareRequest,
         budget: &ContextBudgetSnapshot,
     ) -> Result<Option<ContextTransition>, CompactionError> {
@@ -166,9 +183,15 @@ impl CompactionEngine {
                     .await
                 {
                     Ok(cand) => cand,
-                    Err(CompactionError::NoSafeBoundary)
-                        if budget.utilization_bps.is_none_or(|bps| bps < 10_000) =>
-                    {
+                    Err(CompactionError::NoSafeBoundary) => {
+                        if budget.utilization_bps.is_some_and(|bps| bps >= 10_000)
+                            || request.continuity_token_count > request.max_continuity_tokens
+                        {
+                            return Err(CompactionError::BudgetExceeded(
+                                "context reached effective limit with no safe compaction boundary"
+                                    .into(),
+                            ));
+                        }
                         return Ok(None);
                     }
                     Err(err) => return Err(err),
@@ -181,12 +204,17 @@ impl CompactionEngine {
                 "background candidate unavailable at apply_at".into(),
             )),
             BackgroundFallback::Defer => {
-                // Never silently defer past 100% effective input capacity (P2 #3).
-                if budget.utilization_bps.is_some_and(|bps| bps >= 10_000) {
+                // Never silently defer past 100% effective input capacity or
+                // continuity ceiling; below ceiling, ensure a background
+                // preparation is spawned if none is active/ready.
+                if budget.utilization_bps.is_some_and(|bps| bps >= 10_000)
+                    || request.continuity_token_count > request.max_continuity_tokens
+                {
                     return Err(CompactionError::BudgetExceeded(
                         "context reached effective limit while deferred".into(),
                     ));
                 }
+                self.maybe_spawn_background(request, *budget);
                 Ok(None)
             }
         }

@@ -58,6 +58,8 @@ pub struct InferenceAttemptRecord {
     pub usage: Usage,
     /// Committed assistant message reference, when one was committed.
     pub committed_message: Option<MessageRef>,
+    /// Prompt-free SHA-256 digest of the stable prefix envelope for this attempt.
+    pub prefix_digest: Option<norte_core::Digest>,
 }
 
 /// Aggregated usage and attempt correlation for one loop execution.

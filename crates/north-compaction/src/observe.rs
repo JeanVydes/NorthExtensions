@@ -143,9 +143,8 @@ impl Observer {
                     guard.status.preparations_started.saturating_add(1);
                 guard.status.last_budget = Some(*budget);
             }
-            CompactionEvent::CandidateReady { usage, .. } => {
+            CompactionEvent::CandidateReady { .. } => {
                 guard.status.candidates_ready = guard.status.candidates_ready.saturating_add(1);
-                fold_usage(&mut guard.status.compaction_usage, usage);
             }
             CompactionEvent::CandidateInvalidated { .. } => {
                 guard.status.candidates_invalidated =
@@ -166,6 +165,16 @@ impl Observer {
             guard.events.pop_front();
         }
         guard.events.push_back(event);
+    }
+
+    /// Records billable compaction inference usage regardless of whether the
+    /// produced summary passed validation or was later applied or discarded.
+    pub fn record_usage(&self, usage: &Usage) {
+        let mut guard = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        fold_usage(&mut guard.status.compaction_usage, usage);
     }
 
     /// Returns a cloned snapshot combining counters with live runtime gauges.
@@ -195,12 +204,14 @@ fn add_opt(acc: &mut Option<u64>, delta: Option<u64>) {
     }
 }
 
-fn fold_usage(total: &mut Usage, delta: &Usage) {
+pub(crate) fn fold_usage(total: &mut Usage, delta: &Usage) {
     add_opt(&mut total.input_tokens, delta.input_tokens);
     add_opt(&mut total.output_tokens, delta.output_tokens);
     add_opt(&mut total.reasoning_tokens, delta.reasoning_tokens);
     add_opt(&mut total.cache_read_tokens, delta.cache_read_tokens);
     add_opt(&mut total.cache_write_tokens, delta.cache_write_tokens);
+    add_opt(&mut total.audio_input_tokens, delta.audio_input_tokens);
+    add_opt(&mut total.audio_output_tokens, delta.audio_output_tokens);
     for (key, count) in &delta.extension {
         let amount = total.extension.entry(key.clone()).or_default();
         *amount = amount.saturating_add(*count);

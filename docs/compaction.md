@@ -1,34 +1,45 @@
-# Context Management and Compaction (`north-compaction`)
+# Context Management, Prefix Caching, and Compaction (`north-compaction`)
 
 Official optional extension providing longitudinal context budgeting and
-compaction for `north-agent-loop` without modifying North core, RAEP, Norte SDK,
-or ICR.
+compaction for `north-agent-loop`, integrated with deterministic prefix caching
+and continuity bounds across `Norte`, `North`, `north-conversations`,
+`north-agents`, and `north-agent-loop`.
 
 ## Architecture and Ownership
 
-- **`north-agent-loop` (neutral contract only)**: defines
-  `ContextManagerContract` (`north.agent-loop.context-manager`, `0.1.0`) outside
-  the `native` feature, mirroring `north-tools::ToolNotificationContract`.
-  Resolves it optionally (`cardinality = "zero-or-one"`). The loop retains
-  exclusive ownership of `ConversationWriter`, invokes `prepare(...)` only at
-  safe turn boundaries (zero open tool calls), validates all invariants under
-  the held writer, strips continuity proofs/tokens from both replacement and
-  surviving suffix messages when preceding history changes, atomically commits
-  `TransitionConversation`, recomputes reserved `CallId`s, and folds
-  `compaction_usage` into both `ExecutionUsage::compaction_total` and
-  `ExecutionUsage::total`.
-- **`north-conversations`**: remains sole owner of canonical segment storage,
-  atomic `TransitionConversation` commits, and predecessor chain metadata.
-  `north-agent-loop`'s historical `InputId`/`ItemId` lookup walks
-  `metadata.previous` up to a bounded depth (`64`), failing closed if the chain
-  exceeds the traversal bound so pre-compaction inputs are never silently
-  re-executed.
+- **`north-agents`**: provides immutable, deterministic `Instructions::append`
+  composition without mutating the base instructions or introducing a separate
+  context registry crate.
+- **`north-agent-loop` (projection + neutral contract)**:
+  - Projects deterministic native `ModelRequest`s: keeps `CacheClass::Critical`
+    (plus privileged instruction and tool-paired messages) in committed order
+    ahead of trailing `CacheClass::Ephemeral` messages while remapping
+    `MessageProof.index`; emits `cache_boundaries` only when the binding
+    authorizes `CacheMechanism::Explicit` (honoring `max_cache_breakpoints`);
+    emits neutral `cache_key` (`north:conv:<id>`) only when the binding
+    declares `Feature::PromptCacheKey`; records a prompt-free SHA-256
+    `prefix_digest` per attempt on `InferenceAttemptRecord`.
+  - Defines `ContextManagerContract` (`north.agent-loop.context-manager`,
+    `0.1.0`) outside the `native` feature, resolving it optionally
+    (`cardinality = "zero-or-one"`). Enforces hard input and `ContinuityLimits`
+    bounds, strips continuity recursively (including nested `Part::ToolResult`
+    parts) across compaction boundaries, atomically commits
+    `TransitionConversation`, and drains unaccounted compaction usage
+    (`take_unaccounted_usage`) into `ExecutionUsage::compaction_total` and
+    `ExecutionUsage::total`.
+- **`north-conversations`**: sole owner of canonical segment storage,
+  `ConversationSnapshot.record_count`, `max_segment_records()`, single-pass
+  `find_item(...)`, and a bounded (`4096`-entry) `ClosedSegmentCache` keyed by
+  `(SegmentId, len, modified)` that speeds up longitudinal multi-segment reads
+  and historical `ItemId` reconciliation past 64+ segments while validating every
+  chain link and clearing on delete or reopen.
 - **`north-compaction`**: single official extension implementing boundary,
-  background seamless, and manual compaction through one shared pipeline
-  (`CompactionEngine`), plus generic RAEP operations
-  (`north.compaction.compact` and `north.compaction.status`) registered through
-  `north-operation-api`. No circular Cargo or `extension.toml` dependency exists
-  with `north-agent-loop`.
+  background seamless (`prepare_at = 0.70`, `apply_at = 0.90`, zero-thrashing
+  reuse, live-suffix post-transition budget re-check), and manual compaction
+  through one shared pipeline (`CompactionEngine`), plus generic RAEP
+  operations (`north.compaction.compact` and `north.compaction.status`)
+  registered through `north-operation-api`. No circular Cargo or
+  `extension.toml` dependency exists with `north-agent-loop`.
 
 ## Legacy Reuse vs Rejection (`NorteCode` Reference)
 
@@ -90,26 +101,21 @@ incoherent resource limits, and zero timeouts/budgets are rejected.
   enforce fail-closed `[compaction.authority]` grants (`allow_all_conversations`,
   `conversations`, `allow_global_status`) and `ContextManagerContract` is bound
   via `publish_scoped` (default: `north.agent-loop` only).
-- **Segment record headroom**: `north-conversations` `ConversationSnapshot`
-  does not yet expose `record_count`, so `available_segment_records` is checked
-  whenever supplied (`< 2` fails fast) and left `None` when the store does not
-  report it.
-- **Longitudinal segment lookup bound**: `service/historical.rs` walks up to
-  `64` predecessor segments and fails closed (`OutcomeUnknown`) past that depth
-  or on missing mid-chain metadata.
 - **Exact pre-inference token counting**: `Norte` implements `TokenCounter` for
   four providers, but `North`'s `InferenceService` does not yet expose
   `count_input_tokens`. Until it does, `north-compaction` labels prior-turn
-  usage as `BudgetMeasurement::Observed`, unobserved/new content as
-  `BudgetMeasurement::ConservativeEstimate` (configurable divisor, default `2`
-  UTF-8 bytes/token), and missing windows as `BudgetMeasurement::UnknownCapacity`.
-- **Separate `max_input_tokens`**: `ICR` and `Norte` `GenerationCapabilities`
-  currently expose `max_context` and `max_output` only; effective input budget
-  is computed as `min(max_context, host_context_ceiling) - reserved_output -
-  reserved_reasoning`.
+  usage as `BudgetMeasurement::Observed` (adding conservative delta estimates
+  for messages appended after `last_usage_message_count`), unobserved content
+  as `BudgetMeasurement::ConservativeEstimate` (configurable divisor, default
+  `2` UTF-8 bytes/token), and missing windows as
+  `BudgetMeasurement::UnknownCapacity`.
 - **No durable candidate persistence**: prepared in-memory candidates do not
   survive daemon restarts (`DurableRecovery` is out of scope for C.9).
 - **Empty marker services for contributed operations**: `North` requires
   contributed RAEP operations in `[provides]` and an in-process service for
   every `[provides]` entry, so `north.compaction.{compact,status}` publish `()`
   markers alongside `OperationContract` contributions.
+- **Live billable provider cache-hit benchmark (`H28`)**: deterministic 5-wire
+  prefix verification and real composed-daemon HTTP wire capture run in CI
+  without billable API keys; executing `Norte/benchmarks/cache-hit` against
+  live provider endpoints requires explicit owner budget and authorization.

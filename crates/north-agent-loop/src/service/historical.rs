@@ -7,15 +7,12 @@ use super::{
 use crate::coordinator::{AdmittedInput, AdmittedReceipt};
 use crate::persistence::storage;
 use crate::{LoopError, ReconciliationState};
-use north_conversations::{MessageRef, Wait};
+use north_conversations::Wait;
 use std::sync::Arc;
 
 /// Maximum bounded re-checks when concurrent terminal-input evictions advance
 /// `history_epoch` during an out-of-lock historical store lookup.
 const MAX_RECONCILE_ATTEMPTS: usize = 8;
-/// Bounded predecessor segment traversal depth for longitudinal `ItemId`
-/// idempotency across compaction transitions (C9-W13, C9-W14).
-const MAX_SEGMENT_LOOKUP_DEPTH: usize = 64;
 
 enum PriorLookup {
     InMemory(ReconciliationState),
@@ -50,42 +47,14 @@ impl Inner {
             let wait = Wait::new(self.limits.timeout);
             let task = self.tasks.spawn_blocking(move || {
                 let _permit = permit;
-                let Some(head) = store.head(conversation_id, &wait)? else {
-                    return Ok(Ok(None));
-                };
-                let mut current = Some(head.segment_id);
-                for _ in 0..MAX_SEGMENT_LOOKUP_DEPTH {
-                    let Some(segment_id) = current else {
-                        return Ok(Ok(None));
-                    };
-                    if let Some(entry) = store.resolve(
-                        MessageRef {
-                            conversation_id,
-                            segment_id,
-                            item_id,
-                        },
-                        &wait,
-                    )? {
-                        return Ok(Ok(Some(entry)));
-                    }
-                    let Some(info) = store.segment_info(conversation_id, segment_id, &wait)? else {
-                        // Missing segment metadata mid-chain cannot prove absence; fail closed.
-                        return Ok(Err(LoopError::OutcomeUnknown));
-                    };
-                    current = info.metadata.previous;
-                }
-                if current.is_some() {
-                    // Fail closed instead of risking duplicate execution past the traversal bound.
-                    return Ok(Err(LoopError::OutcomeUnknown));
-                }
-                Ok(Ok(None))
+                store.find_item(conversation_id, item_id, &wait)
             });
             (epoch, task)
         };
         let entry = lookup
             .await
             .map_err(|_| LoopError::OutcomeUnknown)?
-            .map_err(storage)??;
+            .map_err(storage)?;
         let state = match entry {
             None => None,
             Some(entry)

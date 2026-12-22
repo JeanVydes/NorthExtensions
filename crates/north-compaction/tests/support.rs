@@ -252,9 +252,13 @@ pub fn make_request(
         evidence: vec![MessageEvidence::default(); len],
         provenances,
         last_usage,
+        last_usage_message_count: None,
         output_reserve: Some(100),
         reasoning_reserve: Some(50),
         available_segment_records: Some(100),
+        continuity_token_count: 0,
+        max_continuity_tokens: 256,
+        max_continuity_token_bytes: 64 * 1024,
         cancellation: CancellationToken::new(),
         force: false,
     }

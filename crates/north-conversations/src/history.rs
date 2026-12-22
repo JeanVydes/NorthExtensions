@@ -73,6 +73,8 @@ pub struct ConversationSnapshot {
     pub through: Sequence,
     /// Digest of the snapshot commit.
     pub commit_digest: Digest,
+    /// Total committed records currently persisted in this segment.
+    pub record_count: u64,
 }
 
 /// One bounded read through a snapshot.

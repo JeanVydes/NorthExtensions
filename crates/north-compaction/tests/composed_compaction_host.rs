@@ -7,20 +7,17 @@
 mod client;
 #[path = "composed/daemon.rs"]
 mod daemon;
+#[path = "composed/prefix_assert.rs"]
+mod prefix_assert;
 #[path = "composed/support.rs"]
 mod support;
 
-use north_conversations::{
-    ConversationId, ConversationStore, PageLimit, ReadRequest, StorageBackend, StorageConfig, Wait,
-    storage::jsonl::JsonlStore,
-};
+use north_conversations::ConversationId;
 use north_extension_api::ExtensionId;
 use north_extension_host::commands::SyncOutcome;
 use north_extension_host::{InstanceRoot, artifact, lockfile};
 use raep_types::Response;
-use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::Path;
-use std::time::Duration;
 use support::{
     ICR_DIGEST, R, Witness, prepare_repository, private_tempdir, registry_of, root, sync, write,
 };
@@ -96,7 +93,7 @@ credential_env = "OPENAI_API_KEY"
 
 [provider.bindings.primary]
 deployment = "upstream"
-declared = {{ provider = "local-ci", wire = "openai.chat", model = "fixture-chat", route = "v1/chat/completions", capabilities = {{ modalities = {{ input = {{ text = {{}} }}, output = ["text"] }}, tool_kinds = ["function"] }} }}
+declared = {{ provider = "local-ci", wire = "openai.chat", model = "fixture-chat", route = "v1/chat/completions", capabilities = {{ modalities = {{ input = {{ text = {{}} }}, output = ["text"] }}, tool_kinds = ["function"], features = ["prompt_cache_key"] }} }}
 
 [extension_grants."north.agent-loop"]
 bindings = ["primary"]
@@ -133,7 +130,7 @@ strategy = "boundary"
 keep_recent_messages = 2
 
 [compaction.boundary]
-trigger_at = 0.05
+trigger_at = 0.40
 
 [compaction.budget]
 host_context_ceiling = 2048
@@ -203,13 +200,19 @@ async fn composed_compaction_enforces_authority_compacts_via_raep_and_reconnects
         "expected Forbidden for status, got {denied_status:?}"
     );
 
-    // Seed enough history on conv_auth via real AgentLoop turns so boundary
-    // compaction triggers and produces separate compaction_usage + ContextCompacted (C9-W25).
-    let long_pad = "engineering context ".repeat(20);
+    // Seed history so Turn 0 & Turn 1 stay below 40% (verifying pre-compaction
+    // append-only HTTP wire prefix), then Turn 2 crosses 40% and triggers real
+    // boundary compaction + separate compaction_usage + ContextCompacted (C9-W25).
+    let pad_a = "engineering context ".repeat(16);
+    let pad_b = "architecture detail ".repeat(16);
+    let prompts = [
+        format!("turn-0 {pad_a}"),
+        format!("turn-1 {pad_b}"),
+        "turn-2 trigger boundary".to_owned(),
+    ];
     let mut compacted_exec = None;
-    for turn in 0..4 {
-        let prompt = format!("turn-{turn} {long_pad}");
-        let out = client::run_turn(&mut c1, &b1, &conv_auth_s, &prompt).await?;
+    for prompt in &prompts {
+        let out = client::run_turn(&mut c1, &b1, &conv_auth_s, prompt).await?;
         assert_eq!(out.termination, "completed");
         if let Some(cu) = &out.compaction_usage {
             assert_eq!(cu.input_tokens, Some(77));
@@ -224,9 +227,12 @@ async fn composed_compaction_enforces_authority_compacts_via_raep_and_reconnects
         "expected context-compacted event in observe"
     );
 
-    // C9-W10 (RAEP): explicit manual compaction via `north.compaction.compact`.
-    let extra = format!("extra-wave {}", "detail ".repeat(40));
-    let _ = client::run_turn(&mut c1, &b1, &conv_auth_s, &extra).await?;
+    // C9-W10 (RAEP): add two compactable post-compaction turns below threshold,
+    // then run explicit manual compaction via `north.compaction.compact`.
+    let extra_a = format!("extra-a {}", "detail ".repeat(22));
+    let extra_b = format!("extra-b {}", "detail ".repeat(12));
+    let _ = client::run_turn(&mut c1, &b1, &conv_auth_s, &extra_a).await?;
+    let _ = client::run_turn(&mut c1, &b1, &conv_auth_s, &extra_b).await?;
     let manual = client::parse_compact(client::compact_raw(&mut c1, &b1, &conv_auth_s).await?)?;
     let client::CompactOutputDto::Applied {
         from_segment,
@@ -252,49 +258,23 @@ async fn composed_compaction_enforces_authority_compacts_via_raep_and_reconnects
     assert_eq!(follow.termination, "completed");
     c2.shutdown().await?;
 
-    let reqs = witness.requests()?;
-    assert!(
-        reqs.iter().any(|r| r
-            .messages
-            .iter()
-            .any(|m| m.role == "system" && m.contains_text("<conversation_history>"))),
-        "expected real compaction inference request"
-    );
-    let last_req = reqs.last().ok_or("missing last request")?;
-    assert!(
-        last_req
-            .messages
-            .iter()
-            .any(|m| m.contains_text("Compact summary:")),
-        "follow-up turn did not carry compacted summary"
-    );
-
     let status = northd.terminate()?;
     assert!(status.success(), "daemon exit status: {status}");
 
-    // Verify persisted JSONL segment carries MessageProvenance::Extension("north.compaction").
-    let store = JsonlStore::open(
-        &instance.extension_dir(&ExtensionId::new("north.conversations")?),
-        StorageConfig {
-            backend: StorageBackend::Jsonl,
-            max_record_bytes: NonZeroUsize::new(8 * 1024 * 1024).ok_or("record bound")?,
-            max_transaction_bytes: NonZeroUsize::new(16 * 1024 * 1024).ok_or("tx bound")?,
-            max_segment_records: NonZeroU64::new(1024).ok_or("segment bound")?,
-        },
-    )?;
-    let wait = Wait::new(Duration::from_secs(5));
-    let head = store.head(conv_auth, &wait)?.ok_or("head missing")?;
-    let page = store.read(
-        ReadRequest {
-            snapshot: head,
-            after: None,
-            limit: PageLimit::new(32)?,
-        },
-        &wait,
-    )?;
-    assert_eq!(
-        page.entries[0].provenance,
-        north_conversations::MessageProvenance::Extension(ExtensionId::new("north.compaction")?)
-    );
+    // H12/H18: restart fresh northd against the exact same instance root and
+    // verify real HTTP wire prefix and prompt_cache_key remain byte-for-byte identical.
+    let mut northd2 = daemon::spawn(&executable, &config_path)?;
+    let addr2 = northd2.ready_address()?;
+    let mut c3 = client::connect(addr2).await?;
+    let b3 = client::attach(&mut c3).await?;
+    let post_restart = client::run_turn(&mut c3, &b3, &conv_auth_s, "after daemon restart").await?;
+    assert_eq!(post_restart.termination, "completed");
+    c3.shutdown().await?;
+    let status2 = northd2.terminate()?;
+    assert!(status2.success(), "restarted daemon exit status: {status2}");
+
+    let reqs = witness.requests()?;
+    prefix_assert::verify_http_prefix_stability(&reqs, conv_auth)?;
+    prefix_assert::verify_persisted_compaction_provenance(&instance, conv_auth)?;
     Ok(())
 }

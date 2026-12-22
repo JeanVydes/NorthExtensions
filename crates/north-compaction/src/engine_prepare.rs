@@ -53,7 +53,6 @@ impl CompactionEngine {
             &request.provenances,
             &request.evidence,
         )?;
-        // Measure reduction strictly against non-policy messages actually replaced (P2 #11).
         let summarizable: Vec<&Message> = prefix
             .iter()
             .filter(|m| !matches!(m.role, Role::System | Role::Developer))
@@ -62,7 +61,7 @@ impl CompactionEngine {
             .map_err(|_| CompactionError::InvalidSummary("encode prefix".into()))?
             .len();
         let binding = resolve_binding(&self.models, &self.config, Some(&request.binding))?;
-        let summary = summarize_prefix(
+        let summary = match summarize_prefix(
             &self.inference,
             &binding,
             &self.config,
@@ -70,20 +69,39 @@ impl CompactionEngine {
             cancellation,
         )
         .await
-        .inspect_err(|err| {
-            if !matches!(
-                err,
-                CompactionError::Cancelled | CompactionError::ShuttingDown
-            ) {
-                self.observer.record(CompactionEvent::CompactionFailed {
-                    conversation: request.conversation,
-                    reason: error_label(err),
-                });
+        {
+            Ok(out) => {
+                self.observer.record_usage(&out.usage);
+                out
             }
-        })?;
-        validate_reduction(&self.config, covered_bytes, summary.text.len())?;
+            Err(failure) => {
+                if let Some(usage) = failure.usage {
+                    self.observer.record_usage(&usage);
+                    self.record_unaccounted_usage(request.conversation, &usage);
+                }
+                if !matches!(
+                    failure.error,
+                    CompactionError::Cancelled | CompactionError::ShuttingDown
+                ) {
+                    self.observer.record(CompactionEvent::CompactionFailed {
+                        conversation: request.conversation,
+                        reason: error_label(&failure.error),
+                    });
+                }
+                return Err(failure.error);
+            }
+        };
+        if let Err(err) = validate_reduction(&self.config, covered_bytes, summary.text.len()) {
+            self.record_unaccounted_usage(request.conversation, &summary.usage);
+            self.observer.record(CompactionEvent::CompactionFailed {
+                conversation: request.conversation,
+                reason: error_label(&err),
+            });
+            return Err(err);
+        }
 
         let mut replacement = Vec::with_capacity(boundary.policy_indices.len().saturating_add(1));
+        let mut retained_bytes = 0_usize;
         for idx in &boundary.policy_indices {
             if let (Some(id), Some(msg), Some(prov)) = (
                 request.item_ids.get(*idx),
@@ -93,6 +111,8 @@ impl CompactionEngine {
             {
                 let mut clean = msg.clone();
                 strip_message_continuity(&mut clean);
+                let msg_bytes = serde_json::to_vec(&clean).map_or(256, |b| b.len());
+                retained_bytes = retained_bytes.saturating_add(msg_bytes);
                 replacement.push(NewMessage {
                     id: *id,
                     message: clean,
@@ -102,6 +122,9 @@ impl CompactionEngine {
             }
         }
         let summary_bytes = summary.text.len();
+        retained_bytes = retained_bytes
+            .saturating_add(summary_bytes)
+            .saturating_add(512);
         replacement.push(NewMessage {
             id: ItemId::generate(),
             message: Message::user(summary.text),
@@ -134,8 +157,23 @@ impl CompactionEngine {
             request.tools_bytes,
             &request.messages,
         );
-        if post_tokens >= pre_est && post_tokens >= budget.current_input_tokens {
-            return Err(CompactionError::InsufficientReduction);
+        let fails_ceiling = budget.effective_input_budget.is_some_and(|cap| {
+            post_tokens > cap && budget.utilization_bps.is_some_and(|b| b >= 10_000)
+        });
+        if (post_tokens >= pre_est && post_tokens >= budget.current_input_tokens) || fails_ceiling {
+            self.record_unaccounted_usage(request.conversation, &summary.usage);
+            let err = if fails_ceiling {
+                CompactionError::BudgetExceeded(
+                    "post-compaction prompt still exceeds effective input budget".into(),
+                )
+            } else {
+                CompactionError::InsufficientReduction
+            };
+            self.observer.record(CompactionEvent::CompactionFailed {
+                conversation: request.conversation,
+                reason: error_label(&err),
+            });
+            return Err(err);
         }
         budget.post_transition_input_tokens = Some(post_tokens);
         self.observer.record(CompactionEvent::CandidateReady {
@@ -156,7 +194,7 @@ impl CompactionEngine {
             conversation_binding_alias,
             strategy,
             replacement,
-            retained_bytes: summary_bytes.saturating_add(512),
+            retained_bytes,
             compaction_usage: Some(summary.usage),
             budget,
         })

@@ -35,9 +35,13 @@ impl Extension for UnauthConsumer {
             evidence: Vec::new(),
             provenances: Vec::new(),
             last_usage: None,
+            last_usage_message_count: None,
             output_reserve: None,
             reasoning_reserve: None,
             available_segment_records: None,
+            continuity_token_count: 0,
+            max_continuity_tokens: 256,
+            max_continuity_token_bytes: 64 * 1024,
             cancellation: CancellationToken::new(),
             force: false,
         };

@@ -54,6 +54,10 @@ impl ContextManager for ScriptedManager {
     async fn notify_rejected(&self, c: ConversationId, op: OperationId, r: ContextManagerError) {
         self.0.rejected.lock().unwrap().push((c, op, r));
     }
+
+    fn take_unaccounted_usage(&self, _conversation: ConversationId) -> Option<norte_core::Usage> {
+        self.0.unaccounted.lock().unwrap().take()
+    }
 }
 
 struct CompactionProviderExt;
@@ -75,6 +79,7 @@ impl Extension for CompactionProviderExt {
                     plan: Mutex::new(None),
                     applied: Mutex::new(Vec::new()),
                     rejected: Mutex::new(Vec::new()),
+                    unaccounted: Mutex::new(None),
                     loop_handle: Mutex::new(None),
                     store: Mutex::new(None),
                 })

@@ -4,16 +4,38 @@
 use crate::candidate::strip_message_continuity;
 use crate::engine::CompactionEngine;
 pub use crate::engine_manual_io::ManualOutcome;
-use crate::engine_manual_io::read_all_blocking;
+use crate::engine_manual_io::{AcquireOutcome, read_all_blocking};
 use crate::error::CompactionError;
 use crate::infer::resolve_binding;
 use crate::observe::CompactionEvent;
-use north_agent_loop::{ContextPrepareRequest, ContextStrategyKind};
+use north_agent_loop::ContextStrategyKind;
 use north_conversations::{
     ConversationId, ConversationWriter, MessageEvidence, NewMessage, TransitionConversation, Wait,
 };
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
+
+struct ManualSlotGuard<'a> {
+    engine: &'a CompactionEngine,
+    conversation: ConversationId,
+}
+
+impl Drop for ManualSlotGuard<'_> {
+    fn drop(&mut self) {
+        let mut guard = self
+            .engine
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.active_manual = guard.active_manual.saturating_sub(1);
+        if let Some(count) = guard.active_by_conv.get_mut(&self.conversation) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                guard.active_by_conv.remove(&self.conversation);
+            }
+        }
+    }
+}
 
 impl CompactionEngine {
     /// Explicitly prepares and applies (or queues if busy) a manual compaction
@@ -31,9 +53,7 @@ impl CompactionEngine {
         conversation: ConversationId,
         cancellation: CancellationToken,
     ) -> Result<ManualOutcome, CompactionError> {
-        if self.shutdown.is_cancelled() {
-            return Err(CompactionError::ShuttingDown);
-        }
+        let _slot = self.acquire_manual_slot(conversation)?;
         let binding = resolve_binding(&self.models, &self.config, None)?;
         let linked = self.shutdown.child_token();
         let wait = Wait::with_cancellation(self.config.preparation_timeout, linked.clone());
@@ -52,26 +72,36 @@ impl CompactionEngine {
         );
         let op_id = candidate.operation_id;
         let maybe_writer = self.try_acquire_tracked(conversation).await?;
-        let Some(writer) = maybe_writer else {
-            let mut guard = self
-                .state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if self.shutdown.is_cancelled() {
-                return Err(CompactionError::ShuttingDown);
+        let writer = match maybe_writer {
+            AcquireOutcome::Acquired(writer) => writer,
+            AcquireOutcome::Absent => {
+                if let Some(ref usage) = candidate.compaction_usage {
+                    self.record_unaccounted_usage(conversation, usage);
+                }
+                return Err(CompactionError::Storage("conversation not found".into()));
             }
-            if !self.store_ready_locked(&mut guard, candidate) {
-                return Err(CompactionError::Capacity(
-                    "manual candidate exceeds max_retained_bytes".into(),
-                ));
+            AcquireOutcome::Busy => {
+                let mut guard = self
+                    .state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if self.shutdown.is_cancelled() {
+                    return Err(CompactionError::ShuttingDown);
+                }
+                if !self.store_ready_locked(&mut guard, candidate) {
+                    return Err(CompactionError::Capacity(
+                        "manual candidate exceeds max_retained_bytes".into(),
+                    ));
+                }
+                Self::cancel_conversation_locked(&mut guard, conversation);
+                return Ok(ManualOutcome::Prepared {
+                    conversation,
+                    successor,
+                    covered_prefix_len,
+                });
             }
-            Self::cancel_conversation_locked(&mut guard, conversation);
-            return Ok(ManualOutcome::Prepared {
-                conversation,
-                successor,
-                covered_prefix_len,
-            });
         };
+        let candidate_usage = candidate.compaction_usage.clone();
         let commit_wait = Wait::with_cancellation(self.config.preparation_timeout, linked);
         match self
             .commit_manual_locked(conversation, writer, candidate, commit_wait)
@@ -85,6 +115,9 @@ impl CompactionEngine {
                 if let Some(prev) = guard.ready.remove(&conversation) {
                     guard.ready_bytes = guard.ready_bytes.saturating_sub(prev.retained_bytes);
                     guard.ready_order.retain(|id| *id != conversation);
+                    if let Some(ref usage) = prev.compaction_usage {
+                        Self::record_unaccounted_usage_locked(&mut guard, conversation, usage);
+                    }
                 }
                 Self::cancel_conversation_locked(&mut guard, conversation);
                 Self::record_applied_locked(&mut guard, op_id);
@@ -105,6 +138,9 @@ impl CompactionEngine {
                 })
             }
             Err(err) => {
+                if let Some(ref usage) = candidate_usage {
+                    self.record_unaccounted_usage(conversation, usage);
+                }
                 let reason = match err {
                     CompactionError::CandidateStale => "manual_prefix_conflict",
                     CompactionError::Cancelled | CompactionError::ShuttingDown => "cancelled",
@@ -120,31 +156,36 @@ impl CompactionEngine {
         }
     }
 
-    async fn try_acquire_tracked(
+    fn acquire_manual_slot(
         &self,
         conversation: ConversationId,
-    ) -> Result<Option<ConversationWriter>, CompactionError> {
-        let store = Arc::clone(&self.store);
-        let try_wait = Wait::new(std::time::Duration::from_millis(50));
-        let task = {
-            let _guard = self
-                .state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if self.shutdown.is_cancelled() {
-                return Err(CompactionError::ShuttingDown);
-            }
-            self.tasks
-                .spawn_blocking(move || store.acquire_writer(conversation, &try_wait))
-        };
-        match task
-            .await
-            .map_err(|_| CompactionError::Storage("acquire task failed".into()))?
-        {
-            Ok(writer) => Ok(writer),
-            Err(north_conversations::StoreError::TimedOut) => Ok(None),
-            Err(_) => Err(CompactionError::Storage("writer acquire failed".into())),
+    ) -> Result<ManualSlotGuard<'_>, CompactionError> {
+        let mut guard = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self.shutdown.is_cancelled() {
+            return Err(CompactionError::ShuttingDown);
         }
+        let total_active = guard.in_flight.len().saturating_add(guard.active_manual);
+        let per_conv = guard
+            .active_by_conv
+            .get(&conversation)
+            .copied()
+            .unwrap_or(0);
+        if total_active >= self.config.max_concurrent_preparations.get()
+            || per_conv >= self.config.max_preparations_per_conversation.get()
+        {
+            return Err(CompactionError::Capacity(
+                "concurrent compaction preparation limit reached".into(),
+            ));
+        }
+        guard.active_manual = guard.active_manual.saturating_add(1);
+        *guard.active_by_conv.entry(conversation).or_default() = per_conv.saturating_add(1);
+        Ok(ManualSlotGuard {
+            engine: self,
+            conversation,
+        })
     }
 
     async fn commit_manual_locked(
@@ -220,55 +261,5 @@ impl CompactionEngine {
         };
         task.await
             .map_err(|_| CompactionError::Storage("commit task failed".into()))?
-    }
-
-    async fn load_manual_request(
-        &self,
-        conversation: ConversationId,
-        binding: north_inference_api::BindingDescriptor,
-        cancellation: CancellationToken,
-        wait: &Wait,
-    ) -> Result<ContextPrepareRequest, CompactionError> {
-        let store = Arc::clone(&self.store);
-        let wait = wait.clone();
-        let task = {
-            let _guard = self
-                .state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if self.shutdown.is_cancelled() {
-                return Err(CompactionError::ShuttingDown);
-            }
-            self.tasks.spawn_blocking(move || {
-                let head = store
-                    .head(conversation, &wait)
-                    .map_err(|_| CompactionError::Storage("head failed".into()))?
-                    .ok_or_else(|| CompactionError::Storage("conversation not found".into()))?;
-                let (items, messages, provenances, evidence) =
-                    read_all_blocking(&store, &head, &wait)?;
-                Ok::<_, CompactionError>((head, items, messages, provenances, evidence))
-            })
-        };
-        let (head, items, messages, provenances, evidence) = task
-            .await
-            .map_err(|_| CompactionError::Storage("snapshot task failed".into()))??;
-        Ok(ContextPrepareRequest {
-            conversation,
-            segment_id: head.segment_id,
-            content_revision: head.version.content_revision,
-            binding,
-            instructions_bytes: 0,
-            tools_bytes: 0,
-            messages,
-            item_ids: items,
-            evidence,
-            provenances,
-            last_usage: None,
-            output_reserve: None,
-            reasoning_reserve: None,
-            available_segment_records: None,
-            cancellation,
-            force: true,
-        })
     }
 }

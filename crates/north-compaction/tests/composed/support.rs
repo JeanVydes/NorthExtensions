@@ -1,11 +1,11 @@
 //! Minimal repository builder, HTTP witness handle, and ICR locator for the
 //! composed `north-compaction` host test.
 
+use super::prefix_assert::ProviderRequest;
 use north_extension_host::build::BuildProfile;
 use north_extension_host::commands::{SyncOptions, SyncOutcome};
 use north_extension_host::layout::InstanceRoot;
 use north_extension_host::source::{GitRevision, RepositoryUrl};
-use serde::Deserialize;
 use std::error::Error;
 use std::fs;
 use std::io::{BufRead, BufReader};
@@ -18,47 +18,10 @@ use std::str::FromStr;
 
 pub(super) type R<T = ()> = Result<T, Box<dyn Error>>;
 
-pub(super) const NORTH_REV: &str = "d600709bff65a4af7e44c79303a97df1a047e426";
+pub(super) const NORTH_REV: &str = "0cac18f4afdfdef8616870dc06be24dac26d6b2a";
 pub(super) const ICR_DIGEST: &str =
     "3b1d173f69c7b0300c45cecfe8cf10d5b5234d126eb8853f0fcf4ac5c1b054f9";
 pub(super) const TOKEN: &str = "north-fixture-only-control-secret-00001";
-
-#[derive(Deserialize)]
-pub(super) struct ProviderRequest {
-    pub(super) messages: Vec<ProviderMessage>,
-}
-
-#[derive(Deserialize)]
-pub(super) struct ProviderMessage {
-    pub(super) role: String,
-    #[serde(default)]
-    pub(super) content: Option<ProviderContent>,
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-pub(super) enum ProviderContent {
-    Text(String),
-    Parts(Vec<ProviderContentPart>),
-}
-
-#[derive(Deserialize)]
-pub(super) struct ProviderContentPart {
-    #[serde(default)]
-    pub(super) text: Option<String>,
-}
-
-impl ProviderMessage {
-    pub(super) fn contains_text(&self, needle: &str) -> bool {
-        match self.content.as_ref() {
-            Some(ProviderContent::Text(s)) => s.contains(needle),
-            Some(ProviderContent::Parts(parts)) => parts
-                .iter()
-                .any(|p| p.text.as_deref().is_some_and(|t| t.contains(needle))),
-            None => false,
-        }
-    }
-}
 
 pub(super) struct Witness {
     child: Child,

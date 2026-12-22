@@ -103,12 +103,23 @@ pub struct ContextPrepareRequest {
     pub provenances: Vec<MessageProvenance>,
     /// Most recent observed provider usage for this execution/binding, if any.
     pub last_usage: Option<Usage>,
+    /// Number of leading messages in `messages` already covered by `last_usage`.
+    /// Any messages after this index were appended after that inference and
+    /// must be added on top of observed usage.
+    pub last_usage_message_count: Option<usize>,
     /// Requested generation output token reserve, when explicitly configured.
     pub output_reserve: Option<u64>,
     /// Requested reasoning token reserve, when explicitly known.
     pub reasoning_reserve: Option<u64>,
     /// Remaining record headroom before `publish_transition` requires 2 records.
     pub available_segment_records: Option<usize>,
+    /// Total continuity token objects currently present across `messages`
+    /// (including nested `ToolResult` parts).
+    pub continuity_token_count: usize,
+    /// Host-enforced maximum continuity token objects per inference request.
+    pub max_continuity_tokens: usize,
+    /// Host-enforced maximum raw payload bytes per continuity token.
+    pub max_continuity_token_bytes: usize,
     /// Execution cancellation token. Managers must never cancel the caller run
     /// when aborting a background preparation.
     pub cancellation: CancellationToken,
@@ -225,5 +236,13 @@ pub trait ContextManager: Send + Sync {
         _operation_id: OperationId,
         _reason: ContextManagerError,
     ) {
+    }
+
+    /// Drains any compaction inference usage incurred for `conversation` that
+    /// was NOT already reported via an applied [`ContextTransition`] (for
+    /// example discarded, overwritten, stale, evicted, or failed background
+    /// preparations).
+    fn take_unaccounted_usage(&self, _conversation: ConversationId) -> Option<Usage> {
+        None
     }
 }

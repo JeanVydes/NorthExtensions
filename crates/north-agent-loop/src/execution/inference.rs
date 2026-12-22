@@ -62,6 +62,7 @@ pub(super) async fn infer_step(
         let attempt_ordinal =
             u32::try_from(usage.attempts.len().saturating_add(1)).unwrap_or(u32::MAX);
         let request = build_request();
+        let prefix_digest = crate::projection::stable_prefix_digest(&request.request);
         // Keep the admission receipt alive. A cancelled owner still has to
         // cancel and settle the handle before releasing its writer and lease.
         let stream_result = service.inner.services.inference.infer_stream(request).await;
@@ -98,6 +99,7 @@ pub(super) async fn infer_step(
                         status: AttemptStatus::Completed,
                         usage: result.accumulated.usage.clone(),
                         committed_message: None,
+                        prefix_digest,
                     },
                 );
                 return Ok((result, record_index));
@@ -109,6 +111,7 @@ pub(super) async fn infer_step(
                     execution_id,
                     attempt_ordinal,
                     retry_attempt,
+                    prefix_digest,
                     cancelled_mid_stream,
                     &mut spent,
                     usage,
@@ -134,6 +137,7 @@ async fn handle_stream_failure(
     execution_id: north_inference_api::ExecutionId,
     attempt_ordinal: u32,
     retry_attempt: u32,
+    prefix_digest: Option<norte_core::Digest>,
     cancelled_mid_stream: bool,
     spent: &mut u32,
     usage: &mut ExecutionUsage,
@@ -159,6 +163,7 @@ async fn handle_stream_failure(
             },
             usage: partial_usage,
             committed_message: None,
+            prefix_digest,
         },
     );
     if is_cancelled || context.cancellation.is_cancelled() {

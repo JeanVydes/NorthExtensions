@@ -8,6 +8,7 @@
 
 mod ext;
 
+#[allow(unused_imports, reason = "used by compaction_integration")]
 pub use ext::storage_cfg;
 
 use super::support::{R, agents, inference, models, operations, services, tools};
@@ -43,6 +44,7 @@ pub struct ScriptedState {
     pub plan: Mutex<Option<PlanFn>>,
     pub applied: Mutex<Vec<(ConversationId, OperationId, SegmentId)>>,
     pub rejected: Mutex<Vec<(ConversationId, OperationId, ContextManagerError)>>,
+    pub unaccounted: Mutex<Option<norte_core::Usage>>,
     pub loop_handle: Mutex<Option<Arc<dyn AgentLoop>>>,
     pub store: Mutex<Option<ErasedStore>>,
 }
@@ -61,6 +63,17 @@ impl Harness {
         with_tool: bool,
         plan: Option<PlanFn>,
     ) -> R<Self> {
+        Self::start_custom(responses, with_tool, plan, None, None, None).await
+    }
+
+    pub async fn start_custom(
+        responses: Vec<inference::Response>,
+        with_tool: bool,
+        plan: Option<PlanFn>,
+        catalog: Option<models::Catalog>,
+        continuity_limits: Option<north_inference_api::ContinuityLimits>,
+        instructions: Option<north_agents::Instructions>,
+    ) -> R<Self> {
         let temp = tempfile::tempdir()?;
         let cfg = temp.path().join("north.toml");
         std::fs::write(&cfg, "")?;
@@ -78,6 +91,7 @@ impl Harness {
             plan: Mutex::new(plan),
             applied: Mutex::new(Vec::new()),
             rejected: Mutex::new(Vec::new()),
+            unaccounted: Mutex::new(None),
             loop_handle: Mutex::new(None),
             store: Mutex::new(None),
         });
@@ -87,6 +101,9 @@ impl Harness {
             .insert(comp_dir, Arc::clone(&state));
         let mut reg = agents::Registry::new();
         let mut def = agents::definition("alpha")?;
+        if let Some(inst) = instructions {
+            def.instructions = inst;
+        }
         if with_tool {
             def.tools = north_tools::ToolSelection {
                 include: vec![north_tools::ToolSelector::Group {
@@ -98,48 +115,28 @@ impl Harness {
             };
         }
         reg.add(def);
-        let mut cat = models::Catalog::new();
-        cat.add("primary", "acme/edge", "family/model-a")?;
-        let inf = Arc::new(inference::Scripted::new(responses));
+        let cat = if let Some(c) = catalog {
+            c
+        } else {
+            let mut c = models::Catalog::new();
+            c.add("primary", "acme/edge", "family/model-a")?;
+            c.with_default("primary")?
+        };
+        let mut inf_raw = inference::Scripted::new(responses);
+        if let Some(cl) = continuity_limits {
+            inf_raw = inf_raw.with_continuity_limits(cl);
+        }
+        let inf = Arc::new(inf_raw);
         let host_services = services::HostServices {
             agents: Arc::new(reg.with_default("alpha")?),
-            models: Arc::new(cat.with_default("primary")?),
+            models: Arc::new(cat),
             inference: Arc::clone(&inf),
             operations: Arc::new(operations::Operations::new()),
             conversations: None,
             missing: BTreeSet::default(),
             declarations: host_declarations()?,
         };
-        let d = ManifestDigest::parse_hex("ab".repeat(32))?;
-        let conv_m = manifest::parse(include_bytes!(
-            "../../../north-conversations/extension.toml"
-        ))?;
-        let loop_m = manifest::parse(include_bytes!("../../extension.toml"))?;
-        let mut regs = vec![
-            Registration::new(conv_m, None, d.clone(), north_conversations::extension),
-            Registration::new(loop_m, None, d.clone(), north_agent_loop::extension),
-            Registration::new(
-                manifest::parse(COMP_TOML)?,
-                None,
-                d.clone(),
-                compaction_factory,
-            ),
-            Registration::new(manifest::parse(CAP_TOML)?, None, d.clone(), capture_factory),
-        ];
-        if with_tool {
-            let td = root.extension_dir(&ExtensionId::new("example.tools")?);
-            std::fs::create_dir_all(&td)?;
-            std::fs::write(
-                td.join("provider.txt"),
-                "tool=echo\ngroup=fs\nfail=0\ndelay_ms=0\ncancel=0\ngate=0\n",
-            )?;
-            regs.push(Registration::new(
-                tool_manifest("example.tools")?,
-                None,
-                d,
-                tools::extension,
-            ));
-        }
+        let regs = build_registrations(&root, with_tool)?;
         let running = initialize_all(regs, &root, &host_services).await?;
         Ok(Self {
             _temp: temp,
@@ -152,6 +149,10 @@ impl Harness {
 
     pub fn loop_svc(&self) -> Arc<dyn AgentLoop> {
         self.state.loop_handle.lock().unwrap().clone().unwrap()
+    }
+
+    pub fn store(&self) -> ErasedStore {
+        self.state.store.lock().unwrap().clone().unwrap()
     }
 
     pub fn create_conv(
@@ -189,6 +190,40 @@ impl Harness {
         self.running.shutdown().await?;
         Ok(())
     }
+}
+
+fn build_registrations(root: &InstanceRoot, with_tool: bool) -> R<Vec<Registration>> {
+    let d = ManifestDigest::parse_hex("ab".repeat(32))?;
+    let conv_m = manifest::parse(include_bytes!(
+        "../../../north-conversations/extension.toml"
+    ))?;
+    let loop_m = manifest::parse(include_bytes!("../../extension.toml"))?;
+    let mut regs = vec![
+        Registration::new(conv_m, None, d.clone(), north_conversations::extension),
+        Registration::new(loop_m, None, d.clone(), north_agent_loop::extension),
+        Registration::new(
+            manifest::parse(COMP_TOML)?,
+            None,
+            d.clone(),
+            compaction_factory,
+        ),
+        Registration::new(manifest::parse(CAP_TOML)?, None, d.clone(), capture_factory),
+    ];
+    if with_tool {
+        let td = root.extension_dir(&ExtensionId::new("example.tools")?);
+        std::fs::create_dir_all(&td)?;
+        std::fs::write(
+            td.join("provider.txt"),
+            "tool=echo\ngroup=fs\nfail=0\ndelay_ms=0\ncancel=0\ngate=0\n",
+        )?;
+        regs.push(Registration::new(
+            tool_manifest("example.tools")?,
+            None,
+            d,
+            tools::extension,
+        ));
+    }
+    Ok(regs)
 }
 
 pub fn budget_snap() -> ContextBudgetSnapshot {

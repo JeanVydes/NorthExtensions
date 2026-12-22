@@ -47,10 +47,12 @@ pub(super) async fn drive_loop(
             return Ok(RunTermination::InferenceLimit);
         }
         let mut partial = None;
+        let conversation_id = state.snapshot.conversation_id;
         let inference = inference::infer_step(
             service,
             || {
                 crate::projection::inference_request(
+                    conversation_id,
                     resolved,
                     &state.messages,
                     &state.evidence,
