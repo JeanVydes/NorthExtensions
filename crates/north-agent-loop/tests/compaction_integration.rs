@@ -46,6 +46,10 @@ async fn c9_w01_runs_without_context_manager() -> R {
 }
 
 #[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "end-to-end witness for longitudinal idempotency, suffix continuity stripping, and usage"
+)]
 async fn c9_w13_w14_w16_w25_longitudinal_idempotency_continuity_and_usage() -> R {
     let mut comp_usage = Usage::default();
     comp_usage.input_tokens = Some(77);
@@ -86,6 +90,16 @@ async fn c9_w13_w14_w16_w25_longitudinal_idempotency_continuity_and_usage() -> R
 
     let old_item = ItemId::generate();
     let old_input = InputId::generate();
+    let suffix_item = ItemId::generate();
+    let token = norte_core::ContinuityToken::new(
+        norte_core::WireFamily::new("test.wire")?,
+        norte_core::ContinuityScope::Any,
+        1,
+        b"suffix-continuity".to_vec(),
+    );
+    let mut suffix_text = norte_core::TextPart::new("turn after");
+    suffix_text.continuity = Some(token);
+    let suffix_msg = Message::new(norte_core::Role::User, vec![Part::Text(suffix_text)]);
     let conv = h.create_conv(vec![
         (
             old_item,
@@ -97,12 +111,13 @@ async fn c9_w13_w14_w16_w25_longitudinal_idempotency_continuity_and_usage() -> R
             Message::assistant("first reply"),
             MessageProvenance::Model,
         ),
+        (suffix_item, suffix_msg, MessageProvenance::User),
     ])?;
 
     let outcome = h
         .loop_svc()
         .run(
-            submit_req(conv, InputId::generate(), ItemId::generate(), "turn after"),
+            submit_req(conv, InputId::generate(), ItemId::generate(), "next turn"),
             CancellationToken::new(),
         )
         .await?;
@@ -111,6 +126,20 @@ async fn c9_w13_w14_w16_w25_longitudinal_idempotency_continuity_and_usage() -> R
     assert_eq!(outcome.usage.compaction_total.output_tokens, Some(13));
     assert_eq!(outcome.usage.total.input_tokens, Some(277));
     assert_eq!(outcome.usage.total.output_tokens, Some(63));
+    // P1 #5: ContextCompacted observation event emitted.
+    let obs = h
+        .loop_svc()
+        .observe(north_agent_loop::ObserveRequest {
+            execution: outcome.execution,
+            after: None,
+            limit: 64,
+        })
+        .await?;
+    assert!(obs.events.iter().any(|ev| matches!(
+        &ev.event,
+        north_agent_loop::ObservationEvent::ContextCompacted { covered_messages: 2, compaction_usage: Some(u), .. }
+        if u.input_tokens == Some(77)
+    )));
 
     // C9-W13: resubmitting old_item from predecessor segment reconciles as Historical.
     let receipt = h
@@ -151,6 +180,13 @@ async fn c9_w13_w14_w16_w25_longitudinal_idempotency_continuity_and_usage() -> R
         MessageProvenance::Extension(ExtensionId::new("example.compaction")?)
     );
     assert!(page.entries[0].evidence.continuity.is_none());
+    // C9-W16: surviving suffix message had its opaque continuity token stripped.
+    assert_eq!(page.entries[1].reference.item_id, suffix_item);
+    assert!(page.entries[1].evidence.continuity.is_none());
+    assert!(matches!(
+        page.entries[1].message.parts.first(),
+        Some(Part::Text(t)) if t.continuity.is_none()
+    ));
     h.stop().await
 }
 

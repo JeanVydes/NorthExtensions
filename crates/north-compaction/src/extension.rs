@@ -4,7 +4,10 @@ use crate::config::CompactionConfig;
 use crate::engine::CompactionEngine;
 use crate::manager::ManagedContext;
 use crate::operation::CompactionOperationSource;
-use north_agent_loop::ContextManagerContract;
+use north_agent_loop::{
+    ContextManager, ContextManagerContract, ContextManagerError, ContextPrepareRequest,
+    ContextTransition,
+};
 use north_conversations::ConversationsContract;
 use north_extension_api::{
     Extension, ExtensionContext, ExtensionError, ExtensionId, ServiceContract,
@@ -25,6 +28,18 @@ impl ServiceContract for StatusOpMarker {
     const ID: &'static str = "north.compaction.status";
     const VERSION: &'static str = "0.1.0";
     type Service = ();
+}
+
+struct DeniedContext;
+
+#[async_trait::async_trait]
+impl ContextManager for DeniedContext {
+    async fn prepare(
+        &self,
+        _request: ContextPrepareRequest,
+    ) -> Result<Option<ContextTransition>, ContextManagerError> {
+        Err(ContextManagerError::AuthorityDenied)
+    }
 }
 
 /// Official optional context-management and compaction extension.
@@ -64,6 +79,7 @@ impl Extension for CompactionExtension {
         let inference = context.require::<InferenceContract>()?;
         let operations = context.require::<OperationContract>()?;
 
+        let authority = config.authority.clone();
         let engine = CompactionEngine::new(config, origin, store, models, inference);
         let source = CompactionOperationSource::source(Arc::clone(&engine))
             .map_err(|err| ExtensionError::message(format!("compaction operations: {err}")))?;
@@ -71,9 +87,16 @@ impl Extension for CompactionExtension {
             .contribute(source)
             .map_err(|err| ExtensionError::message(format!("compaction operations: {err}")))?;
 
-        let manager: Arc<dyn north_agent_loop::ContextManager> =
-            Arc::new(ManagedContext::new(Arc::clone(&engine)));
-        context.publish::<ContextManagerContract>(manager)?;
+        // Bind ContextManagerContract strictly to authorized consumers
+        // (default: `north.agent-loop` only) via `publish_scoped` (P1 #2).
+        let scoped_engine = Arc::clone(&engine);
+        context.publish_scoped::<ContextManagerContract, _>(move |consumer| {
+            if authority.allows_consumer(consumer) {
+                Arc::new(ManagedContext::new(Arc::clone(&scoped_engine)))
+            } else {
+                Arc::new(DeniedContext)
+            }
+        })?;
         context.publish::<CompactOpMarker>(Arc::new(()))?;
         context.publish::<StatusOpMarker>(Arc::new(()))?;
         self.engine = Some(engine);

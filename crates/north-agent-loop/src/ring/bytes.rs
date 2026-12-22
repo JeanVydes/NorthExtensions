@@ -31,6 +31,9 @@ pub(super) fn entry_bytes(base: usize, event: &ObservationEvent, has_access: boo
             MessageProvenance::Extension(id) => id.as_str().len(),
             _ => 0,
         },
+        ObservationEvent::ContextCompacted {
+            compaction_usage, ..
+        } => compaction_usage.as_ref().map_or(0, usage_bytes),
         ObservationEvent::UsageUpdated { total } => usage_bytes(total),
         ObservationEvent::Terminal { outcome } => outcome.usage.attempts.iter().fold(
             std::mem::size_of::<crate::outcome::RunOutcome>()

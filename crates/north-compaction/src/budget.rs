@@ -163,7 +163,10 @@ fn estimate_message_tokens(config: &CompactionConfig, message: &Message) -> u64 
 fn observed_tokens(usage: Option<&Usage>) -> Option<u64> {
     let usage = usage?;
     // Per Norte Usage contract, cache_read_tokens and cache_write_tokens are
-    // already included inside input_tokens.
+    // already included inside input_tokens, and reasoning_tokens /
+    // audio_output_tokens are accounted inside output_tokens; audio_input_tokens
+    // may be reported separately depending on provider, so keep conservative
+    // estimate comparison in evaluate_budget.
     let input = usage.input_tokens?;
     Some(input.saturating_add(usage.output_tokens.unwrap_or(0)))
 }

@@ -84,6 +84,19 @@ incoherent resource limits, and zero timeouts/budgets are rejected.
 
 ## Known Upstream Limitations
 
+- **Single-principal session scoping**: in North's current single-principal
+  daemon, `ResourceRef::Session` identifies a client attachment rather than a
+  per-conversation tenant claim. `north.compaction.{compact,status}` therefore
+  enforce fail-closed `[compaction.authority]` grants (`allow_all_conversations`,
+  `conversations`, `allow_global_status`) and `ContextManagerContract` is bound
+  via `publish_scoped` (default: `north.agent-loop` only).
+- **Segment record headroom**: `north-conversations` `ConversationSnapshot`
+  does not yet expose `record_count`, so `available_segment_records` is checked
+  whenever supplied (`< 2` fails fast) and left `None` when the store does not
+  report it.
+- **Longitudinal segment lookup bound**: `service/historical.rs` walks up to
+  `64` predecessor segments and fails closed (`OutcomeUnknown`) past that depth
+  or on missing mid-chain metadata.
 - **Exact pre-inference token counting**: `Norte` implements `TokenCounter` for
   four providers, but `North`'s `InferenceService` does not yet expose
   `count_input_tokens`. Until it does, `north-compaction` labels prior-turn

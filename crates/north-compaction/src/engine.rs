@@ -10,7 +10,9 @@ use crate::config::{BackgroundFallback, CompactionConfig, StrategyMode};
 use crate::engine_state::EngineState;
 use crate::error::CompactionError;
 use crate::observe::{CompactionEvent, CompactionStatus, Observer};
-use north_agent_loop::{ContextPrepareRequest, ContextStrategyKind, ContextTransition};
+use north_agent_loop::{
+    ContextBudgetSnapshot, ContextPrepareRequest, ContextStrategyKind, ContextTransition,
+};
 use north_conversations::{ConversationId, ConversationStore, ConversationWriter};
 use north_extension_api::ExtensionId;
 use north_inference_api::{InferenceService, ModelCatalog};
@@ -59,8 +61,7 @@ impl CompactionEngine {
     ///
     /// # Errors
     /// Returns a typed [`CompactionError`] only when compaction is required and
-    /// fails under the configured policy (never for a cancelled background
-    /// preparation while below `apply_at`).
+    /// fails under the configured policy.
     pub async fn evaluate_boundary(
         self: &Arc<Self>,
         request: ContextPrepareRequest,
@@ -75,9 +76,15 @@ impl CompactionEngine {
             return Ok(None);
         }
         let budget = evaluate_budget(&self.config, &request);
+        let conv_alias = Some(request.binding.alias.as_str().to_owned());
         if request.force {
             let cand = self
-                .prepare_candidate(&request, ContextStrategyKind::Manual, &request.cancellation)
+                .prepare_candidate(
+                    &request,
+                    ContextStrategyKind::Manual,
+                    conv_alias,
+                    &request.cancellation,
+                )
                 .await?;
             let t = cand.into_transition(request.content_revision);
             self.record_pending_meta(request.segment_id, &t);
@@ -92,6 +99,7 @@ impl CompactionEngine {
                     .prepare_candidate(
                         &request,
                         ContextStrategyKind::Boundary,
+                        conv_alias,
                         &request.cancellation,
                     )
                     .await?;
@@ -106,7 +114,7 @@ impl CompactionEngine {
     async fn evaluate_background(
         self: &Arc<Self>,
         request: ContextPrepareRequest,
-        budget: north_agent_loop::ContextBudgetSnapshot,
+        budget: ContextBudgetSnapshot,
     ) -> Result<Option<ContextTransition>, CompactionError> {
         let apply_hit = reached(&budget, threshold_bps(self.config.apply_at));
         let prepare_hit = reached(&budget, threshold_bps(self.config.prepare_at));
@@ -114,10 +122,10 @@ impl CompactionEngine {
             if let Some(transition) = self.take_valid_ready(&request) {
                 return Ok(Some(transition));
             }
-            return self.run_fallback(&request).await;
+            return self.run_fallback(&request, &budget).await;
         }
         if prepare_hit {
-            self.maybe_spawn_background(request, budget);
+            self.maybe_spawn_background(&request, budget);
         }
         Ok(None)
     }
@@ -125,6 +133,7 @@ impl CompactionEngine {
     async fn run_fallback(
         &self,
         request: &ContextPrepareRequest,
+        budget: &ContextBudgetSnapshot,
     ) -> Result<Option<ContextTransition>, CompactionError> {
         let fallback = self.config.fallback;
         let label = match fallback {
@@ -142,31 +151,38 @@ impl CompactionEngine {
                     .prepare_candidate(
                         request,
                         ContextStrategyKind::Boundary,
+                        Some(request.binding.alias.as_str().to_owned()),
                         &request.cancellation,
                     )
                     .await?;
-                Ok(Some(cand.into_transition(request.content_revision)))
+                let t = cand.into_transition(request.content_revision);
+                self.record_pending_meta(request.segment_id, &t);
+                Ok(Some(t))
             }
             BackgroundFallback::Fail => Err(CompactionError::BudgetExceeded(
                 "background candidate unavailable at apply_at".into(),
             )),
-            BackgroundFallback::Defer => Ok(None),
+            BackgroundFallback::Defer => {
+                // Never silently defer past 100% effective input capacity (P2 #3).
+                if budget.utilization_bps.is_some_and(|bps| bps >= 10_000) {
+                    return Err(CompactionError::BudgetExceeded(
+                        "context reached effective limit while deferred".into(),
+                    ));
+                }
+                Ok(None)
+            }
         }
     }
 
-    /// Cancels one in-flight background preparation without touching any active
-    /// Agent Loop run (C9-W21).
+    /// Cancels all in-flight background preparations for `conversation`
+    /// without touching any active Agent Loop run (C9-W21).
     #[must_use]
     pub fn cancel_preparation(&self, conversation: ConversationId) -> bool {
-        let guard = self
+        let mut guard = self
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some((_, token)) = guard.in_flight.get(&conversation) {
-            token.cancel();
-            return true;
-        }
-        false
+        Self::cancel_conversation_locked(&mut guard, conversation)
     }
 
     /// Returns a bounded prompt-free observability snapshot.
@@ -177,23 +193,24 @@ impl CompactionEngine {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.observer
-            .snapshot(guard.in_flight_total, guard.ready.len(), guard.ready_bytes)
+            .snapshot(guard.in_flight.len(), guard.ready.len(), guard.ready_bytes)
     }
 
     /// Stops new admissions, cancels all owned background preparations, and
     /// awaits their exit cleanly (C9-W22).
     pub async fn shutdown(&self) {
-        self.shutdown.cancel();
         {
-            let guard = self
+            let mut guard = self
                 .state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            for (_, token) in guard.in_flight.values() {
+            self.shutdown.cancel();
+            for token in guard.in_flight.values() {
                 token.cancel();
             }
+            self.tasks.close();
+            let _ = &mut *guard;
         }
-        self.tasks.close();
         self.tasks.wait().await;
     }
 
@@ -211,7 +228,12 @@ impl CompactionEngine {
             let res = tokio::select! {
                 biased;
                 () = shutdown.cancelled() => Err(CompactionError::ShuttingDown),
-                out = engine.prepare_candidate(&request, ContextStrategyKind::Background, &cancel) => out,
+                out = engine.prepare_candidate(
+                    &request,
+                    ContextStrategyKind::Background,
+                    Some(request.binding.alias.as_str().to_owned()),
+                    &cancel,
+                ) => out,
             };
             engine.finish_background(conv, digest, res);
         });

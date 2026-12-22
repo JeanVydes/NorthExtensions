@@ -99,7 +99,7 @@ impl InferenceService for FakeInference {
                 },
                 continuity: Ok(None),
             }),
-            FakeReply::Fail(_) => Err(InferenceError::Cancelled),
+            FakeReply::Fail(_) => Err(InferenceError::NotReady),
         }
     }
 

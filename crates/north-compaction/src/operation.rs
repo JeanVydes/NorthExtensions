@@ -1,16 +1,18 @@
 //! Generic RAEP operations contributed via `north-operation-api`:
 //! - `north.compaction.compact` (`Mutating`): explicit manual compaction.
 //! - `north.compaction.status` (`ReadOnly`): bounded prompt-free observability.
-
-#![expect(
-    clippy::disallowed_macros,
-    clippy::disallowed_methods,
-    clippy::disallowed_types,
-    reason = "Schemars generates the wire schema for typed boundary DTOs"
-)]
+//!
+//! Both operations are fail-closed against `[compaction.authority]` in
+//! `config.toml`. Note: in North's single-principal daemon, `ResourceRef::Session`
+//! identifies a client attachment rather than a per-conversation tenant claim,
+//! so explicit conversation/global-status grants govern access.
 
 use crate::engine::CompactionEngine;
 use crate::engine_manual::ManualOutcome;
+use crate::operation_wire::safe_wire_error;
+pub use crate::operation_wire::{
+    CompactWireInput, CompactWireOutput, StatusWireInput, StatusWireOutput,
+};
 use north_conversations::ConversationId;
 use north_operation_api::{
     CapabilitySet, ContractVersion, ExtensionName, Idempotency, InvocationMode, InvocationOutcome,
@@ -18,8 +20,7 @@ use north_operation_api::{
     OperationSource, OperationSpec, ResourceKind, ResourceRef, RuntimeError, RuntimeFuture, Scope,
     ScopeCheck, SideEffect, StandardScope, SupervisedWork,
 };
-use schemars::{JsonSchema, generate::SchemaSettings};
-use serde::{Deserialize, Serialize};
+use schemars::generate::SchemaSettings;
 use std::str::FromStr;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -82,60 +83,6 @@ impl OperationSource for CompactionOperationSource {
     }
 }
 
-/// Wire request for `north.compaction.compact`.
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct CompactWireInput {
-    conversation: String,
-}
-
-/// Wire response for `north.compaction.compact`.
-#[derive(Serialize, JsonSchema)]
-#[serde(tag = "status", rename_all = "snake_case")]
-pub enum CompactWireOutput {
-    /// Transition committed atomically on an idle conversation.
-    Applied {
-        /// Target conversation identifier.
-        conversation: String,
-        /// Predecessor segment identifier.
-        from_segment: String,
-        /// Newly committed successor segment identifier.
-        to_segment: String,
-        /// Number of leading messages replaced.
-        covered_prefix_len: usize,
-    },
-    /// Conversation writer is busy; validated candidate is queued for next turn boundary.
-    Prepared {
-        /// Target conversation identifier.
-        conversation: String,
-        /// Pre-allocated successor segment identifier.
-        successor: String,
-        /// Number of leading messages covered.
-        covered_prefix_len: usize,
-    },
-}
-
-/// Wire request for `north.compaction.status`.
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct StatusWireInput {}
-
-/// Prompt-free wire response for `north.compaction.status`.
-#[derive(Serialize, JsonSchema)]
-pub struct StatusWireOutput {
-    preparations_started: u64,
-    candidates_ready: u64,
-    candidates_invalidated: u64,
-    compactions_applied: u64,
-    fallbacks_executed: u64,
-    failures: u64,
-    active_preparations: usize,
-    retained_candidates: usize,
-    retained_bytes: usize,
-    compaction_input_tokens: Option<u64>,
-    compaction_output_tokens: Option<u64>,
-}
-
 struct CompactOperation {
     engine: Arc<CompactionEngine>,
     id: OperationContractId,
@@ -184,12 +131,22 @@ impl SupervisedWork for CompactOperation {
             }
             let conversation = ConversationId::from_str(&input.conversation)
                 .map_err(|_| RuntimeError::InvalidIdentifier)?;
+            if !self
+                .engine
+                .config
+                .authority
+                .allows_conversation(conversation)
+            {
+                return Err(RuntimeError::Denied {
+                    reason: "conversation is not authorized for manual compaction".into(),
+                });
+            }
             let outcome = self
                 .engine
                 .compact_manual(conversation, cancellation)
                 .await
                 .map_err(|err| RuntimeError::Failed {
-                    message: err.to_string(),
+                    message: safe_wire_error(&err).to_owned(),
                     retryable: matches!(
                         err,
                         crate::error::CompactionError::TimedOut
@@ -269,6 +226,11 @@ impl SupervisedWork for StatusOperation {
         Box::pin(async move {
             if !matches!(invocation.resource(), ResourceRef::Session(_)) {
                 return Err(RuntimeError::NotFound);
+            }
+            if !self.engine.config.authority.allow_global_status {
+                return Err(RuntimeError::Denied {
+                    reason: "global compaction status is not authorized".into(),
+                });
             }
             let snap = self.engine.status();
             Ok(InvocationOutcome::Returned(StatusWireOutput {

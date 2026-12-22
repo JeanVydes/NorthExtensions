@@ -4,7 +4,9 @@
 
 use crate::boundary::select_boundary;
 use crate::budget::{estimate_messages_tokens, evaluate_budget};
-use crate::candidate::{CompactionCandidate, compute_prefix_digest, validate_reduction};
+use crate::candidate::{
+    CompactionCandidate, compute_prefix_digest, strip_message_continuity, validate_reduction,
+};
 use crate::engine::CompactionEngine;
 use crate::error::CompactionError;
 use crate::infer::{resolve_binding, summarize_prefix};
@@ -25,8 +27,17 @@ impl CompactionEngine {
         &self,
         request: &ContextPrepareRequest,
         strategy: ContextStrategyKind,
+        conversation_binding_alias: Option<String>,
         cancellation: &CancellationToken,
     ) -> Result<CompactionCandidate, CompactionError> {
+        if request
+            .available_segment_records
+            .is_some_and(|avail| avail < 2)
+        {
+            return Err(CompactionError::BudgetExceeded(
+                "insufficient segment record headroom".into(),
+            ));
+        }
         let boundary = select_boundary(&request.messages, self.config.keep_recent_messages)
             .ok_or(CompactionError::NoSafeBoundary)?;
         let prefix = request
@@ -42,8 +53,13 @@ impl CompactionEngine {
             &request.provenances,
             &request.evidence,
         )?;
-        let covered_bytes = serde_json::to_vec(prefix)
-            .map_err(|err| CompactionError::InvalidSummary(err.to_string()))?
+        // Measure reduction strictly against non-policy messages actually replaced (P2 #11).
+        let summarizable: Vec<&Message> = prefix
+            .iter()
+            .filter(|m| !matches!(m.role, Role::System | Role::Developer))
+            .collect();
+        let covered_bytes = serde_json::to_vec(&summarizable)
+            .map_err(|_| CompactionError::InvalidSummary("encode prefix".into()))?
             .len();
         let binding = resolve_binding(&self.models, &self.config, Some(&request.binding))?;
         let summary = summarize_prefix(
@@ -55,27 +71,33 @@ impl CompactionEngine {
         )
         .await
         .inspect_err(|err| {
-            self.observer.record(CompactionEvent::CompactionFailed {
-                conversation: request.conversation,
-                reason: error_label(err),
-            });
+            if !matches!(
+                err,
+                CompactionError::Cancelled | CompactionError::ShuttingDown
+            ) {
+                self.observer.record(CompactionEvent::CompactionFailed {
+                    conversation: request.conversation,
+                    reason: error_label(err),
+                });
+            }
         })?;
         validate_reduction(&self.config, covered_bytes, summary.text.len())?;
 
         let mut replacement = Vec::with_capacity(boundary.policy_indices.len().saturating_add(1));
         for idx in &boundary.policy_indices {
-            if let (Some(id), Some(msg), Some(prov), Some(ev)) = (
+            if let (Some(id), Some(msg), Some(prov)) = (
                 request.item_ids.get(*idx),
                 request.messages.get(*idx),
                 request.provenances.get(*idx),
-                request.evidence.get(*idx),
             ) && matches!(msg.role, Role::System | Role::Developer)
             {
+                let mut clean = msg.clone();
+                strip_message_continuity(&mut clean);
                 replacement.push(NewMessage {
                     id: *id,
-                    message: msg.clone(),
+                    message: clean,
                     provenance: prov.clone(),
-                    evidence: ev.clone(),
+                    evidence: MessageEvidence::default(),
                 });
             }
         }
@@ -100,12 +122,22 @@ impl CompactionEngine {
                     .cloned(),
             )
             .collect();
-        budget.post_transition_input_tokens = Some(estimate_messages_tokens(
+        let post_tokens = estimate_messages_tokens(
             &self.config,
             request.instructions_bytes,
             request.tools_bytes,
             &projected,
-        ));
+        );
+        let pre_est = estimate_messages_tokens(
+            &self.config,
+            request.instructions_bytes,
+            request.tools_bytes,
+            &request.messages,
+        );
+        if post_tokens >= pre_est && post_tokens >= budget.current_input_tokens {
+            return Err(CompactionError::InsufficientReduction);
+        }
+        budget.post_transition_input_tokens = Some(post_tokens);
         self.observer.record(CompactionEvent::CandidateReady {
             conversation: request.conversation,
             successor,
@@ -121,7 +153,7 @@ impl CompactionEngine {
             covered_prefix_len: boundary.covered_prefix_len,
             prefix_digest: digest,
             policy_digest: self.config.policy_digest,
-            binding_alias: request.binding.alias.as_str().to_owned(),
+            conversation_binding_alias,
             strategy,
             replacement,
             retained_bytes: summary_bytes.saturating_add(512),

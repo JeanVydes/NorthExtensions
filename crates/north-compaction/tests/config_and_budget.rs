@@ -35,9 +35,41 @@ fn c9_w26_rejects_invalid_and_unknown_config() {
         )
         .is_err()
     );
-    // NaN / out-of-range rejected.
+    // NaN / Inf / out-of-range rejected.
+    assert!(CompactionConfig::from_toml("[compaction.boundary]\ntrigger_at = nan\n").is_err());
+    assert!(CompactionConfig::from_toml("[compaction.boundary]\ntrigger_at = inf\n").is_err());
     assert!(CompactionConfig::from_toml("[compaction.boundary]\ntrigger_at = 1.5\n").is_err());
     assert!(CompactionConfig::from_toml("[compaction.boundary]\ntrigger_at = 0.0\n").is_err());
+    // Exact 0.05 headroom with IEEE 754 floats (0.95 - 0.90 = 0.04999999999999993) succeeds.
+    assert!(
+        CompactionConfig::from_toml(
+            "[compaction.background]\nprepare_at = 0.90\napply_at = 0.95\n"
+        )
+        .is_ok()
+    );
+    // Dangling symlink config.toml is rejected (never silently falls back to defaults).
+    #[cfg(unix)]
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("missing.toml");
+        std::os::unix::fs::symlink(&target, dir.path().join("config.toml")).unwrap();
+        assert!(CompactionConfig::load_dir(dir.path()).is_err());
+    }
+    // Fail-closed authority defaults: only north.agent-loop, no global status, no manual all.
+    let def = CompactionConfig::default();
+    assert!(
+        def.authority
+            .allows_consumer(&north_extension_api::ExtensionId::new("north.agent-loop").unwrap())
+    );
+    assert!(
+        !def.authority
+            .allows_consumer(&north_extension_api::ExtensionId::new("example.other").unwrap())
+    );
+    assert!(!def.authority.allow_global_status);
+    assert!(
+        !def.authority
+            .allows_conversation(ConversationId::generate())
+    );
     // Per-conversation exceeding global rejected.
     assert!(
         CompactionConfig::from_toml(

@@ -1,5 +1,7 @@
 //! Strict, validated TOML configuration types for `north-compaction`.
 
+pub use crate::config_io::CompactionAuthority;
+use crate::config_io::{check_ratio, open_regular_nofollow};
 use crate::config_parse::parse_toml;
 use crate::error::CompactionError;
 use serde::Deserialize;
@@ -17,6 +19,8 @@ const DEFAULT_PREPARE_AT: f64 = 0.70;
 const DEFAULT_APPLY_AT: f64 = 0.90;
 /// Minimum required headroom between `prepare_at` and `apply_at` (`0.05`).
 const MIN_HEADROOM: f64 = 0.05;
+/// Epsilon guarding IEEE 754 subtraction (e.g., `0.95 - 0.90 = 0.04999999999999993`).
+const RATIO_EPS: f64 = 1e-9;
 
 /// Automatic compaction strategy selected for conversations.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -39,7 +43,7 @@ pub enum BackgroundFallback {
     Boundary,
     /// Return a typed `BudgetExceeded` error without mutating history.
     Fail,
-    /// Defer compaction until the next safe turn boundary while under ceiling.
+    /// Defer compaction until the next safe turn boundary while strictly under 100% ceiling.
     Defer,
 }
 
@@ -72,9 +76,9 @@ pub struct CompactionConfig {
     pub per_message_overhead_tokens: u64,
     /// Conservative multimodal part token reserve (default `1024`).
     pub multimodal_part_tokens: u64,
-    /// Maximum summary size relative to covered prefix in basis points (default `9000`).
+    /// Maximum summary size relative to summarizable prefix in basis points (default `9000`).
     pub max_summary_ratio_bps: u32,
-    /// Maximum serialized bytes accepted in one generated summary.
+    /// Maximum serialized bytes accepted in one formatted summary.
     pub max_summary_bytes: NonZeroUsize,
     /// Maximum serialized bytes sent to compaction inference.
     pub max_input_bytes: NonZeroUsize,
@@ -92,6 +96,8 @@ pub struct CompactionConfig {
     pub max_attempts: NonZeroU32,
     /// Minimum cooldown between repeated automatic failures for the same prefix.
     pub retry_cooldown: Duration,
+    /// Fail-closed authority configuration.
+    pub authority: CompactionAuthority,
     /// Policy digest invalidating candidates across incompatible config changes.
     pub policy_digest: [u8; 32],
 }
@@ -122,6 +128,7 @@ impl Default for CompactionConfig {
             preparation_timeout: Duration::from_secs(120),
             max_attempts: NonZeroU32::MIN.saturating_add(1),
             retry_cooldown: Duration::from_secs(30),
+            authority: CompactionAuthority::default(),
             policy_digest: [0_u8; 32],
         };
         cfg.policy_digest = cfg.compute_digest();
@@ -130,8 +137,7 @@ impl Default for CompactionConfig {
 }
 
 impl CompactionConfig {
-    /// Parses and validates a strict TOML document (rejecting unknown fields,
-    /// non-finite thresholds, inverted ranges, and incoherent limits).
+    /// Parses and validates a strict TOML document.
     ///
     /// # Errors
     /// Returns [`CompactionError::Config`] on any syntax or validation error.
@@ -142,26 +148,23 @@ impl CompactionConfig {
         Ok(cfg)
     }
 
-    /// Loads `config.toml` from the extension directory if present, returning
-    /// validated defaults when no file exists.
+    /// Loads `config.toml` safely without following symlinks (including dangling ones).
     ///
     /// # Errors
-    /// Returns [`CompactionError::Config`] if unreadable, oversized, non-UTF-8,
-    /// not a regular file, or invalid.
+    /// Returns [`CompactionError::Config`] if unreadable, a symlink, oversized, non-UTF-8, or invalid.
     pub fn load_dir(dir: &Path) -> Result<Self, CompactionError> {
         let path = dir.join("config.toml");
-        if !path.exists() {
-            return Ok(Self::default());
-        }
-        let meta = std::fs::symlink_metadata(&path)
-            .map_err(|err| CompactionError::Config(format!("stat config: {err}")))?;
+        let meta = match std::fs::symlink_metadata(&path) {
+            Ok(meta) => meta,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(err) => return Err(CompactionError::Config(format!("stat config: {err}"))),
+        };
         if !meta.file_type().is_file() {
             return Err(CompactionError::Config(
                 "config.toml must be a regular file".into(),
             ));
         }
-        let file = std::fs::File::open(&path)
-            .map_err(|err| CompactionError::Config(format!("open config: {err}")))?;
+        let file = open_regular_nofollow(&path)?;
         let mut buf = Vec::new();
         file.take(MAX_CONFIG_BYTES.saturating_add(1) as u64)
             .read_to_end(&mut buf)
@@ -187,7 +190,7 @@ impl CompactionConfig {
                 "prepare_at must be strictly less than apply_at".into(),
             ));
         }
-        if (self.apply_at - self.prepare_at) < MIN_HEADROOM {
+        if (self.apply_at - self.prepare_at) + RATIO_EPS < MIN_HEADROOM {
             return Err(CompactionError::Config(
                 "background headroom must be at least 0.05".into(),
             ));
@@ -230,29 +233,48 @@ impl CompactionConfig {
 
     pub(crate) fn compute_digest(&self) -> [u8; 32] {
         let mut h = Sha256::new();
-        h.update(b"north.compaction:policy:v1");
+        h.update(b"north.compaction:policy:v2");
         h.update([u8::from(self.enabled)]);
         h.update([match self.strategy {
             StrategyMode::Background => 1,
             StrategyMode::Boundary => 2,
         }]);
-        h.update(self.model_binding.as_deref().unwrap_or("").as_bytes());
-        h.update(self.prepare_at.to_be_bytes());
-        h.update(self.apply_at.to_be_bytes());
-        h.update(self.boundary_trigger_at.to_be_bytes());
-        h.update((self.keep_recent_messages as u64).to_be_bytes());
-        h.update(self.host_context_ceiling.unwrap_or(0).to_be_bytes());
-        h.update(self.max_summary_ratio_bps.to_be_bytes());
+        h.update([match self.fallback {
+            BackgroundFallback::Boundary => 1,
+            BackgroundFallback::Fail => 2,
+            BackgroundFallback::Defer => 3,
+        }]);
+        match &self.model_binding {
+            None => h.update([0_u8]),
+            Some(s) => {
+                h.update([1_u8]);
+                h.update((s.len() as u64).to_be_bytes());
+                h.update(s.as_bytes());
+            }
+        }
+        for bits in [
+            self.prepare_at.to_be_bytes(),
+            self.apply_at.to_be_bytes(),
+            self.boundary_trigger_at.to_be_bytes(),
+        ] {
+            h.update(bits);
+        }
+        for num in [
+            self.keep_recent_messages as u64,
+            self.host_context_ceiling.unwrap_or(0),
+            self.default_output_reserve,
+            self.conservative_bytes_per_token.get(),
+            self.per_message_overhead_tokens,
+            self.multimodal_part_tokens,
+            u64::from(self.max_summary_ratio_bps),
+            self.max_summary_bytes.get() as u64,
+            self.max_input_bytes.get() as u64,
+            u64::from(self.max_attempts.get()),
+            u64::try_from(self.preparation_timeout.as_millis()).unwrap_or(u64::MAX),
+            u64::try_from(self.retry_cooldown.as_millis()).unwrap_or(u64::MAX),
+        ] {
+            h.update(num.to_be_bytes());
+        }
         h.finalize().into()
     }
-}
-
-fn check_ratio(name: &str, value: f64, allow_one: bool) -> Result<(), CompactionError> {
-    let valid_upper = if allow_one { value <= 1.0 } else { value < 1.0 };
-    if !value.is_finite() || value <= 0.0 || !valid_upper {
-        return Err(CompactionError::Config(format!(
-            "{name} must be finite in (0, 1]"
-        )));
-    }
-    Ok(())
 }

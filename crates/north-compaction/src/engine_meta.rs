@@ -1,4 +1,4 @@
-//! Applied-transition metadata and anti-storm cooldown helpers for
+//! Applied-transition metadata and FIFO anti-storm cooldown helpers for
 //! [`CompactionEngine`].
 
 use crate::candidate::PrefixDigest;
@@ -15,11 +15,13 @@ impl CompactionEngine {
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if g.pending_meta.len() >= MAX_META_ENTRIES
-            && let Some(k) = g.pending_meta.keys().next().copied()
-        {
-            g.pending_meta.remove(&k);
+        while g.pending_meta.len() >= MAX_META_ENTRIES {
+            let Some(oldest) = g.pending_order.pop_front() else {
+                break;
+            };
+            g.pending_meta.remove(&oldest);
         }
+        g.pending_order.push_back(t.operation_id);
         g.pending_meta.insert(
             t.operation_id,
             (
@@ -29,6 +31,17 @@ impl CompactionEngine {
                 t.budget.post_transition_input_tokens.unwrap_or(0),
             ),
         );
+    }
+
+    pub(crate) fn record_applied_locked(guard: &mut EngineState, operation_id: OperationId) {
+        while guard.applied_ops.len() >= MAX_META_ENTRIES {
+            let Some(oldest) = guard.applied_order.pop_front() else {
+                break;
+            };
+            guard.applied_ops.remove(&oldest);
+        }
+        guard.applied_order.push_back(operation_id);
+        guard.applied_ops.insert(operation_id);
     }
 
     pub(crate) fn record_applied(
@@ -42,12 +55,8 @@ impl CompactionEngine {
                 .state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if guard.applied_ops.len() >= MAX_META_ENTRIES
-                && let Some(first) = guard.applied_ops.iter().next().copied()
-            {
-                guard.applied_ops.remove(&first);
-            }
-            guard.applied_ops.insert(operation_id);
+            Self::record_applied_locked(&mut guard, operation_id);
+            guard.pending_order.retain(|id| *id != operation_id);
             guard.pending_meta.remove(&operation_id)
         };
         let (from_segment, strategy, before_tokens, after_tokens) =
@@ -74,12 +83,17 @@ impl CompactionEngine {
     }
 
     pub(crate) fn record_failure_locked(g: &mut EngineState, c: ConversationId, d: PrefixDigest) {
-        if g.failures.len() >= MAX_META_ENTRIES
-            && let Some(k) = g.failures.keys().next().copied()
-        {
-            g.failures.remove(&k);
+        let key = (c, d);
+        if !g.failures.contains_key(&key) {
+            while g.failures.len() >= MAX_META_ENTRIES {
+                let Some(oldest) = g.failure_order.pop_front() else {
+                    break;
+                };
+                g.failures.remove(&oldest);
+            }
+            g.failure_order.push_back(key);
         }
-        let e = g.failures.entry((c, d)).or_insert((0, Instant::now()));
+        let e = g.failures.entry(key).or_insert((0, Instant::now()));
         e.0 = e.0.saturating_add(1);
         e.1 = Instant::now();
     }

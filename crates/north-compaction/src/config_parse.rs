@@ -1,9 +1,12 @@
 //! Strict TOML deserialization DTOs for [`CompactionConfig`].
 
-use crate::config::{BackgroundFallback, CompactionConfig, StrategyMode};
+use crate::config::{BackgroundFallback, CompactionAuthority, CompactionConfig, StrategyMode};
 use crate::error::CompactionError;
+use north_conversations::ConversationId;
+use north_extension_api::ExtensionId;
 use serde::Deserialize;
 use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
+use std::str::FromStr;
 use std::time::Duration;
 
 #[derive(Default, Deserialize)]
@@ -23,6 +26,20 @@ struct CompactionDoc {
     boundary: Option<BoundaryDoc>,
     budget: Option<BudgetDoc>,
     limits: Option<LimitsDoc>,
+    authority: Option<AuthorityDoc>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AuthorityDoc {
+    #[serde(default)]
+    manager_consumers: Vec<String>,
+    #[serde(default)]
+    allow_all_conversations: bool,
+    #[serde(default)]
+    conversations: Vec<String>,
+    #[serde(default)]
+    allow_global_status: bool,
 }
 
 #[derive(Default, Deserialize)]
@@ -129,6 +146,31 @@ fn apply_doc(cfg: &mut CompactionConfig, doc: CompactionDoc) -> Result<(), Compa
     if let Some(l) = doc.limits {
         apply_limits(cfg, &l)?;
     }
+    if let Some(a) = doc.authority {
+        apply_authority(&mut cfg.authority, a)?;
+    }
+    Ok(())
+}
+
+fn apply_authority(out: &mut CompactionAuthority, a: AuthorityDoc) -> Result<(), CompactionError> {
+    if a.manager_consumers.len() > 256 || a.conversations.len() > 256 {
+        return Err(CompactionError::Config(
+            "authority list exceeds 256 entries".into(),
+        ));
+    }
+    for raw in a.manager_consumers {
+        let id = ExtensionId::new(raw).map_err(|_| {
+            CompactionError::Config("invalid manager_consumers extension id".into())
+        })?;
+        out.manager_consumers.insert(id);
+    }
+    for raw in a.conversations {
+        let id = ConversationId::from_str(&raw)
+            .map_err(|_| CompactionError::Config("invalid authority conversation id".into()))?;
+        out.conversations.insert(id);
+    }
+    out.allow_all_conversations = a.allow_all_conversations;
+    out.allow_global_status = a.allow_global_status;
     Ok(())
 }
 

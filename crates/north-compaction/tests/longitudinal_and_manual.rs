@@ -146,21 +146,29 @@ async fn c9_w10_w15_w28_manual_and_multiple_consecutive_compactions() {
 async fn c9_w09_busy_writer_queues_manual_candidate_instead_of_clobbering() {
     let ts = support::open_store().await;
     let store = ts.store;
-    let cfg = CompactionConfig::from_toml("[compaction]\nkeep_recent_messages = 2\n").unwrap();
-    let b = support::binding("default", Some(4096), Some(256));
-    let catalog = Arc::new(support::FakeCatalog { bindings: vec![b] });
+    let cfg = CompactionConfig::from_toml(
+        "[compaction]\nkeep_recent_messages = 2\nmodel_binding = \"compact-fast\"\n",
+    )
+    .unwrap();
+    let b_primary = support::binding("primary", Some(4096), Some(256));
+    let b_compact = support::binding("compact-fast", Some(4096), Some(256));
+    let catalog = Arc::new(support::FakeCatalog {
+        bindings: vec![b_primary.clone(), b_compact],
+    });
     let inference = support::FakeInference::summary("queued manual", 30, 10);
     let engine = CompactionEngine::new(cfg, support::origin(), store.clone(), catalog, inference);
 
     let mut msgs = Vec::new();
+    let mut item_ids = Vec::new();
+    let mut raw_msgs = Vec::new();
     for idx in 0..6 {
-        msgs.push((
-            ItemId::generate(),
-            Message::user(format!("busy msg {idx} {}", "z".repeat(180))),
-            MessageProvenance::User,
-        ));
+        let id = ItemId::generate();
+        let m = Message::user(format!("busy msg {idx} {}", "z".repeat(180)));
+        item_ids.push(id);
+        raw_msgs.push(m.clone());
+        msgs.push((id, m, MessageProvenance::User));
     }
-    let (conv, _seg0) = support::seed_conversation(&store, msgs);
+    let (conv, seg0) = support::seed_conversation(&store, msgs);
 
     // Hold ConversationWriter to simulate an active Agent Loop run.
     let wait = Wait::new(Duration::from_secs(5));
@@ -172,6 +180,16 @@ async fn c9_w09_busy_writer_queues_manual_candidate_instead_of_clobbering() {
     assert!(matches!(out, ManualOutcome::Prepared { .. }));
     assert_eq!(engine.status().retained_candidates, 1);
     store.release_writer(writer).unwrap();
+
+    // P1 #4: queued manual candidate prepared with `model_binding = "compact-fast"`
+    // is NOT spuriously invalidated when the active loop runs on `binding = "primary"`.
+    let loop_req = support::make_request(conv, seg0, b_primary, raw_msgs, item_ids, None);
+    let picked = engine.evaluate_boundary(loop_req).await.unwrap();
+    assert!(picked.is_some());
+    assert_eq!(
+        picked.unwrap().strategy,
+        north_agent_loop::ContextStrategyKind::Manual
+    );
     engine.shutdown().await;
 }
 

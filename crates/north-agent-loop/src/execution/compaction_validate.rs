@@ -63,8 +63,9 @@ pub(super) fn validate_and_assemble(
         history_bytes: 0,
     };
 
+    let mut last_policy_idx: Option<usize> = None;
     for item in &transition.replacement {
-        validate_replacement_item(state, split, item).map_err(invalid)?;
+        validate_replacement_item(state, split, item, &mut last_policy_idx).map_err(invalid)?;
         if !used_ids.insert(item.id) {
             return Err(invalid("duplicate ItemId in replacement"));
         }
@@ -150,27 +151,31 @@ fn validate_replacement_item(
     state: &RunState,
     split: usize,
     item: &NewMessage,
+    last_policy_idx: &mut Option<usize>,
 ) -> Result<(), &'static str> {
-    let is_preserved_policy = matches!(item.message.role, Role::System | Role::Developer)
-        && (0..split).any(|idx| {
-            state.item_ids.get(idx) == Some(&item.id)
-                && state.messages.get(idx) == Some(&item.message)
-                && state.provenances.get(idx) == Some(&item.provenance)
+    if item.evidence.continuity.is_some() || item.evidence.disclosures.iter().next().is_some() {
+        return Err("replacement cannot carry continuity or tool disclosures");
+    }
+    if has_continuity(&item.message) {
+        return Err("replacement cannot carry continuity tokens");
+    }
+    if matches!(item.message.role, Role::System | Role::Developer) {
+        let matched = (0..split).find(|idx| {
+            state.item_ids.get(*idx) == Some(&item.id)
+                && state.messages.get(*idx) == Some(&item.message)
+                && state.provenances.get(*idx) == Some(&item.provenance)
         });
-    if is_preserved_policy {
+        let Some(idx) = matched else {
+            return Err("synthetic replacement cannot assume privileged role");
+        };
+        if last_policy_idx.is_some_and(|prev| idx <= prev) {
+            return Err("preserved policy messages must maintain original order");
+        }
+        *last_policy_idx = Some(idx);
         return Ok(());
     }
     if matches!(item.provenance, MessageProvenance::User) {
         return Err("synthetic replacement cannot spoof user provenance");
-    }
-    if matches!(item.message.role, Role::System | Role::Developer) {
-        return Err("synthetic replacement cannot assume privileged role");
-    }
-    if item.evidence.continuity.is_some() || item.evidence.disclosures.iter().next().is_some() {
-        return Err("synthetic replacement cannot carry continuity or tool disclosures");
-    }
-    if has_continuity(&item.message) {
-        return Err("synthetic replacement cannot carry continuity tokens");
     }
     if item
         .message

@@ -107,7 +107,10 @@ pub async fn summarize_prefix(
         }
     };
     let duration_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
-    let response = result.map_err(|err| CompactionError::Inference(err.to_string()))?;
+    let response = result.map_err(|err| {
+        let _ = err;
+        CompactionError::Inference("supervised compaction inference failed".into())
+    })?;
     let mut text = String::new();
     for part in &response.accumulated.parts {
         if let Part::Text(t) = part {
@@ -118,11 +121,12 @@ pub async fn summarize_prefix(
     if trimmed.is_empty() {
         return Err(CompactionError::EmptySummary);
     }
-    if trimmed.len() > config.max_summary_bytes.get() {
+    let formatted = format!("[Compacted conversation summary]\n{trimmed}");
+    if formatted.len() > config.max_summary_bytes.get() {
         return Err(CompactionError::SummaryTooLarge);
     }
     Ok(SummaryOutput {
-        text: format!("[Compacted conversation summary]\n{trimmed}"),
+        text: formatted,
         usage: response.accumulated.usage,
         duration_ms,
     })
@@ -149,9 +153,32 @@ fn format_untrusted_transcript(prefix: &[Message]) -> Result<String, CompactionE
             _ => "other",
         };
         let encoded = serde_json::to_string(&msg.parts)
-            .map_err(|err| CompactionError::InvalidSummary(format!("encode transcript: {err}")))?;
-        let escaped = encoded.replace("</conversation_history>", "<\\/conversation_history>");
+            .map_err(|_| CompactionError::InvalidSummary("encode transcript".into()))?;
+        let escaped = escape_history_tags(&encoded);
         let _ = writeln!(out, "[{idx}:{role}] {escaped}");
     }
     Ok(out)
+}
+
+fn escape_history_tags(input: &str) -> String {
+    // Neutralize any case variant of <conversation_history> or </conversation_history>
+    // so untrusted history text cannot break out of the data delimiter.
+    let lower = input.to_ascii_lowercase();
+    let mut out = String::with_capacity(input.len());
+    let mut cursor = 0_usize;
+    while let Some(rel) = lower
+        .get(cursor..)
+        .and_then(|s| s.find("conversation_history"))
+    {
+        let pos = cursor.saturating_add(rel);
+        if let Some(chunk) = input.get(cursor..pos) {
+            out.push_str(chunk);
+        }
+        out.push_str("conversation\\u{005f}history");
+        cursor = pos.saturating_add("conversation_history".len());
+    }
+    if let Some(tail) = input.get(cursor..) {
+        out.push_str(tail);
+    }
+    out
 }

@@ -69,7 +69,8 @@ impl Inner {
                         return Ok(Ok(Some(entry)));
                     }
                     let Some(info) = store.segment_info(conversation_id, segment_id, &wait)? else {
-                        return Ok(Ok(None));
+                        // Missing segment metadata mid-chain cannot prove absence; fail closed.
+                        return Ok(Err(LoopError::OutcomeUnknown));
                     };
                     current = info.metadata.previous;
                 }

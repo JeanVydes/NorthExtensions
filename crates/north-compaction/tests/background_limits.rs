@@ -100,7 +100,7 @@ async fn c9_w18_w19_w21_w22_w23_w27_fallback_cancel_shutdown_limits_and_cooldown
     assert!(engine.evaluate_boundary(r1_92).await.unwrap().is_none());
     assert_eq!(engine.status().fallbacks_executed, 1);
 
-    // C9-W21: cancelling preparation does NOT fail main run and enters cooldown (C9-W27).
+    // C9-W21: cancelling preparation does NOT fail main run and does NOT poison failure cooldown (P2 #15).
     assert!(engine.cancel_preparation(conv1));
     for _ in 0..50 {
         if engine.status().active_preparations == 0 {
@@ -108,15 +108,54 @@ async fn c9_w18_w19_w21_w22_w23_w27_fallback_cancel_shutdown_limits_and_cooldown
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    assert!(engine.evaluate_boundary(r1).await.unwrap().is_none());
-    assert_eq!(inference.calls.load(Ordering::SeqCst), 1);
-
-    // C9-W22: shutdown closes admissions and completes cleanly.
+    assert_eq!(engine.status().failures, 0);
+    // C9-W22: shutdown closes admissions and completes cleanly even with active prep.
+    let r_shut = support::make_request(
+        conv2,
+        SegmentId::root(conv2),
+        b.clone(),
+        msgs.clone(),
+        ids.clone(),
+        Some(support::usage(Some(750), None)),
+    );
+    assert!(engine.evaluate_boundary(r_shut).await.unwrap().is_none());
+    tokio::time::timeout(Duration::from_secs(2), inference.entered.notified())
+        .await
+        .unwrap();
     engine.shutdown().await;
-    cfg.strategy = north_compaction::StrategyMode::Boundary;
+
+    // C9-W19 + C9-W27: real inference failure enters cooldown without corrupting history.
     let failing = support::FakeInference::failing("provider down");
-    let eng2 = CompactionEngine::new(cfg, support::origin(), store, catalog, failing);
-    // C9-W19: inference failure returns typed error without losing history.
+    let eng_cd = CompactionEngine::new(
+        cfg.clone(),
+        support::origin(),
+        store.clone(),
+        catalog.clone(),
+        failing.clone(),
+    );
+    assert!(
+        eng_cd
+            .evaluate_boundary(r1.clone())
+            .await
+            .unwrap()
+            .is_none()
+    );
+    for _ in 0..50 {
+        if eng_cd.status().active_preparations == 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(eng_cd.status().failures, 1);
+    assert!(eng_cd.evaluate_boundary(r1).await.unwrap().is_none());
+    // Cooldown prevented re-spawning the same failed prefix immediately!
+    assert_eq!(failing.calls.load(Ordering::SeqCst), 1);
+    eng_cd.shutdown().await;
+
+    // C9-W19: boundary mode returns typed error on inference failure.
+    cfg.strategy = north_compaction::StrategyMode::Boundary;
+    let failing2 = support::FakeInference::failing("provider down");
+    let eng2 = CompactionEngine::new(cfg, support::origin(), store, catalog, failing2);
     let r_fail = support::make_request(
         conv1,
         SegmentId::root(conv1),

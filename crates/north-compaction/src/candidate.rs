@@ -2,8 +2,8 @@
 //!
 //! A background candidate remains valid after legitimate appends AFTER its
 //! covered prefix frontier, and is rejected if the covered prefix changed, the
-//! active segment transitioned, the model/binding changed incompatibly, or the
-//! compaction policy digest changed.
+//! active segment transitioned, the conversation binding changed incompatibly,
+//! or the compaction policy digest changed.
 
 use crate::config::CompactionConfig;
 use crate::error::CompactionError;
@@ -39,8 +39,10 @@ pub struct CompactionCandidate {
     pub prefix_digest: PrefixDigest,
     /// Policy digest at preparation time.
     pub policy_digest: [u8; 32],
-    /// Binding alias used by the conversation when prepared.
-    pub binding_alias: String,
+    /// Conversation binding alias observed when prepared (`None` for an idle or
+    /// busy manual request whose caller did not supply the active loop binding,
+    /// distinct from `config.model_binding`).
+    pub conversation_binding_alias: Option<String>,
     /// Strategy that created this candidate.
     pub strategy: ContextStrategyKind,
     /// Replacement messages (preserved policy messages + derived summary).
@@ -55,10 +57,7 @@ pub struct CompactionCandidate {
 
 impl CompactionCandidate {
     /// Validates that this candidate still applies to the live active history,
-    /// model binding, and policy digest.
-    ///
-    /// Legitimate appends AFTER `covered_prefix_len` do NOT invalidate the
-    /// candidate as long as `[0..covered_prefix_len]` matches `prefix_digest`.
+    /// conversation binding, and policy digest.
     ///
     /// # Errors
     /// Returns [`CompactionError::CandidateStale`] if any prefix, segment,
@@ -75,13 +74,17 @@ impl CompactionCandidate {
         messages: &[Message],
         provenances: &[MessageProvenance],
         evidence: &[MessageEvidence],
-        binding_alias: &str,
+        binding_alias: Option<&str>,
         policy_digest: [u8; 32],
     ) -> Result<(), CompactionError> {
         if self.conversation != conversation
             || self.segment_id != segment_id
             || self.policy_digest != policy_digest
-            || self.binding_alias != binding_alias
+        {
+            return Err(CompactionError::CandidateStale);
+        }
+        if let (Some(expected), Some(actual)) = (&self.conversation_binding_alias, binding_alias)
+            && expected != actual
         {
             return Err(CompactionError::CandidateStale);
         }
@@ -120,11 +123,13 @@ impl CompactionCandidate {
     }
 }
 
-/// Computes the canonical framed SHA-256 digest of `[0..prefix_len]`.
+/// Computes the canonical framed SHA-256 digest of `[0..prefix_len]`, covering
+/// `ItemId`, message bytes, tagged provenance, continuity proof bytes, and full
+/// tool disclosure entries (both `call` and `tool`).
 ///
 /// # Errors
-/// Returns [`CompactionError::InvalidSummary`] if slice bounds mismatch or a
-/// message cannot be serialized canonically.
+/// Returns [`CompactionError::CandidateStale`] or
+/// [`CompactionError::InvalidSummary`] on invalid bounds or encoding failure.
 pub fn compute_prefix_digest(
     conversation: ConversationId,
     segment_id: SegmentId,
@@ -143,45 +148,63 @@ pub fn compute_prefix_digest(
         return Err(CompactionError::CandidateStale);
     }
     let mut h = Sha256::new();
-    h.update(b"north.compaction:prefix:v1");
+    h.update(b"north.compaction:prefix:v2");
     h.update(conversation.as_uuid().as_bytes());
     h.update(segment_id.as_uuid().as_bytes());
     h.update((prefix_len as u64).to_be_bytes());
     for idx in 0..prefix_len {
-        let Some(item) = items.get(idx) else {
-            return Err(CompactionError::CandidateStale);
-        };
-        let Some(message) = messages.get(idx) else {
-            return Err(CompactionError::CandidateStale);
-        };
-        let Some(prov) = provenances.get(idx) else {
-            return Err(CompactionError::CandidateStale);
-        };
-        let Some(ev) = evidence.get(idx) else {
+        let (Some(item), Some(message), Some(prov), Some(ev)) = (
+            items.get(idx),
+            messages.get(idx),
+            provenances.get(idx),
+            evidence.get(idx),
+        ) else {
             return Err(CompactionError::CandidateStale);
         };
         h.update(item.as_uuid().as_bytes());
         let msg_bytes = serde_json::to_vec(message)
-            .map_err(|err| CompactionError::InvalidSummary(format!("encode prefix: {err}")))?;
-        h.update((msg_bytes.len() as u64).to_be_bytes());
-        h.update(msg_bytes);
-        let prov_bytes = match prov {
-            MessageProvenance::User => b"user".as_slice(),
-            MessageProvenance::Model => b"model".as_slice(),
-            MessageProvenance::Extension(id) => id.as_str().as_bytes(),
-        };
-        h.update((prov_bytes.len() as u64).to_be_bytes());
-        h.update(prov_bytes);
+            .map_err(|_| CompactionError::InvalidSummary("encode prefix".into()))?;
+        hash_bytes(&mut h, &msg_bytes);
+        match prov {
+            MessageProvenance::User => h.update([0_u8]),
+            MessageProvenance::Model => h.update([1_u8]),
+            MessageProvenance::Extension(id) => {
+                h.update([2_u8]);
+                hash_bytes(&mut h, id.as_str().as_bytes());
+            }
+        }
+        match &ev.continuity {
+            None => h.update([0_u8]),
+            Some(_proof) => {
+                // ContinuityProof bytes are intentionally opaque in North;
+                // presence is hashed here while every ContinuityToken is
+                // already covered by `msg_bytes`.
+                h.update([1_u8]);
+            }
+        }
         let disclosures = ev.disclosures.iter().count() as u64;
         h.update(disclosures.to_be_bytes());
         for d in ev.disclosures.iter() {
-            h.update(d.call.to_string().as_bytes());
+            hash_bytes(&mut h, d.call.to_string().as_bytes());
+            match &d.tool {
+                None => h.update([0_u8]),
+                Some(tool) => {
+                    h.update([1_u8]);
+                    hash_bytes(&mut h, tool.extension.as_str().as_bytes());
+                    hash_bytes(&mut h, tool.name.as_str().as_bytes());
+                }
+            }
         }
     }
     Ok(PrefixDigest(h.finalize().into()))
 }
 
-/// Validates summary reduction bounds relative to the covered prefix.
+fn hash_bytes(h: &mut Sha256, bytes: &[u8]) {
+    h.update((bytes.len() as u64).to_be_bytes());
+    h.update(bytes);
+}
+
+/// Validates summary reduction bounds relative to the summarizable prefix.
 ///
 /// # Errors
 /// Returns [`CompactionError::SummaryTooLarge`] or

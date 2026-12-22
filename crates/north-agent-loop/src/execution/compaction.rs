@@ -54,10 +54,17 @@ pub(super) async fn maybe_compact(
                 .await;
             Ok(())
         }
-        Err((reason, error)) => {
-            manager
-                .notify_rejected(conversation, operation_id, reason)
-                .await;
+        Err((committed, reason, error)) => {
+            if committed {
+                // The successor segment is already durable; never falsely notify rejection.
+                manager
+                    .notify_applied(conversation, operation_id, successor)
+                    .await;
+            } else {
+                manager
+                    .notify_rejected(conversation, operation_id, reason)
+                    .await;
+            }
             Err(error)
         }
     }
@@ -111,13 +118,23 @@ async fn apply_transition(
     transition: ContextTransition,
     wait: &Wait,
     context: &RunContext,
-) -> Result<(), (ContextManagerError, LoopError)> {
-    let assembled = validate_and_assemble(state, &transition)?;
+) -> Result<(), (bool, ContextManagerError, LoopError)> {
+    let assembled = validate_and_assemble(state, &transition)
+        .map_err(|(reason, error)| (false, reason, error))?;
+    let next_seen = recovery::collect_seen(&assembled.messages).map_err(|error| {
+        (
+            false,
+            ContextManagerError::InvalidResult("tool pairing".into()),
+            error,
+        )
+    })?;
     let from_segment = state.snapshot.segment_id;
     let covered_messages = transition.covered_prefix_len;
     let strategy = transition.strategy;
+    let compaction_usage = transition.compaction_usage;
     let writer = state.writer.take().ok_or_else(|| {
         (
+            false,
             ContextManagerError::Internal("missing writer".into()),
             LoopError::OutcomeUnknown,
         )
@@ -130,25 +147,20 @@ async fn apply_transition(
     };
     let (writer, result) = storage.transition(writer, request, wait.clone()).await;
     state.writer = writer;
-    let receipt =
-        result.map_err(|error| (ContextManagerError::Storage(error.to_string()), error))?;
-    let next_seen = recovery::collect_seen(&assembled.messages).map_err(|error| {
+    let receipt = result.map_err(|error| {
         (
-            ContextManagerError::InvalidResult("tool pairing".into()),
+            false,
+            ContextManagerError::Storage(error.to_string()),
             error,
         )
     })?;
-    let next_snapshot = storage
-        .head(state.snapshot.conversation_id, wait.clone())
-        .await
-        .map_err(|error| (ContextManagerError::Storage(error.to_string()), error))?
-        .ok_or_else(|| {
-            (
-                ContextManagerError::Storage("missing successor head".into()),
-                LoopError::OutcomeUnknown,
-            )
-        })?;
-    state.snapshot = next_snapshot;
+    // Update in-memory state immediately after the durable commit so no
+    // subsequent metadata refresh failure can leave state stale (P1 #3).
+    state.snapshot.segment_id = receipt.segment_id;
+    state.snapshot.version = north_conversations::ConversationVersion {
+        revision: receipt.revision,
+        content_revision: receipt.content_revision,
+    };
     state.revision = receipt.content_revision;
     state.messages = assembled.messages;
     state.evidence = assembled.evidence;
@@ -156,14 +168,32 @@ async fn apply_transition(
     state.provenances = assembled.provenances;
     state.history_bytes = assembled.history_bytes;
     *seen = next_seen;
-    if let Some(compaction_usage) = transition.compaction_usage {
-        state.usage.record_compaction(&compaction_usage);
+    if let Some(ref usage) = compaction_usage {
+        state.usage.record_compaction(usage);
     }
     context.record.update_usage(&state.usage);
+    context.record.emit(ObservationEvent::ContextCompacted {
+        from_segment,
+        to_segment: receipt.segment_id,
+        covered_messages,
+        strategy,
+        compaction_usage,
+    });
     context.record.emit(ObservationEvent::UsageUpdated {
         total: state.usage.total.clone(),
     });
-    let _ = (from_segment, covered_messages, strategy);
+    let next_snapshot = storage
+        .head(state.snapshot.conversation_id, wait.clone())
+        .await
+        .map_err(|error| (true, ContextManagerError::Storage(error.to_string()), error))?
+        .ok_or_else(|| {
+            (
+                true,
+                ContextManagerError::Storage("missing successor head".into()),
+                LoopError::OutcomeUnknown,
+            )
+        })?;
+    state.snapshot = next_snapshot;
     Ok(())
 }
 

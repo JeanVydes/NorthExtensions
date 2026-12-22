@@ -166,6 +166,8 @@ pub(super) struct WireOutcome {
     pub(super) tool_calls: u32,
     #[serde(flatten)]
     pub(super) usage: WireUsage,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) compaction_usage: Option<WireUsage>,
     pub(super) attempts: Vec<WireAttempt>,
 }
 
@@ -238,63 +240,4 @@ pub(super) struct WireUsage {
     pub(super) audio_output_tokens: Option<u64>,
     pub(super) extension: std::collections::BTreeMap<String, u64>,
 }
-#[derive(Serialize, JsonSchema)]
-#[serde(tag = "event", rename_all = "kebab-case")]
-pub(super) enum WireEvent {
-    PhaseChanged {
-        phase: &'static str,
-    },
-    InferenceStarted {
-        execution: String,
-        attempt: u32,
-        retry_attempt: u32,
-    },
-    ProvisionalTextDelta {
-        index: u32,
-        text: String,
-    },
-    ProvisionalReasoningDelta {
-        index: u32,
-        text: String,
-    },
-    ProvisionalToolCallStarted {
-        index: u32,
-        call_id: String,
-        name: String,
-    },
-    RetryScheduled {
-        retry_attempt: u32,
-        delay_ms: u64,
-        reason: &'static str,
-    },
-    RetryStarted {
-        retry_attempt: u32,
-    },
-    MessageCommitted {
-        reference: WireReference,
-        provenance: &'static str,
-        extension: Option<String>,
-    },
-    ToolStarted {
-        call_id: String,
-        name: String,
-    },
-    ToolProgress {
-        call_id: String,
-        message: String,
-    },
-    ToolSettled {
-        call_id: String,
-        status: &'static str,
-    },
-    PendingInputConsumed {
-        input: String,
-        reference: WireReference,
-    },
-    UsageUpdated {
-        total: WireUsage,
-    },
-    Terminal {
-        outcome: Box<WireOutcome>,
-    },
-}
+pub(super) use super::wire_event::WireEvent;

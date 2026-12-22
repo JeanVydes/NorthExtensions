@@ -1,5 +1,5 @@
-//! Bounded candidate retention, in-flight deduplication, anti-storm
-//! cooldowns, and applied-transition tracking for [`CompactionEngine`].
+//! Bounded FIFO candidate retention, keyed in-flight tracking, anti-storm
+//! cooldowns, and shutdown-safe spawning for [`CompactionEngine`].
 
 use crate::boundary::select_boundary;
 use crate::candidate::{CompactionCandidate, PrefixDigest, compute_prefix_digest};
@@ -10,7 +10,7 @@ use north_agent_loop::{
     ContextBudgetSnapshot, ContextPrepareRequest, ContextStrategyKind, ContextTransition,
 };
 use north_conversations::{ConversationId, OperationId, SegmentId};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -21,19 +21,22 @@ pub(crate) const MAX_META_ENTRIES: usize = 512;
 #[derive(Default)]
 pub(crate) struct EngineState {
     pub(crate) ready: BTreeMap<ConversationId, CompactionCandidate>,
+    pub(crate) ready_order: VecDeque<ConversationId>,
     pub(crate) ready_bytes: usize,
-    pub(crate) in_flight: BTreeMap<ConversationId, (PrefixDigest, CancellationToken)>,
-    pub(crate) in_flight_total: usize,
+    pub(crate) in_flight: BTreeMap<(ConversationId, PrefixDigest), CancellationToken>,
     pub(crate) active_by_conv: BTreeMap<ConversationId, usize>,
     pub(crate) failures: BTreeMap<(ConversationId, PrefixDigest), (u32, Instant)>,
+    pub(crate) failure_order: VecDeque<(ConversationId, PrefixDigest)>,
     pub(crate) pending_meta: BTreeMap<OperationId, (SegmentId, ContextStrategyKind, u64, u64)>,
+    pub(crate) pending_order: VecDeque<OperationId>,
     pub(crate) applied_ops: BTreeSet<OperationId>,
+    pub(crate) applied_order: VecDeque<OperationId>,
 }
 
 impl CompactionEngine {
     pub(crate) fn maybe_spawn_background(
         self: &Arc<Self>,
-        request: ContextPrepareRequest,
+        request: &ContextPrepareRequest,
         budget: ContextBudgetSnapshot,
     ) {
         let Some(boundary) = select_boundary(&request.messages, self.config.keep_recent_messages)
@@ -60,21 +63,14 @@ impl CompactionEngine {
             if self.shutdown.is_cancelled() {
                 return;
             }
+            let key = (request.conversation, digest);
             if guard
                 .ready
                 .get(&request.conversation)
                 .is_some_and(|c| c.prefix_digest == digest)
+                || guard.in_flight.contains_key(&key)
+                || self.is_cooling_down(&guard, request.conversation, digest)
             {
-                return;
-            }
-            if guard
-                .in_flight
-                .get(&request.conversation)
-                .is_some_and(|(d, _)| *d == digest)
-            {
-                return;
-            }
-            if self.is_cooling_down(&guard, request.conversation, digest) {
                 return;
             }
             let per_conv = guard
@@ -82,19 +78,19 @@ impl CompactionEngine {
                 .get(&request.conversation)
                 .copied()
                 .unwrap_or(0);
-            if guard.in_flight_total >= self.config.max_concurrent_preparations.get()
+            if guard.in_flight.len() >= self.config.max_concurrent_preparations.get()
                 || per_conv >= self.config.max_preparations_per_conversation.get()
             {
                 return;
             }
-            guard.in_flight_total = guard.in_flight_total.saturating_add(1);
             *guard
                 .active_by_conv
                 .entry(request.conversation)
                 .or_default() = per_conv.saturating_add(1);
-            guard
-                .in_flight
-                .insert(request.conversation, (digest, child_cancel.clone()));
+            guard.in_flight.insert(key, child_cancel.clone());
+            // Register task with TaskTracker BEFORE dropping state lock so
+            // shutdown() cannot observe an empty tracker mid-admission (P2 #4).
+            self.spawn_bg(request.clone(), digest, child_cancel);
         }
         self.observer.record(CompactionEvent::PreparationStarted {
             conversation: request.conversation,
@@ -102,7 +98,6 @@ impl CompactionEngine {
             covered_prefix_len: boundary.covered_prefix_len,
             budget,
         });
-        self.spawn_bg(request, digest, child_cancel);
     }
 
     pub(crate) fn finish_background(
@@ -115,16 +110,19 @@ impl CompactionEngine {
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard.in_flight_total = guard.in_flight_total.saturating_sub(1);
+        guard.in_flight.remove(&(conversation, digest));
         if let Some(count) = guard.active_by_conv.get_mut(&conversation) {
             *count = count.saturating_sub(1);
             if *count == 0 {
                 guard.active_by_conv.remove(&conversation);
             }
         }
-        guard.in_flight.remove(&conversation);
         match result {
-            Ok(candidate) => self.store_ready_locked(&mut guard, candidate),
+            Ok(candidate) => {
+                let _ = self.store_ready_locked(&mut guard, candidate);
+            }
+            // Explicit cancellation or shutdown never poisons failure cooldown (P2 #15).
+            Err(CompactionError::Cancelled | CompactionError::ShuttingDown) => {}
             Err(_) => Self::record_failure_locked(&mut guard, conversation, digest),
         }
     }
@@ -133,26 +131,49 @@ impl CompactionEngine {
         &self,
         guard: &mut EngineState,
         candidate: CompactionCandidate,
-    ) {
+    ) -> bool {
+        if candidate.retained_bytes > self.config.max_retained_bytes.get() {
+            self.observer.record(CompactionEvent::CandidateInvalidated {
+                conversation: candidate.conversation,
+                reason: "exceeds_max_retained_bytes",
+            });
+            return false;
+        }
         if let Some(prev) = guard.ready.remove(&candidate.conversation) {
             guard.ready_bytes = guard.ready_bytes.saturating_sub(prev.retained_bytes);
+            guard.ready_order.retain(|id| *id != candidate.conversation);
         }
         while !guard.ready.is_empty()
             && (guard.ready.len() >= self.config.max_retained_candidates.get()
                 || guard.ready_bytes.saturating_add(candidate.retained_bytes)
                     > self.config.max_retained_bytes.get())
         {
-            let Some(oldest) = guard.ready.keys().next().copied() else {
+            let Some(oldest) = guard.ready_order.pop_front() else {
                 break;
             };
             if let Some(evicted) = guard.ready.remove(&oldest) {
                 guard.ready_bytes = guard.ready_bytes.saturating_sub(evicted.retained_bytes);
             }
         }
-        if candidate.retained_bytes <= self.config.max_retained_bytes.get() {
-            guard.ready_bytes = guard.ready_bytes.saturating_add(candidate.retained_bytes);
-            guard.ready.insert(candidate.conversation, candidate);
+        let conv = candidate.conversation;
+        guard.ready_bytes = guard.ready_bytes.saturating_add(candidate.retained_bytes);
+        guard.ready_order.push_back(conv);
+        guard.ready.insert(conv, candidate);
+        true
+    }
+
+    pub(crate) fn cancel_conversation_locked(
+        guard: &mut EngineState,
+        conversation: ConversationId,
+    ) -> bool {
+        let mut cancelled = false;
+        for ((conv, _), token) in &guard.in_flight {
+            if *conv == conversation {
+                token.cancel();
+                cancelled = true;
+            }
         }
+        cancelled
     }
 
     pub(crate) fn take_ready_if_manual(
@@ -173,6 +194,7 @@ impl CompactionEngine {
             }
             let cand = guard.ready.remove(&req.conversation)?;
             guard.ready_bytes = guard.ready_bytes.saturating_sub(cand.retained_bytes);
+            guard.ready_order.retain(|id| *id != req.conversation);
             cand
         };
         self.check_and_convert(cand, req, "stale_manual_candidate")
@@ -189,6 +211,7 @@ impl CompactionEngine {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let cand = guard.ready.remove(&req.conversation)?;
             guard.ready_bytes = guard.ready_bytes.saturating_sub(cand.retained_bytes);
+            guard.ready_order.retain(|id| *id != req.conversation);
             cand
         };
         self.check_and_convert(cand, req, "prefix_or_policy_changed")
@@ -208,30 +231,13 @@ impl CompactionEngine {
                 &req.messages,
                 &req.provenances,
                 &req.evidence,
-                req.binding.alias.as_str(),
+                Some(req.binding.alias.as_str()),
                 self.config.policy_digest,
             )
             .is_ok()
         {
             let transition = cand.into_transition(req.content_revision);
-            let mut guard = self
-                .state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if guard.pending_meta.len() >= MAX_META_ENTRIES
-                && let Some(first) = guard.pending_meta.keys().next().copied()
-            {
-                guard.pending_meta.remove(&first);
-            }
-            guard.pending_meta.insert(
-                transition.operation_id,
-                (
-                    req.segment_id,
-                    transition.strategy,
-                    transition.budget.current_input_tokens,
-                    transition.budget.post_transition_input_tokens.unwrap_or(0),
-                ),
-            );
+            self.record_pending_meta(req.segment_id, &transition);
             return Some(transition);
         }
         self.observer.record(CompactionEvent::CandidateInvalidated {

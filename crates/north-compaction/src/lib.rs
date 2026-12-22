@@ -16,9 +16,11 @@ mod boundary;
 mod budget;
 mod candidate;
 mod config;
+mod config_io;
 mod config_parse;
 mod engine;
 mod engine_manual;
+mod engine_manual_io;
 mod engine_meta;
 mod engine_prepare;
 mod engine_state;
@@ -28,6 +30,7 @@ mod infer;
 mod manager;
 mod observe;
 mod operation;
+mod operation_wire;
 
 pub use boundary::{SafeBoundary, is_prefix_balanced, select_boundary};
 pub use budget::{estimate_messages_tokens, evaluate_budget, reached, threshold_bps};
@@ -35,7 +38,7 @@ pub use candidate::{
     CompactionCandidate, PrefixDigest, compute_prefix_digest, strip_message_continuity,
     validate_reduction,
 };
-pub use config::{BackgroundFallback, CompactionConfig, StrategyMode};
+pub use config::{BackgroundFallback, CompactionAuthority, CompactionConfig, StrategyMode};
 pub use engine::CompactionEngine;
 pub use engine_manual::ManualOutcome;
 pub use error::CompactionError;
