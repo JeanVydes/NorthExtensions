@@ -1,6 +1,5 @@
 //! Strict typed configuration for `north-shell`, mapping execution and output
-//! bounds directly into [`norte_tools::ShellLimits`] so limits have a single
-//! source of truth.
+//! bounds directly into [`norte_tools::ShellLimits`] with explicit ceilings.
 
 use norte_tools::ShellLimits;
 use north_extension_api::ExtensionError;
@@ -9,6 +8,16 @@ use std::path::Path;
 use std::time::Duration;
 
 const MAX_CONFIG_BYTES: u64 = 64 * 1024;
+const MAX_TIMEOUT_MS: u64 = 24 * 60 * 60 * 1000;
+const MAX_GRACE_MS: u64 = 60 * 1000;
+const MAX_CAPTURE_BYTES: usize = 16 * 1024 * 1024;
+/// Kept strictly under the Agent Loop's 4 MiB external input ceiling so
+/// completion notifications carrying both stdout and stderr fit.
+const MAX_MODEL_BYTES: usize = 1024 * 1024;
+const MAX_CONCURRENT_PROCESSES: usize = 64;
+const MAX_RETAINED_RESULTS: usize = 4096;
+const MAX_RETENTION_SECONDS: u64 = 7 * 24 * 60 * 60;
+const MAX_RETAINED_OUTPUT_BYTES: usize = 64 * 1024 * 1024;
 
 /// Validated runtime configuration for the Shell extension.
 #[derive(Clone, Debug)]
@@ -81,10 +90,6 @@ struct RawJobs {
 }
 
 /// Loads and validates optional `<directory>/config.toml`.
-///
-/// Missing config uses defaults without requiring a writable directory.
-/// Non-regular files, files over 64 KiB, invalid UTF-8, unknown fields, zero
-/// bounds, and inverted cross-field limits fail initialization explicitly.
 pub(crate) async fn load(directory: &Path) -> Result<ShellConfig, ExtensionError> {
     let path = directory.join("config.toml");
     let meta = match tokio::fs::symlink_metadata(&path).await {
@@ -115,32 +120,25 @@ pub(crate) async fn load(directory: &Path) -> Result<ShellConfig, ExtensionError
 }
 
 pub(crate) fn parse(text: &str) -> Result<ShellConfig, ExtensionError> {
-    let deserializer = toml::Deserializer::parse(text)
-        .map_err(|err| ExtensionError::message(format!("invalid shell config TOML: {err}")))?;
-    let mut ignored = Vec::new();
-    let raw: RawConfig = serde_ignored::deserialize(deserializer, |path| {
-        ignored.push(path.to_string());
-    })
-    .map_err(|err| ExtensionError::message(format!("invalid shell config: {err}")))?;
-    if !ignored.is_empty() {
-        return Err(ExtensionError::message(format!(
-            "unknown shell config fields: {}",
-            ignored.join(", ")
-        )));
-    }
+    let raw: RawConfig = toml::from_str(text)
+        .map_err(|err| ExtensionError::message(format!("invalid shell config: {err}")))?;
     build(&raw)
 }
 
-fn positive_u64(value: u64, name: &str) -> Result<u64, ExtensionError> {
-    if value == 0 {
-        return Err(ExtensionError::message(format!("{name} must be positive")));
+fn bounded_u64(value: u64, max: u64, name: &str) -> Result<u64, ExtensionError> {
+    if value == 0 || value > max {
+        return Err(ExtensionError::message(format!(
+            "{name} must be in 1..={max}"
+        )));
     }
     Ok(value)
 }
 
-fn positive_usize(value: usize, name: &str) -> Result<usize, ExtensionError> {
-    if value == 0 {
-        return Err(ExtensionError::message(format!("{name} must be positive")));
+fn bounded_usize(value: usize, max: usize, name: &str) -> Result<usize, ExtensionError> {
+    if value == 0 || value > max {
+        return Err(ExtensionError::message(format!(
+            "{name} must be in 1..={max}"
+        )));
     }
     Ok(value)
 }
@@ -149,28 +147,31 @@ fn build(raw: &RawConfig) -> Result<ShellConfig, ExtensionError> {
     let defaults = ShellConfig::default();
     let mut limits = defaults.limits;
     if let Some(ms) = raw.execution.default_timeout_ms {
-        limits.default_timeout = Duration::from_millis(positive_u64(ms, "default_timeout_ms")?);
+        limits.default_timeout =
+            Duration::from_millis(bounded_u64(ms, MAX_TIMEOUT_MS, "default_timeout_ms")?);
     }
     if let Some(ms) = raw.execution.max_timeout_ms {
-        limits.max_timeout = Duration::from_millis(positive_u64(ms, "max_timeout_ms")?);
+        limits.max_timeout =
+            Duration::from_millis(bounded_u64(ms, MAX_TIMEOUT_MS, "max_timeout_ms")?);
     }
     if let Some(allow) = raw.execution.allow_indefinite {
         limits.allow_indefinite = allow;
     }
     if let Some(ms) = raw.execution.termination_grace_ms {
-        limits.grace = Duration::from_millis(positive_u64(ms, "termination_grace_ms")?);
+        limits.grace =
+            Duration::from_millis(bounded_u64(ms, MAX_GRACE_MS, "termination_grace_ms")?);
     }
     if let Some(ms) = raw.execution.drain_timeout_ms {
-        limits.drain = Duration::from_millis(positive_u64(ms, "drain_timeout_ms")?);
+        limits.drain = Duration::from_millis(bounded_u64(ms, MAX_GRACE_MS, "drain_timeout_ms")?);
     }
     if let Some(bytes) = raw.output.max_capture_bytes {
-        limits.max_output_bytes = positive_usize(bytes, "max_capture_bytes")?;
+        limits.max_output_bytes = bounded_usize(bytes, MAX_CAPTURE_BYTES, "max_capture_bytes")?;
     }
     if let Some(bytes) = raw.output.max_model_bytes {
-        limits.max_model_bytes = positive_usize(bytes, "max_model_bytes")?;
+        limits.max_model_bytes = bounded_usize(bytes, MAX_MODEL_BYTES, "max_model_bytes")?;
     }
     if let Some(bytes) = raw.output.tail_bytes {
-        limits.tail_bytes = positive_usize(bytes, "tail_bytes")?;
+        limits.tail_bytes = bounded_usize(bytes, MAX_CAPTURE_BYTES, "tail_bytes")?;
     }
     if limits.default_timeout > limits.max_timeout {
         return Err(ExtensionError::message(
@@ -182,32 +183,42 @@ fn build(raw: &RawConfig) -> Result<ShellConfig, ExtensionError> {
             "max_model_bytes must not exceed max_capture_bytes",
         ));
     }
-    let config = ShellConfig {
+    let max_retained_output_bytes = bounded_usize(
+        raw.jobs
+            .max_retained_output_bytes
+            .unwrap_or(defaults.max_retained_output_bytes),
+        MAX_RETAINED_OUTPUT_BYTES,
+        "max_retained_output_bytes",
+    )?;
+    if max_retained_output_bytes < limits.max_model_bytes {
+        return Err(ExtensionError::message(
+            "max_retained_output_bytes must be at least max_model_bytes",
+        ));
+    }
+    Ok(ShellConfig {
         limits,
-        max_concurrent_processes: positive_usize(
+        max_concurrent_processes: bounded_usize(
             raw.jobs
                 .max_concurrent_processes
                 .unwrap_or(defaults.max_concurrent_processes),
+            MAX_CONCURRENT_PROCESSES,
             "max_concurrent_processes",
         )?,
-        max_retained_results: positive_usize(
+        max_retained_results: bounded_usize(
             raw.jobs
                 .max_retained_results
                 .unwrap_or(defaults.max_retained_results),
+            MAX_RETAINED_RESULTS,
             "max_retained_results",
         )?,
-        retention: Duration::from_secs(positive_u64(
+        retention: Duration::from_secs(bounded_u64(
             raw.jobs
                 .retention_seconds
                 .unwrap_or(defaults.retention.as_secs()),
+            MAX_RETENTION_SECONDS,
             "retention_seconds",
         )?),
-        max_retained_output_bytes: positive_usize(
-            raw.jobs
-                .max_retained_output_bytes
-                .unwrap_or(defaults.max_retained_output_bytes),
-            "max_retained_output_bytes",
-        )?,
+        max_retained_output_bytes,
         background_enabled: raw
             .jobs
             .background_enabled
@@ -216,6 +227,5 @@ fn build(raw: &RawConfig) -> Result<ShellConfig, ExtensionError> {
             .jobs
             .notify_on_completion
             .unwrap_or(defaults.notify_on_completion),
-    };
-    Ok(config)
+    })
 }

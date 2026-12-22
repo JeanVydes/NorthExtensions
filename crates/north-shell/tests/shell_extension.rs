@@ -11,7 +11,8 @@
 mod support;
 
 use norte_core::{Cancellation, CorrelationId, ToolContext};
-use north_shell::{JobAction, JobPhase, JobResponse};
+use north_shell::{JobAction, JobId, JobPhase, JobResponse};
+use std::str::FromStr;
 use std::time::Duration;
 use support::{R, call_tool, init_shell, job_id_of};
 
@@ -19,7 +20,9 @@ use support::{R, call_tool, init_shell, job_id_of};
 async fn foreground_always_has_job_id_and_emits_no_notification() -> R {
     let mut harness = init_shell(None).await?;
     let mut rx = harness.notifications.subscribe();
-    let ctx = ToolContext::new().with_correlation(CorrelationId::new());
+    let owner = CorrelationId::new();
+    let other = CorrelationId::new();
+    let ctx = ToolContext::new().with_correlation(owner);
     let output = call_tool(
         &harness,
         "shell",
@@ -28,11 +31,22 @@ async fn foreground_always_has_job_id_and_emits_no_notification() -> R {
     )
     .await?;
     assert!(!output.is_error);
-    let id = job_id_of(&output)?;
+    let id = JobId::from_str(&job_id_of(&output)?)?;
+    // A different correlation must not see another conversation's job.
+    assert!(
+        call_tool(
+            &harness,
+            "manage_jobs",
+            &ToolContext::new().with_correlation(other),
+            serde_json::to_value(JobAction::Status { job_id: id })?,
+        )
+        .await
+        .is_err()
+    );
     let status = call_tool(
         &harness,
         "manage_jobs",
-        &ToolContext::new(),
+        &ToolContext::new().with_correlation(owner),
         serde_json::to_value(JobAction::Status { job_id: id })?,
     )
     .await?;

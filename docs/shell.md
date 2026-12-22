@@ -15,7 +15,8 @@ Provides:
     Foreground jobs (`detach: false`) may also be hot-detached while running
     via `ToolContext::detach` or `manage_jobs`/`north.shell.jobs` (`detach`).
   - `manage_jobs` — typed control actions (`status`, `output`, `wait`,
-    `detach`, `cancel`, `list`) for active and retained jobs.
+    `detach`, `cancel`, `list`) scoped to the caller's opaque
+    `norte_core::CorrelationId` when supplied.
 - `north.tools.notifications` `0.1.0` — publishes one completion notification
   per job that was started detached or hot-detached, correlated via the opaque
   `norte_core::CorrelationId` supplied on `ToolContext`. The Agent Loop
@@ -27,7 +28,8 @@ Provides:
 Requires:
 - `north.operations.contribute` `0.1.0` (host-provided) to expose the remote
   RAEP operation `north.shell.jobs` `0.1.0` (`status`, `output`, `wait`,
-  `detach`, `cancel`, `list`).
+  `detach`, `cancel`, `list`) on `ResourceRef::Server` for the single-principal
+  daemon host.
 
 `north.shell` has no dependency on `north-agent-loop`, `north-conversations`,
 or `north-filesystem`, avoiding extension initialization cycles.

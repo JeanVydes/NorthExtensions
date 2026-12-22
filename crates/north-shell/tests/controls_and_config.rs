@@ -16,7 +16,8 @@ use north_operation_api::{
     ContractVersion, ExtensionName, OperationContractId, ResourceRef, Scope, ScopeCheck,
     StandardScope,
 };
-use north_shell::{CancelOutcome, DetachOutcome, JobAction, JobPhase, JobResponse};
+use north_shell::{CancelOutcome, DetachOutcome, JobAction, JobId, JobPhase, JobResponse};
+use std::str::FromStr;
 use std::time::Duration;
 use support::{Harness, R, TestAccess, call_tool, empty_ops, init_shell, job_id_of};
 
@@ -61,20 +62,14 @@ async fn manage_jobs_detach_wait_cancel_and_list() -> R {
             && let Some(job) = jobs.first()
             && job.phase == JobPhase::RunningAttached
         {
-            job_id = Some(job.job_id.clone());
+            job_id = Some(job.job_id);
             break;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let job_id = job_id.ok_or("attached job never appeared in list")?;
 
-    let detached = call_manage(
-        &harness,
-        JobAction::Detach {
-            job_id: job_id.clone(),
-        },
-    )
-    .await?;
+    let detached = call_manage(&harness, JobAction::Detach { job_id }).await?;
     assert!(matches!(
         detached,
         JobResponse::Detach(DetachOutcome::Detached { .. })
@@ -89,7 +84,7 @@ async fn manage_jobs_detach_wait_cancel_and_list() -> R {
         serde_json::json!({ "script": "sleep 30", "detach": true }),
     )
     .await?;
-    let second_id = job_id_of(&second)?;
+    let second_id = JobId::from_str(&job_id_of(&second)?)?;
 
     assert!(
         call_tool(
@@ -97,7 +92,7 @@ async fn manage_jobs_detach_wait_cancel_and_list() -> R {
             "manage_jobs",
             &ToolContext::new(),
             serde_json::to_value(JobAction::Wait {
-                job_id: job_id.clone(),
+                job_id,
                 timeout_ms: Some(40),
             })?,
         )
@@ -105,13 +100,7 @@ async fn manage_jobs_detach_wait_cancel_and_list() -> R {
         .is_err()
     );
 
-    let cancelled = call_manage(
-        &harness,
-        JobAction::Cancel {
-            job_id: job_id.clone(),
-        },
-    )
-    .await?;
+    let cancelled = call_manage(&harness, JobAction::Cancel { job_id }).await?;
     assert!(matches!(
         cancelled,
         JobResponse::Cancel(CancelOutcome::Signalled { .. })
@@ -119,7 +108,7 @@ async fn manage_jobs_detach_wait_cancel_and_list() -> R {
     let waited = call_manage(
         &harness,
         JobAction::Wait {
-            job_id: job_id.clone(),
+            job_id,
             timeout_ms: Some(5000),
         },
     )
@@ -141,8 +130,11 @@ async fn config_rejects_invalid_and_disables_background() -> R {
     for bad in [
         "[unknown]\nx = 1\n",
         "[jobs]\nmax_concurrent_processes = 0\n",
+        "[jobs]\nmax_concurrent_processes = 999\n",
+        "[output]\nmax_model_bytes = 2000000\n",
         "[execution]\ndefault_timeout_ms = 5000\nmax_timeout_ms = 1000\n",
         "[output]\nmax_capture_bytes = 100\nmax_model_bytes = 200\n",
+        "[output]\nmax_capture_bytes = 100000\nmax_model_bytes = 65536\n[jobs]\nmax_retained_output_bytes = 1024\n",
     ] {
         let dir = tempfile::tempdir()?;
         std::fs::write(dir.path().join("config.toml"), bad)?;
@@ -154,6 +146,33 @@ async fn config_rejects_invalid_and_disables_background() -> R {
     }
 
     let mut harness = init_shell(Some("[jobs]\nbackground_enabled = false\n")).await?;
+    let cancel = norte_core::Cancellation::new();
+    let detach = norte_core::Cancellation::new();
+    let ctx = ToolContext::new()
+        .with_cancellation(cancel.clone())
+        .with_detach(detach.clone());
+    let shell = harness
+        .provider
+        .tools()
+        .await?
+        .into_iter()
+        .find(|t| t.function.spec().is_ok_and(|s| s.name.as_str() == "shell"))
+        .ok_or("missing shell")?
+        .function;
+    let task = tokio::spawn(async move {
+        shell
+            .execute(&ctx, &serde_json::json!({ "script": "sleep 30" }))
+            .await
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    detach.cancel();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(
+        !task.is_finished(),
+        "background_enabled=false must ignore detach rather than orphan"
+    );
+    cancel.cancel();
+    let _ = tokio::time::timeout(Duration::from_secs(3), task).await?;
     assert!(
         call_tool(
             &harness,
@@ -188,17 +207,17 @@ async fn operation_source_enforces_exact_scope_and_resource() -> R {
     }));
     assert!(harness.operation.authorize(&ScopeCheck {
         scope: Scope::Extension(id.name.clone()),
-        resource: session.clone(),
+        resource: ResourceRef::Server,
         operation: Some(id.clone()),
     }));
     assert!(!harness.operation.authorize(&ScopeCheck {
         scope: Scope::Extension(other_id.name.clone()),
-        resource: session.clone(),
+        resource: ResourceRef::Server,
         operation: Some(id.clone()),
     }));
     assert!(!harness.operation.authorize(&ScopeCheck {
         scope: Scope::Extension(id.name.clone()),
-        resource: ResourceRef::Server,
+        resource: session.clone(),
         operation: Some(id),
     }));
     assert!(!harness.operation.authorize(&ScopeCheck {

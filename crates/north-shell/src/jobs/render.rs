@@ -3,23 +3,12 @@
 
 use crate::types::{JobId, JobView, ShellError};
 use norte_core::{Part, ToolOutput};
-use norte_tools::{ShellCode, ShellOutput, ShellSnapshotReader};
+use norte_tools::{ShellCode, ShellOutput};
 use serde::Serialize;
 
 #[derive(Serialize)]
-struct DetachedShellWire<'a> {
-    job_id: String,
-    code: &'static str,
-    pid: Option<u32>,
-    stdout: &'a str,
-    stderr: &'a str,
-    bytes_read: usize,
-    truncated: bool,
-}
-
-#[derive(Serialize)]
 struct FinishedShellWire<'a> {
-    job_id: String,
+    job_id: JobId,
     #[serde(skip_serializing_if = "Option::is_none")]
     pid: Option<u32>,
     #[serde(flatten)]
@@ -35,40 +24,35 @@ fn encode_structured(value: &impl Serialize) -> Result<serde_json::Value, ShellE
     serde_json::to_value(value).map_err(|_| ShellError::Internal)
 }
 
-pub(super) fn detached_shell_output(
-    id: JobId,
-    reader: &ShellSnapshotReader,
-    pid: Option<u32>,
-) -> Result<ToolOutput, ShellError> {
-    let snap = reader.snapshot();
-    let wire = DetachedShellWire {
-        job_id: id.to_string(),
-        code: "detached",
-        pid,
-        stdout: &snap.stdout,
-        stderr: &snap.stderr,
-        bytes_read: snap.bytes_read,
-        truncated: snap.truncated,
-    };
-    let structured = encode_structured(&wire)?;
-    let text = format!(
-        "Shell job {id} is running in background (detached).\n{}",
-        if snap.stdout.is_empty() && snap.stderr.is_empty() {
-            "Use manage_jobs to inspect, wait for, or cancel it."
-        } else {
-            &snap.stdout
-        }
-    );
-    Ok(ToolOutput {
-        parts: vec![Part::text(text)],
-        structured: Some(structured),
-        is_error: false,
-    })
+fn code_label(code: ShellCode) -> &'static str {
+    match code {
+        ShellCode::Success => "success",
+        ShellCode::NonZeroExit => "non_zero_exit",
+        ShellCode::Signaled => "signaled",
+        ShellCode::Timeout => "timeout",
+        ShellCode::Cancelled => "cancelled",
+        ShellCode::Detached => "detached",
+        ShellCode::SpawnFailed => "spawn_failed",
+        ShellCode::InvalidInput => "invalid_input",
+        ShellCode::IoError => "io_error",
+        _ => "unknown",
+    }
 }
 
 pub(super) fn render_detached_view(id: JobId, view: &JobView) -> Result<ToolOutput, ShellError> {
     let structured = encode_structured(view)?;
-    let text = format!("Shell job {id} detached and still running.");
+    let mut text = format!("Shell job {id} is running in background (detached).");
+    if !view.stdout.is_empty() {
+        text.push('\n');
+        text.push_str(&view.stdout);
+    }
+    if !view.stderr.is_empty() {
+        text.push_str("\nstderr:\n");
+        text.push_str(&view.stderr);
+    }
+    if view.stdout.is_empty() && view.stderr.is_empty() {
+        text.push_str("\nUse manage_jobs to inspect, wait for, or cancel it.");
+    }
     Ok(ToolOutput {
         parts: vec![Part::text(text)],
         structured: Some(structured),
@@ -82,22 +66,23 @@ pub(super) fn render_with_job(
     pid: Option<u32>,
 ) -> Result<ToolOutput, ShellError> {
     let wire = FinishedShellWire {
-        job_id: id.to_string(),
+        job_id: id,
         pid,
         output,
     };
     let structured = encode_structured(&wire)?;
-    let body = format!(
-        "[job {id}] {:?} (exit {:?})\n{}{}",
-        output.code,
-        output.exit_code,
-        output.stdout,
-        if output.stderr.is_empty() {
-            String::new()
-        } else {
-            format!("\nstderr:\n{}", output.stderr)
-        }
+    let exit_part = output
+        .exit_code
+        .map_or_else(String::new, |code| format!(" (exit {code})"));
+    let mut body = format!(
+        "[job {id}] {}{exit_part}\n{}",
+        code_label(output.code),
+        output.stdout
     );
+    if !output.stderr.is_empty() {
+        body.push_str("\nstderr:\n");
+        body.push_str(&output.stderr);
+    }
     Ok(ToolOutput {
         parts: vec![Part::text(body)],
         structured: Some(structured),
@@ -106,8 +91,14 @@ pub(super) fn render_with_job(
 }
 
 pub(super) fn format_completion(id: JobId, output: &ShellOutput) -> String {
+    let exit_part = output
+        .exit_code
+        .map_or_else(String::new, |code| format!(", exit {code}"));
     format!(
-        "Background shell job {id} finished: {:?} (exit {:?}, {} ms).\nstdout:\n{}\nstderr:\n{}",
-        output.code, output.exit_code, output.duration_ms, output.stdout, output.stderr
+        "Background shell job {id} finished: {}{exit_part}, {} ms.\nstdout:\n{}\nstderr:\n{}",
+        code_label(output.code),
+        output.duration_ms,
+        output.stdout,
+        output.stderr
     )
 }

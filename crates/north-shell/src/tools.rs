@@ -48,12 +48,12 @@ impl FnExecutor<JobAction, ToolOutput> for ManageJobsExec {
 
     async fn call_with_context(
         &self,
-        _context: &ToolContext,
+        context: &ToolContext,
         action: JobAction,
     ) -> SdkResult<ToolOutput> {
         let response = self
             .registry
-            .handle_action(action)
+            .handle_action(context.correlation, action)
             .await
             .map_err(|err| norte_core::Error::InvalidInput(err.to_string()))?;
         #[expect(

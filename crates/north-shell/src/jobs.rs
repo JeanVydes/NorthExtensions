@@ -1,23 +1,22 @@
-//! Supervised Shell job registry: every shell execution is always a job,
-//! supports hot-detach without killing the process, survives turn exit when
-//! detached, emits at most one notification on terminal transition, and drains
-//! cleanly on extension shutdown.
+//! Supervised Shell job registry: owned jobs, hot-detach, single notification.
 
 mod control;
 mod render;
 mod table;
 
 use crate::config::ShellConfig;
-use crate::types::{DetachOutcome, JobId, ShellError};
+use crate::types::{DetachOutcome, JobId, JobView, ShellError};
 use norte_core::{Cancellation, CorrelationId, Message, ToolContext, ToolOutput};
 use norte_tools::{ShellHandle, ShellOutput, ShellRequest, ShellStart, ShellTool};
 use north_tools::{DEFAULT_NOTIFICATION_CAPACITY, ToolNotification, ToolNotificationSource};
-use render::{detached_shell_output, format_completion, render_detached_view, render_with_job};
+use render::{format_completion, render_detached_view, render_with_job};
 use std::sync::{Arc, Mutex};
 use table::{JobEntry, JobState, JobTable};
-use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
+
+const MAX_SUBSCRIBERS: usize = 16;
 
 /// Outcome returned from [`JobRegistry::execute_shell`].
 pub(crate) struct ShellToolResult {
@@ -50,10 +49,6 @@ impl JobRegistry {
     }
 
     /// Starts a shell job (foreground or background) under explicit ownership.
-    ///
-    /// Every invocation creates a `JobId` and reserves capacity before spawn.
-    /// Attached jobs can be hot-detached via `context.detached()` or
-    /// [`Self::detach`] without interrupting the running process.
     pub(crate) async fn execute_shell(
         self: &Arc<Self>,
         context: &ToolContext,
@@ -66,7 +61,7 @@ impl JobRegistry {
             .try_acquire_owned()
             .map_err(|_| ShellError::Capacity)?;
         let process_token = self.shutdown.child_token();
-        let process_cancel = Cancellation::from(process_token.clone());
+        let process_cancel = Cancellation::from(process_token);
         {
             let guard = self.lock_table()?;
             if guard.shutting_down {
@@ -81,37 +76,43 @@ impl JobRegistry {
             Ok(ShellStart::Started(handle)) => handle,
             Ok(ShellStart::Failed(output)) => {
                 let job_id = JobId::generate();
-                let rendered = render_with_job(job_id, &output, None)?;
-                return Ok(ShellToolResult { output: rendered });
+                if let Ok(mut table) = self.lock_table() {
+                    table.insert_failed(job_id, context.correlation, output.clone(), &self.config);
+                }
+                return Ok(ShellToolResult {
+                    output: render_with_job(job_id, &output, None)?,
+                });
             }
             Err(_) => return Err(ShellError::Internal),
         };
         let id = JobId::generate();
-        let done = Arc::new(Notify::new());
-        let detach_notify = Arc::new(Notify::new());
+        let (done_tx, done_rx) = watch::channel(None);
+        let (detach_tx, detach_rx) = watch::channel(request.detach);
         let reader = handle.snapshot_reader();
         let pid = handle.pid();
         let attached = !request.detach;
-        let rejected = {
+        let (rejected, detached_view) = {
             let mut table = self.lock_table()?;
             if table.shutting_down {
-                Some(handle)
+                (Some(handle), None)
             } else {
-                table.insert_running(JobEntry {
+                let entry = JobEntry {
                     id,
                     correlation: context.correlation,
-                    done: Arc::clone(&done),
+                    done_tx,
                     state: JobState::Running {
                         attached,
                         detached_ever: request.detach,
                         pid,
-                        reader: reader.clone(),
+                        reader,
                         cancel: process_cancel,
-                        detach_notify: Arc::clone(&detach_notify),
+                        detach_tx,
                     },
-                });
+                };
+                let view = request.detach.then(|| entry.view());
+                table.insert_running(entry);
                 self.spawn_worker(id, handle, permit);
-                None
+                (None, view)
             }
         };
         if let Some(handle) = rejected {
@@ -119,85 +120,123 @@ impl JobRegistry {
             let _ = handle.wait().await;
             return Err(ShellError::ShuttingDown);
         }
-        if request.detach {
-            let output = detached_shell_output(id, &reader, pid)?;
-            return Ok(ShellToolResult { output });
+        if let Some(view) = detached_view {
+            return Ok(ShellToolResult {
+                output: render_detached_view(id, &view)?,
+            });
         }
-        self.await_attached(id, context, &done, &detach_notify)
+        self.await_attached(id, pid, context, done_rx, detach_rx)
             .await
     }
 
     async fn await_attached(
         &self,
         id: JobId,
+        pid: Option<u32>,
         context: &ToolContext,
-        done: &Arc<Notify>,
-        detach_notify: &Arc<Notify>,
+        mut done_rx: watch::Receiver<Option<ShellOutput>>,
+        mut detach_rx: watch::Receiver<bool>,
     ) -> Result<ShellToolResult, ShellError> {
+        let observer = done_rx.clone();
+        let mut cancel_sent = false;
         loop {
             tokio::select! {
                 biased;
-                () = done.notified() => {
-                    let view = self.status(id)?;
-                    let output = view.output.ok_or(ShellError::Internal)?;
+                res = done_rx.wait_for(Option::is_some) => {
+                    let output = res
+                        .map_err(|_| ShellError::Internal)?
+                        .clone()
+                        .ok_or(ShellError::Internal)?;
                     return Ok(ShellToolResult {
-                        output: render_with_job(id, &output, view.pid)?,
+                        output: render_with_job(id, &output, pid)?,
                     });
                 }
-                () = detach_notify.notified() => {
-                    let view = self.status(id)?;
+                res = detach_rx.wait_for(|detached| *detached) => {
+                    let _ = res.map_err(|_| ShellError::Internal)?;
+                    let view = self.snapshot_or_done(id, pid, &observer)?;
                     return Ok(ShellToolResult {
                         output: render_detached_view(id, &view)?,
                     });
                 }
-                () = context.detached() => {
-                    return self.finish_hot_detach(id);
+                () = context.detached(), if self.config.background_enabled => {
+                    return self.finish_hot_detach(id, pid, &observer);
                 }
-                () = context.cancelled() => {
-                    // Check under the lock so a concurrent detach always wins
-                    // over caller-turn cancellation and keeps the job alive.
-                    let mut table = self.lock_table()?;
-                    if let Some(entry) = table.entries.get_mut(&id) {
-                        match &entry.state {
-                            JobState::Running {
-                                attached: true,
-                                cancel,
-                                ..
-                            } => {
-                                cancel.cancel();
-                                drop(table);
-                            }
-                            JobState::Running { attached: false, .. } => {
-                                let view = entry.view();
-                                return Ok(ShellToolResult {
-                                    output: render_detached_view(id, &view)?,
-                                });
-                            }
-                            JobState::Finished { output, pid, .. } => {
-                                return Ok(ShellToolResult {
-                                    output: render_with_job(id, output, *pid)?,
-                                });
-                            }
-                        }
+                () = context.cancelled(), if !cancel_sent => {
+                    cancel_sent = true;
+                    if let Some(result) = self.cancel_if_attached(id)? {
+                        return Ok(result);
                     }
                 }
             }
         }
     }
 
-    fn finish_hot_detach(&self, id: JobId) -> Result<ShellToolResult, ShellError> {
-        match self.detach(id)? {
-            DetachOutcome::Detached { job } | DetachOutcome::AlreadyDetached { job } => {
+    fn cancel_if_attached(&self, id: JobId) -> Result<Option<ShellToolResult>, ShellError> {
+        // Check under the lock so a concurrent detach always wins
+        // over caller-turn cancellation and keeps the job alive.
+        let table = self.lock_table()?;
+        let entry = table.entries.get(&id).ok_or(ShellError::NotFound)?;
+        match &entry.state {
+            JobState::Running {
+                attached: true,
+                cancel,
+                ..
+            } => {
+                cancel.cancel();
+                Ok(None)
+            }
+            JobState::Running {
+                attached: false, ..
+            } => {
+                let view = entry.view();
+                Ok(Some(ShellToolResult {
+                    output: render_detached_view(id, &view)?,
+                }))
+            }
+            JobState::Finished { output, pid, .. } => Ok(Some(ShellToolResult {
+                output: render_with_job(id, output, *pid)?,
+            })),
+        }
+    }
+
+    fn snapshot_or_done(
+        &self,
+        id: JobId,
+        pid: Option<u32>,
+        done_rx: &watch::Receiver<Option<ShellOutput>>,
+    ) -> Result<JobView, ShellError> {
+        if let Ok(view) = self.status(None, id) {
+            return Ok(view);
+        }
+        let output = done_rx.borrow().clone().ok_or(ShellError::NotFound)?;
+        Ok(JobView::finished(id, true, pid, &output))
+    }
+
+    fn finish_hot_detach(
+        &self,
+        id: JobId,
+        pid: Option<u32>,
+        done_rx: &watch::Receiver<Option<ShellOutput>>,
+    ) -> Result<ShellToolResult, ShellError> {
+        match self.detach(None, id) {
+            Ok(DetachOutcome::Detached { job } | DetachOutcome::AlreadyDetached { job }) => {
                 Ok(ShellToolResult {
                     output: render_detached_view(id, &job)?,
                 })
             }
-            DetachOutcome::AlreadyFinished { job } => {
-                let output = job.output.ok_or(ShellError::Internal)?;
+            Ok(DetachOutcome::AlreadyFinished { job }) => {
+                let output = done_rx.borrow().clone().ok_or(ShellError::Internal)?;
                 Ok(ShellToolResult {
                     output: render_with_job(id, &output, job.pid)?,
                 })
             }
+            Err(ShellError::NotFound) => {
+                let output = done_rx.borrow().clone().ok_or(ShellError::NotFound)?;
+                Ok(ShellToolResult {
+                    output: render_with_job(id, &output, pid)?,
+                })
+            }
+            Err(err) => Err(err),
         }
     }
 
@@ -231,7 +270,13 @@ impl JobRegistry {
             message: Message::user(text),
         };
         if let Ok(mut subs) = self.subscribers.lock() {
-            subs.retain(|sender| sender.try_send(notification.clone()).is_ok());
+            // Keep subscribers on transient Full backpressure; only drop closed receivers.
+            subs.retain(|sender| {
+                !matches!(
+                    sender.try_send(notification.clone()),
+                    Err(mpsc::error::TrySendError::Closed(_))
+                )
+            });
         }
     }
 
@@ -244,7 +289,10 @@ impl ToolNotificationSource for JobRegistry {
     fn subscribe(&self) -> mpsc::Receiver<ToolNotification> {
         let (tx, rx) = mpsc::channel(DEFAULT_NOTIFICATION_CAPACITY);
         if let Ok(mut subs) = self.subscribers.lock() {
-            subs.push(tx);
+            subs.retain(|sender| !sender.is_closed());
+            if subs.len() < MAX_SUBSCRIBERS {
+                subs.push(tx);
+            }
         }
         rx
     }

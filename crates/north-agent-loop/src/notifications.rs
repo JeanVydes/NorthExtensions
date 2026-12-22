@@ -21,7 +21,7 @@ use uuid::Uuid;
 /// Upper bound on retained opaque `CorrelationId <-> ConversationId` correlations.
 const MAX_CORRELATIONS: usize = 4096;
 
-/// Bounded bidirectional map between opaque tool correlation IDs and
+/// Bounded LRU bidirectional map between opaque tool correlation IDs and
 /// canonical conversation IDs.
 pub(crate) struct CorrelationMap {
     by_correlation: HashMap<CorrelationId, ConversationId>,
@@ -39,11 +39,13 @@ impl CorrelationMap {
         }
     }
 
-    /// Returns the opaque `CorrelationId` assigned to `conversation`, allocating
-    /// and evicting the oldest entry if the bound is reached.
+    /// Returns the opaque `CorrelationId` assigned to `conversation`, refreshing
+    /// recency on hit and evicting the least recently used entry at capacity.
     pub(crate) fn correlation_for(&mut self, conversation: ConversationId) -> CorrelationId {
-        if let Some(existing) = self.by_conversation.get(&conversation) {
-            return *existing;
+        if let Some(&existing) = self.by_conversation.get(&conversation) {
+            self.order.retain(|item| *item != existing);
+            self.order.push_back(existing);
+            return existing;
         }
         while self.order.len() >= MAX_CORRELATIONS {
             let Some(oldest) = self.order.pop_front() else {
@@ -137,6 +139,18 @@ fn derive_uuid(domain: &str, provider: &ExtensionId, id: Uuid) -> Uuid {
     hasher.update(id.as_bytes());
     let digest = hasher.finalize();
     let mut bytes = [0_u8; 16];
-    bytes.copy_from_slice(digest.get(..16).unwrap_or(&[0_u8; 16]));
+    if let Some(head) = digest.get(..16) {
+        for (target, source) in bytes.iter_mut().zip(head) {
+            *target = *source;
+        }
+    }
+    // Stamp RFC 9562 UUIDv7 version and variant bits so OperationId/ItemId accept it.
+    for (index, byte) in bytes.iter_mut().enumerate() {
+        match index {
+            6 => *byte = (*byte & 0x0f) | 0x70,
+            8 => *byte = (*byte & 0x3f) | 0x80,
+            _ => {}
+        }
+    }
     Uuid::from_bytes(bytes)
 }

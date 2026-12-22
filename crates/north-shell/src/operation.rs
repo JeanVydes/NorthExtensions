@@ -1,5 +1,6 @@
 //! Generic RAEP operation (`north.shell.jobs` `0.1.0`) for inspecting,
-//! waiting on, hot-detaching, cancelling, and listing shell jobs.
+//! waiting on, hot-detaching, cancelling, and listing shell jobs owned by the
+//! single-principal daemon host.
 
 use crate::jobs::JobRegistry;
 use crate::types::{JobAction, JobResponse, ShellError};
@@ -48,10 +49,17 @@ impl OperationSource for ShellOperationSource {
 
     fn authorize(&self, check: &ScopeCheck) -> bool {
         check.operation.as_ref() == Some(&self.id)
-            && match (&check.scope, &check.resource) {
-                (Scope::Standard(StandardScope::Discover), ResourceRef::Server) => true,
-                (Scope::Extension(name), ResourceRef::Session(_)) => name == &self.id.name,
-                _ => false,
+            && matches!(
+                (&check.scope, &check.resource),
+                (
+                    Scope::Standard(StandardScope::Discover) | Scope::Extension(_),
+                    ResourceRef::Server
+                )
+            )
+            && match &check.scope {
+                Scope::Extension(name) => name == &self.id.name,
+                Scope::Standard(StandardScope::Discover) => true,
+                Scope::Standard(_) => false,
             }
     }
 }
@@ -82,7 +90,7 @@ impl OperationSpec for ShellOperation {
                 .into_root_schema_for::<JobResponse>()
                 .into(),
             scope: Scope::Extension(self.id.name.clone()),
-            resources: vec![ResourceKind::Session],
+            resources: vec![ResourceKind::Server],
             requires: CapabilitySet::new(),
             side_effect: SideEffect::Mutating,
             mode: InvocationMode::Immediate,
@@ -99,7 +107,7 @@ impl SupervisedWork for ShellOperation {
         input: JobAction,
     ) -> RuntimeFuture<'_, InvocationOutcome<JobResponse>> {
         Box::pin(async move {
-            if !matches!(invocation.resource(), ResourceRef::Session(_)) {
+            if !matches!(invocation.resource(), ResourceRef::Server) {
                 return Err(RuntimeError::NotFound);
             }
             let response = tokio::select! {
@@ -110,7 +118,7 @@ impl SupervisedWork for ShellOperation {
                         retryable: true,
                     });
                 }
-                res = self.registry.handle_action(input) => res.map_err(|err| map_error(&err))?,
+                res = self.registry.handle_action(None, input) => res.map_err(|err| map_error(&err))?,
             };
             Ok(InvocationOutcome::Returned(response))
         })

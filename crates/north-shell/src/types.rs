@@ -7,7 +7,7 @@
     reason = "Schemars generates the wire schema for typed boundary DTOs"
 )]
 
-use norte_tools::{ShellOutput, ShellSnapshot};
+use norte_tools::ShellCode;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -16,9 +16,11 @@ use thiserror::Error;
 use uuid::Uuid;
 
 /// Stable unique identity of one supervised shell job (foreground or background).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(transparent)]
-pub struct JobId(Uuid);
+pub struct JobId(#[schemars(with = "String")] Uuid);
 
 impl JobId {
     /// Allocates a fresh time-ordered job identifier.
@@ -39,10 +41,8 @@ impl fmt::Display for JobId {
         self.0.fmt(f)
     }
 }
-
 impl FromStr for JobId {
     type Err = ShellError;
-
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         Uuid::parse_str(value)
             .map(Self)
@@ -56,7 +56,7 @@ pub enum ShellError {
     /// Invalid job identifier syntax.
     #[error("invalid job id")]
     InvalidJobId,
-    /// Unknown or evicted job identifier.
+    /// Unknown, inaccessible, or evicted job identifier.
     #[error("job not found")]
     NotFound,
     /// Concurrent process limit reached before spawning.
@@ -88,11 +88,11 @@ pub enum JobPhase {
     Finished,
 }
 
-/// Snapshot view of one shell job exposed to tools and RAEP.
+/// Lightweight metadata view returned by `JobAction::List`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct JobView {
+pub struct JobSummary {
     /// Stable job identity.
-    pub job_id: String,
+    pub job_id: JobId,
     /// Current lifecycle phase.
     pub phase: JobPhase,
     /// Operating-system PID while available.
@@ -100,69 +100,56 @@ pub struct JobView {
     pub pid: Option<u32>,
     /// Whether this job ever transitioned to detached mode.
     pub detached: bool,
+    /// Terminal shell status code once finished.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<String>")]
+    pub code: Option<ShellCode>,
+    /// Process exit code once finished, when exited normally.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
     /// Elapsed milliseconds since process start.
     pub duration_ms: u64,
     /// Total output bytes observed across both streams.
     pub bytes_read: usize,
     /// Whether any output was truncated.
     pub truncated: bool,
+}
+
+/// Canonical single-job view exposed by `shell`, `manage_jobs`, and `north.shell.jobs`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct JobView {
+    /// Stable job identity.
+    pub job_id: JobId,
+    /// Current lifecycle phase.
+    pub phase: JobPhase,
+    /// Operating-system PID while available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
+    /// Whether this job ever transitioned to detached mode.
+    pub detached: bool,
+    /// Terminal shell status code (or `detached` while still running).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<String>")]
+    pub code: Option<ShellCode>,
+    /// Process exit code once finished, when exited normally.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    /// Terminating signal once finished, when killed by signal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signal: Option<i32>,
+    /// Elapsed milliseconds since process start.
+    pub duration_ms: u64,
+    /// Total output bytes observed across both streams.
+    pub bytes_read: usize,
+    /// Whether any output was truncated.
+    pub truncated: bool,
+    /// Optional human-readable diagnostic reason.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
     /// Bounded, redacted stdout snapshot or final stdout.
     pub stdout: String,
     /// Bounded, redacted stderr snapshot or final stderr.
     pub stderr: String,
-    /// Terminal shell outcome once `phase == Finished`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(skip)]
-    pub output: Option<ShellOutput>,
-}
-
-impl JobView {
-    /// Builds a running view from a live [`ShellSnapshot`].
-    pub(crate) fn running(
-        id: JobId,
-        attached: bool,
-        detached: bool,
-        pid: Option<u32>,
-        snap: ShellSnapshot,
-    ) -> Self {
-        Self {
-            job_id: id.to_string(),
-            phase: if attached {
-                JobPhase::RunningAttached
-            } else {
-                JobPhase::RunningDetached
-            },
-            pid,
-            detached,
-            duration_ms: snap.duration_ms,
-            bytes_read: snap.bytes_read,
-            truncated: snap.truncated,
-            stdout: snap.stdout,
-            stderr: snap.stderr,
-            output: None,
-        }
-    }
-
-    /// Builds a terminal view from a settled [`ShellOutput`].
-    pub(crate) fn finished(
-        id: JobId,
-        detached: bool,
-        pid: Option<u32>,
-        output: ShellOutput,
-    ) -> Self {
-        Self {
-            job_id: id.to_string(),
-            phase: JobPhase::Finished,
-            pid,
-            detached,
-            duration_ms: output.duration_ms,
-            bytes_read: output.bytes_read,
-            truncated: output.truncated,
-            stdout: output.stdout.clone(),
-            stderr: output.stderr.clone(),
-            output: Some(output),
-        }
-    }
 }
 
 /// Result of requesting a live detach on an existing shell job.
@@ -193,12 +180,12 @@ pub enum CancelOutcome {
     /// Cancellation signal sent to the job's own process token.
     Signalled {
         /// Job identifier.
-        job_id: String,
+        job_id: JobId,
     },
     /// Job had already finished.
     AlreadyFinished {
         /// Job identifier.
-        job_id: String,
+        job_id: JobId,
     },
 }
 
@@ -206,20 +193,20 @@ pub enum CancelOutcome {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum JobAction {
-    /// Returns metadata and current status for one job.
+    /// Returns full status and output for one job.
     Status {
         /// Target job ID.
-        job_id: String,
+        job_id: JobId,
     },
     /// Returns bounded redacted stdout/stderr captured for one job.
     Output {
         /// Target job ID.
-        job_id: String,
+        job_id: JobId,
     },
     /// Waits up to `timeout_ms` for one job to reach terminal state.
     Wait {
         /// Target job ID.
-        job_id: String,
+        job_id: JobId,
         /// Optional bounded wait duration in milliseconds.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         timeout_ms: Option<u64>,
@@ -228,14 +215,14 @@ pub enum JobAction {
     /// immediately while the process keeps running under `north-shell`.
     Detach {
         /// Target job ID.
-        job_id: String,
+        job_id: JobId,
     },
     /// Signals idempotent termination of one job's process group.
     Cancel {
         /// Target job ID.
-        job_id: String,
+        job_id: JobId,
     },
-    /// Lists active and retained jobs up to `limit`.
+    /// Lists lightweight metadata for active and retained jobs up to `limit`.
     List {
         /// Optional upper bound on returned entries.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -253,9 +240,9 @@ pub enum JobResponse {
     Detach(DetachOutcome),
     /// Outcome of a cancel request.
     Cancel(CancelOutcome),
-    /// Bounded list of active and retained jobs.
+    /// Bounded metadata list of active and retained jobs.
     List {
-        /// Active and retained job views in newest-first order.
-        jobs: Vec<JobView>,
+        /// Active and retained job summaries in newest-first order.
+        jobs: Vec<JobSummary>,
     },
 }

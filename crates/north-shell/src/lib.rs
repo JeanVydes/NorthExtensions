@@ -13,7 +13,8 @@ mod tools;
 mod types;
 
 pub use types::{
-    CancelOutcome, DetachOutcome, JobAction, JobId, JobPhase, JobResponse, JobView, ShellError,
+    CancelOutcome, DetachOutcome, JobAction, JobId, JobPhase, JobResponse, JobSummary, JobView,
+    ShellError,
 };
 
 use jobs::JobRegistry;
