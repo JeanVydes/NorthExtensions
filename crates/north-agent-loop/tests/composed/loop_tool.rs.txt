@@ -1,4 +1,5 @@
-//! Tool fixture that checks the committed assistant before recording an effect.
+//! Tool fixture that checks the committed assistant before recording an effect
+//! and supports deterministic cancel/steer timing markers for W04 and W05.
 use async_trait::async_trait;
 use north_conversations::{ConversationId, ConversationStore, ConversationsContract, PageLimit, ReadRequest, Wait};
 use north_extension_api::{Extension, ExtensionContext, ExtensionError};
@@ -6,6 +7,7 @@ use north_tools::{ToolContribution, ToolGroupId, ToolProvider, ToolProviderContr
 use norte_core::{AnyFunction, ToolContext, ToolOutput};
 use serde_json::Value;
 use std::collections::BTreeSet;
+use std::io::Write as _;
 use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::{Arc, OnceLock};
@@ -33,10 +35,24 @@ impl AnyFunction for Provider {
         }))
     }
     async fn execute(&self, context: &ToolContext, arguments: &Value) -> norte_core::Result<ToolOutput> {
+        let query = arguments.get("query").and_then(Value::as_str).unwrap_or("");
+        if query == "slow-cancel" {
+            let _ = std::fs::write(self.directory.join("w04_started.txt"), "started");
+            tokio::time::sleep(Duration::from_millis(450)).await;
+            return Ok(ToolOutput::text("completed-real-output"));
+        }
+        if query == "never-run" {
+            let _ = std::fs::write(self.directory.join("w04_never_run.txt"), "ran");
+            return Ok(ToolOutput::text("should-never-run"));
+        }
+        if query == "slow-steer" {
+            let _ = std::fs::write(self.directory.join("w05_started.txt"), "started");
+            tokio::time::sleep(Duration::from_millis(450)).await;
+            return Ok(ToolOutput::text("steer-tool-done"));
+        }
         let store = Arc::clone(&self.store);
         let directory = self.directory.clone();
-        let valid = arguments.get("query").and_then(Value::as_str) == Some("needle");
-        if !valid || context.cancellation().is_cancelled() {
+        if query != "needle" || context.cancellation().is_cancelled() {
             return Err(norte_core::Error::InvalidInput("invalid fixture call".into()));
         }
         tokio::task::spawn_blocking(move || -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -54,8 +70,6 @@ impl AnyFunction for Provider {
         Ok(ToolOutput::text("witness-result"))
     }
 }
-
-use std::io::Write as _;
 
 struct Installed {
     provider: Option<Arc<Provider>>,

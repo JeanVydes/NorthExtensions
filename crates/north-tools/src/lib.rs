@@ -16,6 +16,7 @@ pub mod provider;
 mod resolved;
 pub mod selection;
 
+pub use adapter::ToolAccess;
 pub use composition::{AvailableTool, ToolSnapshot};
 pub use contribution::ToolContribution;
 pub use discovery::DiscoveryLimits;

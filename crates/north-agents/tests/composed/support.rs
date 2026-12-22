@@ -16,7 +16,7 @@ use std::str::FromStr;
 pub(super) type R<T = ()> = Result<T, Box<dyn Error>>;
 
 /// North revision integrated for this stage (Stage C.1 corrective merge).
-pub(super) const NORTH_REV: &str = "5916a4512ba94182def2c7f8280469968de3e3e0";
+pub(super) const NORTH_REV: &str = "30cb3bc9245eb7af7dfab71dfd16ceb03edd3ef8";
 /// Fixture-only daemon bearer credential.
 pub(super) const TOKEN: &str = "north-fixture-only-control-secret-00001";
 
@@ -162,13 +162,6 @@ pub(super) fn prepare_repository(dir: &Path) -> R<(PathBuf, String)> {
     }
     package(
         &repo,
-        "fixtures/consumers/example-loop-consumer",
-        &fixtures::loop_consumer_manifest(),
-        fixtures::LOOP_CONSUMER_MANIFEST_TOML,
-        fixtures::LOOP_CONSUMER_SOURCE,
-    )?;
-    package(
-        &repo,
         "fixtures/consumers/example-standalone",
         &fixtures::standalone_manifest(),
         fixtures::STANDALONE_MANIFEST_TOML,
@@ -179,7 +172,7 @@ pub(super) fn prepare_repository(dir: &Path) -> R<(PathBuf, String)> {
     let text = read(&workspace)?;
     let updated = text.replace(
         "\"crates/north-tools\",",
-        "\"crates/north-tools\",\n    \"fixtures/consumers/example-agents-consumer-a\",\n    \"fixtures/consumers/example-agents-consumer-b\",\n    \"fixtures/consumers/example-tool-provider-a\",\n    \"fixtures/consumers/example-tool-provider-b\",\n    \"fixtures/consumers/example-loop-consumer\",\n    \"fixtures/consumers/example-standalone\",",
+        "\"crates/north-tools\",\n    \"fixtures/consumers/example-agents-consumer-a\",\n    \"fixtures/consumers/example-agents-consumer-b\",\n    \"fixtures/consumers/example-tool-provider-a\",\n    \"fixtures/consumers/example-tool-provider-b\",\n    \"fixtures/consumers/example-standalone\",",
     );
     if updated == text {
         return Err("workspace members were not updated".into());
@@ -187,26 +180,6 @@ pub(super) fn prepare_repository(dir: &Path) -> R<(PathBuf, String)> {
     write(&workspace, &updated)?;
     git(&repo, &["add", "-A"])?;
     git(&repo, &["commit", "--quiet", "-m", "agent fixtures"])?;
-    let rev = git(&repo, &["rev-parse", "HEAD"])?;
-    Ok((repo, rev))
-}
-
-/// Builds a fixture with an independently witnessed tool effect.
-pub(super) fn prepare_loop_repository(dir: &Path) -> R<(PathBuf, String)> {
-    let (repo, _) = prepare_repository(dir)?;
-    let root = repo.join("fixtures/consumers/example-tool-provider-a");
-    let manifest = fixtures::provider_manifest("example-tool-provider-a")
-        + "north-conversations = { path = \"../../../crates/north-conversations\" }\ntokio = { workspace = true }\n";
-    write(&root.join("Cargo.toml"), &manifest)?;
-    let extension = fixtures::PROVIDER_A_MANIFEST_TOML.to_owned()
-        + "\n[requires.\"north.conversations.store\"]\nversion = \"0.2.0\"\ncardinality = \"exactly-one\"\n";
-    write(&root.join("extension.toml"), &extension)?;
-    write(&root.join("src/lib.rs"), include_str!("loop_tool.rs.txt"))?;
-    git(&repo, &["add", "-A"])?;
-    git(
-        &repo,
-        &["commit", "--quiet", "-m", "witness committed tool calls"],
-    )?;
     let rev = git(&repo, &["rev-parse", "HEAD"])?;
     Ok((repo, rev))
 }
@@ -224,11 +197,6 @@ fn options() -> R<SyncOptions> {
         .reserved_services
         .insert(north_extension_host::HostServiceDeclaration::new::<
             north_inference_api::InferenceContract,
-        >()?);
-    options
-        .reserved_services
-        .insert(north_extension_host::HostServiceDeclaration::new::<
-            north_operation_api::OperationContract,
         >()?);
     Ok(options)
 }

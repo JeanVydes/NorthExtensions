@@ -15,6 +15,9 @@ pub enum Fault {
     None,
     Assistant,
     ToolResult,
+    SteerUser,
+    Admission,
+    Release,
 }
 
 /// Holds a committed tool result before the append returns to the loop.
@@ -97,6 +100,11 @@ impl ConversationStore for Intercept {
         self.inner.read(r, w)
     }
     fn resolve(&self, r: MessageRef, w: &Wait) -> Result<Option<MessageEntry>, StoreError> {
+        if self.fault == Fault::Admission
+            && let Some(barrier) = &self.committed
+        {
+            barrier.hold()?;
+        }
         self.inner.resolve(r, w)
     }
     fn acquire_writer(
@@ -110,7 +118,13 @@ impl ConversationStore for Intercept {
         self.inner.acquire_writer(id, w)
     }
     fn release_writer(&self, writer: Self::Writer) -> Result<(), StoreError> {
-        self.inner.release_writer(writer)
+        self.inner.release_writer(writer)?;
+        if self.fault == Fault::Release
+            && let Some(barrier) = &self.committed
+        {
+            barrier.hold()?;
+        }
+        Ok(())
     }
     fn append(
         &self,
@@ -121,6 +135,12 @@ impl ConversationStore for Intercept {
         let role = r.messages.first().map(|m| m.message.role);
         let operation = r.operation_id;
         if self.fault == Fault::Assistant && role == Some(Role::Assistant) {
+            return Err(StoreError::TimedOut);
+        }
+        if self.fault == Fault::SteerUser
+            && role == Some(Role::User)
+            && r.messages.first().is_some_and(|m| m.message.text() == "s1")
+        {
             return Err(StoreError::TimedOut);
         }
         let result = self.inner.append(writer, r, w);

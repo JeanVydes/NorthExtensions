@@ -23,13 +23,20 @@ pub(super) struct CapturedFunction {
     access: ToolAccess,
 }
 
+/// Live access to one original tool under its captured provider.
 #[derive(Clone)]
-pub(super) struct ToolAccess {
+pub struct ToolAccess {
     pub(super) provider: Arc<dyn ToolProvider>,
     pub(super) name: ToolName,
 }
 
 impl ToolAccess {
+    /// Rechecks both execution and disclosure grants for live progress.
+    #[must_use]
+    pub fn permits_progress(&self) -> bool {
+        self.permitted() && self.provider.permits_disclosure(&self.name)
+    }
+
     pub(super) fn permitted(&self) -> bool {
         self.provider.permits(&self.name)
     }

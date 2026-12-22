@@ -1,10 +1,22 @@
-//! The loop service: injected capabilities, bounded admission and shutdown.
+//! The loop service: injected capabilities, owned task supervision, and
+//! coordinator wiring.
 
+mod api;
+mod historical;
+
+use crate::LoopError;
+use crate::coordinator::{Coordinator, Dispatch, InputFingerprint};
 use crate::execution;
-use crate::limits::LoopLimits;
-use crate::{AgentLoop, LoopError, RunOutcome, RunRequest};
-use north_agents::AgentRegistry;
-use north_conversations::{ConversationStore, ConversationWriter};
+use crate::identity::{InputId, LoopExecutionId};
+use crate::limits::{AuthorityPolicy, LoopLimits};
+use crate::outcome::ExecutionPhase;
+use crate::request::{DeliveryPolicy, RemovePendingOutcome, SubmitReceipt, WakePolicy};
+use crate::ring::ExecutionRecord;
+use norte_core::Message;
+use north_agents::{AgentId, AgentRegistry};
+use north_conversations::{
+    ConversationId, ConversationStore, ConversationWriter, ItemId, MessageProvenance, OperationId,
+};
 use north_extension_api::ProvidedServiceRef;
 use north_inference_api::{InferenceService, ModelCatalog};
 use north_tools::ToolProviderContract;
@@ -17,39 +29,31 @@ use tokio_util::task::TaskTracker;
 
 /// Singletons injected once at initialization.
 pub(crate) struct Services {
-    /// Agent registry.
     pub(crate) agents: Arc<dyn AgentRegistry>,
-    /// Conversation persistence.
     pub(crate) conversations: Arc<dyn ConversationStore<Writer = ConversationWriter>>,
-    /// Model catalog.
     pub(crate) models: Arc<dyn ModelCatalog>,
-    /// Supervised inference.
     pub(crate) inference: Arc<dyn InferenceService>,
-    /// Authorized tool providers.
     pub(crate) providers: Vec<ProvidedServiceRef<ToolProviderContract>>,
 }
 
-/// One installed agent loop.
-///
-/// The handle is a shared reference to one owned loop instance. Each run is a
-/// tracked Tokio task holding its own admission permit, so dropping the
-/// caller's future abandons the result but never the admitted work.
+/// One installed Agent Loop instance.
 pub(crate) struct LoopService {
     pub(crate) inner: Arc<Inner>,
 }
 
 /// Shared state of one loop instance.
-#[doc(hidden)]
 pub(crate) struct Inner {
     pub(crate) services: Services,
     pub(crate) limits: LoopLimits,
+    pub(crate) authority: AuthorityPolicy,
     permits: Arc<Semaphore>,
-    shutdown: CancellationToken,
-    admission: Mutex<()>,
+    lookups: Arc<Semaphore>,
+    pub(crate) shutdown: CancellationToken,
+    pub(crate) coordinator: Mutex<Coordinator>,
     tasks: TaskTracker,
 }
 
-/// Aborts its task when dropped, so no watcher outlives its run.
+/// Aborts its deadline watcher task when dropped.
 struct Watched(JoinHandle<()>);
 
 impl Drop for Watched {
@@ -58,33 +62,21 @@ impl Drop for Watched {
     }
 }
 
-/// Signals cancellation when the caller drops its result future.
-struct CancelOnDrop(CancellationToken);
-
-impl Drop for CancelOnDrop {
-    fn drop(&mut self) {
-        self.0.cancel();
-    }
-}
-
-/// Per-run view shared with the execution algorithm.
+/// Per-execution control context.
+///
+/// Separates ordinary execution cancellation (`cancellation`) from bounded
+/// settlement authority (`shutdown` + `settlement_timeout`).
 pub(crate) struct RunContext {
+    pub(crate) execution: LoopExecutionId,
     pub(crate) cancellation: CancellationToken,
     pub(crate) deadline: Instant,
     pub(crate) shutdown: CancellationToken,
+    pub(crate) record: Arc<ExecutionRecord>,
     _watcher: Watched,
 }
 
-impl Drop for RunContext {
-    fn drop(&mut self) {
-        // Dropping the caller future must not leave admitted work without a
-        // cancellation signal.
-        self.cancellation.cancel();
-    }
-}
-
 impl RunContext {
-    /// Classifies why the run token fired.
+    /// Classifies why ordinary execution stopped.
     pub(crate) fn stopped(&self) -> LoopError {
         if self.shutdown.is_cancelled() {
             LoopError::ShuttingDown
@@ -95,7 +87,7 @@ impl RunContext {
         }
     }
 
-    /// Fails when the run must stop now.
+    /// Returns `Err` when ordinary execution must stop now.
     pub(crate) fn check(&self) -> Result<(), LoopError> {
         if self.cancellation.is_cancelled() || Instant::now() >= self.deadline {
             Err(self.stopped())
@@ -104,7 +96,7 @@ impl RunContext {
         }
     }
 
-    /// Time left before the absolute deadline.
+    /// Time left before the absolute run deadline.
     pub(crate) fn remaining(&self) -> Duration {
         self.deadline.saturating_duration_since(Instant::now())
     }
@@ -112,117 +104,130 @@ impl RunContext {
 
 impl LoopService {
     /// Builds the service from injected capabilities.
-    pub(crate) fn new(services: Services, limits: LoopLimits) -> Self {
+    pub(crate) fn new(services: Services, limits: LoopLimits, authority: AuthorityPolicy) -> Self {
         Self {
             inner: Arc::new(Inner {
                 services,
+                lookups: Arc::new(Semaphore::new(limits.max_total_pending.get())),
                 permits: Arc::new(Semaphore::new(limits.max_concurrent_runs.get())),
                 shutdown: CancellationToken::new(),
-                admission: Mutex::new(()),
+                coordinator: Mutex::new(Coordinator::new()),
                 tasks: TaskTracker::new(),
                 limits,
+                authority,
             }),
         }
     }
 
-    /// Rejects new runs and waits for admitted ones to settle.
+    /// Rejects new work, cancels active executions, and awaits bounded
+    /// settlement and task drain.
     pub(crate) async fn shutdown(&self) {
         self.inner.shutdown().await;
-    }
-
-    /// Runs one admitted execution in this owned task.
-    async fn execute(
-        &self,
-        request: RunRequest,
-        context: RunContext,
-        permit: Arc<tokio::sync::OwnedSemaphorePermit>,
-    ) -> Result<RunOutcome, LoopError> {
-        let outcome = execution::run(self, &request, &context, &permit).await;
-        let outcome = match outcome {
-            Err(LoopError::Cancelled) => Err(context.stopped()),
-            other => other,
-        };
-        drop(context);
-        drop(permit);
-        outcome
     }
 }
 
 impl Inner {
-    /// Rejects new runs and waits for admitted ones to settle.
-    async fn shutdown(&self) {
+    /// Shuts down the loop cleanly and awaits all owned tasks.
+    pub(crate) async fn shutdown(&self) {
         {
-            let _admission = self
-                .admission
+            let mut coord = self
+                .coordinator
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            coord.begin_shutdown();
             self.shutdown.cancel();
             self.tasks.close();
         }
         self.tasks.wait().await;
     }
 
-    fn admit(&self, cancellation: &CancellationToken) -> Result<RunContext, LoopError> {
-        if self.shutdown.is_cancelled() {
-            return Err(LoopError::ShuttingDown);
+    pub(crate) fn remove_pending_owned(
+        &self,
+        conversation: ConversationId,
+        input: InputId,
+        owner: &MessageProvenance,
+    ) -> Result<RemovePendingOutcome, LoopError> {
+        let mut coord = self
+            .coordinator
+            .lock()
+            .map_err(|_| LoopError::OutcomeUnknown)?;
+        Ok(coord.remove_pending(conversation, input, owner))
+    }
+
+    pub(crate) fn spawn_dispatch(self: &Arc<Self>, dispatch: Dispatch) {
+        let inner = Arc::clone(self);
+        self.tasks.spawn(async move {
+            inner.drive_dispatch(dispatch).await;
+        });
+    }
+
+    async fn drive_dispatch(self: &Arc<Self>, mut dispatch: Dispatch) {
+        loop {
+            let conversation = dispatch.input.conversation;
+            let exec_id = dispatch.id;
+            let permit = dispatch.permit;
+            let context = match self.build_context(exec_id, dispatch.cancel, dispatch.record) {
+                Ok(ctx) => ctx,
+                Err(error) => {
+                    let next = {
+                        let mut coord = self
+                            .coordinator
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        coord.finalize_and_handoff(
+                            conversation,
+                            exec_id,
+                            Err(error),
+                            permit,
+                            &self.shutdown,
+                            &self.limits,
+                        )
+                    };
+                    match next {
+                        Some(next_dispatch) => {
+                            dispatch = next_dispatch;
+                            continue;
+                        }
+                        None => return,
+                    }
+                }
+            };
+            context.record.set_phase(ExecutionPhase::Admitted);
+            let service = LoopService {
+                inner: Arc::clone(self),
+            };
+            let next = execution::run_owned(&service, dispatch.input, &context, permit).await;
+            drop(context);
+            match next {
+                Some(next_dispatch) => dispatch = next_dispatch,
+                None => return,
+            }
         }
-        if cancellation.is_cancelled() {
-            return Err(LoopError::Cancelled);
-        }
+    }
+
+    fn build_context(
+        &self,
+        execution: LoopExecutionId,
+        cancellation: CancellationToken,
+        record: Arc<ExecutionRecord>,
+    ) -> Result<RunContext, LoopError> {
         let deadline = Instant::now()
             .checked_add(self.limits.timeout)
             .ok_or(LoopError::InvalidInput)?;
-        let token = self.shutdown.child_token();
-        let watcher = {
-            let token = token.clone();
-            let caller = cancellation.clone();
-            let shutdown = self.shutdown.clone();
-            self.tasks.spawn(async move {
-                tokio::select! {
-                    () = caller.cancelled() => token.cancel(),
-                    () = shutdown.cancelled() => token.cancel(),
-                    () = tokio::time::sleep_until(deadline.into()) => token.cancel(),
-                }
-            })
-        };
+        let token = cancellation.clone();
+        let watcher = self.tasks.spawn(async move {
+            tokio::select! {
+                () = token.cancelled() => {}
+                () = tokio::time::sleep_until(deadline.into()) => token.cancel(),
+            }
+        });
         Ok(RunContext {
-            cancellation: token,
+            execution,
+            cancellation,
             deadline,
             shutdown: self.shutdown.clone(),
+            record,
             _watcher: Watched(watcher),
         })
-    }
-}
-
-#[async_trait::async_trait]
-impl AgentLoop for LoopService {
-    async fn run(
-        &self,
-        request: RunRequest,
-        cancellation: CancellationToken,
-    ) -> Result<RunOutcome, LoopError> {
-        request.validate()?;
-        let caller = cancellation.child_token();
-        let _guard = CancelOnDrop(caller.clone());
-        let task = {
-            let _admission = self
-                .inner
-                .admission
-                .lock()
-                .map_err(|_| LoopError::OutcomeUnknown)?;
-            let context = self.inner.admit(&caller)?;
-            let permit = Arc::new(
-                Arc::clone(&self.inner.permits)
-                    .try_acquire_owned()
-                    .map_err(|_| LoopError::Capacity)?,
-            );
-            let inner = Arc::clone(&self.inner);
-            self.inner.tasks.spawn(async move {
-                LoopService { inner }
-                    .execute(request, context, permit)
-                    .await
-            })
-        };
-        task.await.map_err(|_| LoopError::OutcomeUnknown)?
     }
 }

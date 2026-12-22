@@ -164,7 +164,7 @@ fn verify_responses(witness: &loop_setup::Witness) -> R {
             .messages
             .last()
             .filter(|m| m.role == "tool")
-            .and_then(|m| m.content.clone())
+            .and_then(|m| m.text().map(str::to_owned))
     };
     assert!(tool_text(read).is_some_and(|text| text.contains("phase alpha")));
     let output: norte_tools::SearchOutput =

@@ -8,7 +8,8 @@ use super::RunState;
 use super::history::{commit_message_with, loop_provenance};
 use crate::LoopError;
 use crate::persistence::Storage;
-use norte_core::{CallId, Part, ToolResultPart};
+use crate::service::{LoopService, RunContext};
+use norte_core::{CallId, Message, Part, ToolResultPart};
 use north_conversations::{MessageEvidence, ToolDisclosure, ToolDisclosures, Wait};
 use std::collections::BTreeSet;
 
@@ -16,16 +17,42 @@ use std::collections::BTreeSet;
 pub(super) const INTERRUPTED: &str =
     "The tool execution was interrupted. Its outcome is unknown and it was not retried.";
 
+/// Collects all unique `CallId`s seen in `messages` while validating causal
+/// call/result invariants.
+pub(super) fn collect_seen(messages: &[Message]) -> Result<BTreeSet<CallId>, LoopError> {
+    let mut calls = BTreeSet::new();
+    let mut results = BTreeSet::new();
+    for message in messages {
+        for part in &message.parts {
+            match part {
+                Part::ToolCall(call) => {
+                    if !calls.insert(call.call_id) {
+                        return Err(LoopError::InvalidHistory);
+                    }
+                }
+                Part::ToolResult(result)
+                    if !calls.contains(&result.call_id) || !results.insert(result.call_id) =>
+                {
+                    return Err(LoopError::InvalidHistory);
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(calls)
+}
+
 /// Repairs outstanding calls and returns all identities reserved by this history.
 ///
 /// The operation is idempotent: committed results are never duplicated and a
 /// second pass finds nothing to repair.
 pub(super) async fn repair(
+    service: &LoopService,
     storage: &Storage,
     state: &mut RunState,
     wait: &Wait,
+    context: &RunContext,
 ) -> Result<BTreeSet<CallId>, LoopError> {
-    // Causal scan: a result must follow its unique call and appear once.
     let mut order: Vec<CallId> = Vec::new();
     let mut calls: BTreeSet<CallId> = BTreeSet::new();
     let mut results: BTreeSet<CallId> = BTreeSet::new();
@@ -68,12 +95,15 @@ pub(super) async fn repair(
             .map_err(|_| LoopError::InvalidHistory)?,
     };
     commit_message_with(
+        service,
         storage,
         state,
-        norte_core::Message::tool(repairs),
+        Message::tool(repairs),
         loop_provenance()?,
         evidence,
         wait,
+        context,
+        false,
     )
     .await?;
     Ok(calls)

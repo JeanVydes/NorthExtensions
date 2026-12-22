@@ -7,7 +7,7 @@
 use north_conversations::{ConversationStore, ConversationWriter, ConversationsContract};
 use north_extension_api::{
     CompositionAccess, CompositionError, Extension, ExtensionContext, ExtensionDirectory,
-    ResolveMode, ResolvedService, ServiceId, ServiceOrigin,
+    ResolveMode, ResolvedService, ScopedServiceFactory, ServiceId, ServiceOrigin,
 };
 use std::any::{Any, TypeId};
 use std::collections::BTreeMap;
@@ -38,6 +38,17 @@ impl CompositionAccess for Bridge {
             .or_default()
             .push(value);
         Ok(())
+    }
+
+    fn publish_scoped(
+        &mut self,
+        service: &ServiceId,
+        _contract_type: TypeId,
+        _service_type: TypeId,
+        _version: &str,
+        _factory: ScopedServiceFactory,
+    ) -> Result<(), CompositionError> {
+        Err(CompositionError::MissingService(service.clone()))
     }
 
     fn resolve(

@@ -39,9 +39,13 @@ pub(super) fn consumer_manifest() -> R<ExtensionManifest> {
     requires.insert(
         ServiceId::new("north.agent-loop.execute")?,
         RequiredService::new(
-            semver::VersionReq::parse("=0.1.0")?,
+            semver::VersionReq::parse("=0.2.0")?,
             Cardinality::ExactlyOne,
         ),
+    );
+    requires.insert(
+        ServiceId::new("north.agent-loop.external-input")?,
+        RequiredService::new(semver::VersionReq::parse("=0.1.0")?, Cardinality::ZeroOrOne),
     );
     requires.insert(
         ServiceId::new("north.conversations.store")?,

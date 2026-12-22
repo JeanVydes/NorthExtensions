@@ -208,9 +208,18 @@ impl AnyFunction for Echo {
             return Ok(ToolOutput::text("cancelled"));
         }
         if self.gate {
+            let progress = |text: &str| {
+                context.emit(norte_core::ToolProgress {
+                    stream: norte_core::ToolStream::Stdout,
+                    bytes: text.as_bytes().to_vec(),
+                    last: false,
+                });
+            };
+            progress("before revoke");
             super::gate::Gate::execute(&self.directory, context.cancellation().clone())
                 .await
                 .map_err(|_| norte_core::Error::InvalidInput("worker failed".to_owned()))?;
+            progress("after revoke");
         }
         if self.delay_ms > 0 {
             let duration = std::time::Duration::from_millis(self.delay_ms);

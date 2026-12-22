@@ -2,7 +2,7 @@
 use super::support::R;
 use super::{
     daemon,
-    loop_client::{attach, connect, invoke},
+    loop_client::{active, attach, connect, invoke, observe},
     loop_setup::{Witness, prepare},
 };
 use north_conversations::{
@@ -99,12 +99,16 @@ fn verify_first(witness: &Witness, conversations: &Path, tool: &Path, conversati
         second
             .messages
             .iter()
-            .any(|m| m.role == "tool" && m.content.as_deref() == Some("witness-result"))
+            .any(|m| m.role == "tool" && m.text() == Some("witness-result"))
     );
     Ok(())
 }
 
 #[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "sequential real-daemon witness shares one compiled northd binary across W01-W12"
+)]
 async fn composed_loop_executes_through_raep_and_reopens_after_process_restart() -> R {
     let (_temp, _dir, witness, instance, executable, config_path) = prepare()?;
     let mut process = daemon::spawn(&executable, &config_path)?;
@@ -113,6 +117,9 @@ async fn composed_loop_executes_through_raep_and_reopens_after_process_restart()
         "example.loop-consumer",
     )?);
     let conversation = std::fs::read_to_string(consumer.join("conversation.txt"))?;
+    let conversation_b = std::fs::read_to_string(consumer.join("conversation_b.txt"))?;
+    let conversation_ext = std::fs::read_to_string(consumer.join("conversation_ext.txt"))?;
+    let conversation_rec = std::fs::read_to_string(consumer.join("conversation_rec.txt"))?;
     let tool = instance.extension_dir(&north_extension_api::ExtensionId::new(
         "example.tool-provider-a",
     )?);
@@ -126,6 +133,17 @@ async fn composed_loop_executes_through_raep_and_reopens_after_process_restart()
     assert_eq!(outcome.termination, "completed");
     assert_eq!(outcome.inferences, 2);
     assert_eq!(outcome.tool_calls, 1);
+    let page = observe(&mut client, &binding, &outcome.execution).await?;
+    assert_eq!(page.phase, "terminal");
+    assert!(page.events.iter().any(|e| e.event == "inference-started"));
+    assert!(page.events.iter().any(|e| e.event == "tool-settled"));
+    assert!(page.events.iter().any(|e| e.event == "terminal"));
+    assert!(
+        active(&mut client, &binding, &conversation)
+            .await?
+            .execution
+            .is_none()
+    );
     verify_first(&witness, &conversations, &tool, &conversation)?;
     let mut second_client = connect(address).await?;
     let other = attach(&mut second_client).await?;
@@ -138,6 +156,15 @@ async fn composed_loop_executes_through_raep_and_reopens_after_process_restart()
     );
     second_client.shutdown().await?;
     client.shutdown().await?;
+    super::witness_suite::run_primary_witnesses(
+        address,
+        &conversations,
+        &tool,
+        &conversation,
+        &conversation_b,
+        &conversation_rec,
+    )
+    .await?;
     assert!(process.terminate()?.success());
     let mut restarted = daemon::spawn(&executable, &config_path)?;
     let mut client = connect(restarted.ready_address()?).await?;
@@ -150,14 +177,23 @@ async fn composed_loop_executes_through_raep_and_reopens_after_process_restart()
     );
     client.shutdown().await?;
     assert!(restarted.terminate()?.success());
-    assert_eq!(history(&conversations, &conversation)?.len(), 8);
+    super::witness_suite_ext::run_secondary_witnesses(
+        &executable,
+        &config_path,
+        &instance,
+        &conversations,
+        &consumer,
+        &conversation,
+        &conversation_b,
+        &conversation_ext,
+    )
+    .await?;
     let requests = witness.requests()?;
-    assert_eq!(requests.len(), 4);
+    assert!(requests.len() >= 10);
     assert!(
-        requests[3]
-            .messages
+        requests
             .iter()
-            .any(|m| m.content.as_deref() == Some("answer-2"))
+            .any(|r| r.messages.iter().any(|m| m.text() == Some("answer-2")))
     );
     assert_eq!(
         std::fs::read_to_string(tool.join("effect.txt"))?,

@@ -1,0 +1,186 @@
+//! Fixture consumer exercising fail-closed AgentLoopContract authority,
+//! conversation creation, orphaned-call seeding (W09), and consumer-scoped
+//! ExternalInputContract delivery (W06 / C7-R11).
+
+use async_trait::async_trait;
+use north_agent_loop::{
+    AgentLoopContract, DeliveryPolicy, ExternalInputContract, ExternalInputRequest, InputId,
+    LoopError, SubmitRequest, WakePolicy,
+};
+use north_conversations::{
+    ConversationId, ConversationName, ConversationsContract, CreateConversation, ItemId,
+    MessageEvidence, MessageProvenance, NewMessage, OperationId, Wait,
+};
+use north_extension_api::{Extension, ExtensionContext, ExtensionError};
+use norte_core::{CallId, Message, Part, Role, ToolCallPart, ToolName};
+use std::str::FromStr;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio_util::sync::CancellationToken;
+
+struct LoopConsumer;
+
+fn create_conv(
+    store: &Arc<dyn north_conversations::ConversationStore<Writer = north_conversations::ConversationWriter>>,
+    id: ConversationId,
+    name: &str,
+    messages: Vec<NewMessage>,
+) -> Result<(), ExtensionError> {
+    store
+        .create(
+            CreateConversation {
+                id,
+                operation_id: OperationId::generate(),
+                name: ConversationName::new(name).map_err(|_| ExtensionError::message("name"))?,
+                messages,
+            },
+            &Wait::new(Duration::from_secs(5)),
+        )
+        .map(|_| ())
+        .map_err(|_| ExtensionError::message("conversation creation failed"))
+}
+
+#[async_trait]
+impl Extension for LoopConsumer {
+    async fn initialize(
+        &mut self,
+        context: &mut ExtensionContext<'_>,
+    ) -> Result<(), ExtensionError> {
+        let root = context.directory().root().to_path_buf();
+        let providers = context.require_all_with_origin::<north_tools::ToolProviderContract>()?;
+        let installed = providers.iter().any(|p| p.provider.as_str() == "north.filesystem");
+        std::fs::write(root.join("filesystem.txt"), if installed { "installed" } else { "absent" })
+            .map_err(|_| ExtensionError::message("provider marker write failed"))?;
+        let service = context.require::<AgentLoopContract>()?;
+        let external = context.optional::<ExternalInputContract>()?;
+        let conversations = context.require::<ConversationsContract>()?;
+
+        // Reuse existing conversations across restarts so W06/W07/W09 persist.
+        let conversation = match std::fs::read_to_string(root.join("conversation.txt")) {
+            Ok(text) => ConversationId::from_str(text.trim())
+                .map_err(|_| ExtensionError::message("stored conversation id invalid"))?,
+            Err(_) => {
+                let c1 = ConversationId::generate();
+                let c2 = ConversationId::generate();
+                let c_ext = ConversationId::generate();
+                let c_rec = ConversationId::generate();
+                let store = Arc::clone(&conversations);
+                let orphan_call = ToolCallPart {
+                    call_id: CallId::new(),
+                    name: ToolName::new("search").map_err(|_| ExtensionError::message("tool"))?,
+                    arguments: serde_json::json!({"query": "never-run"}),
+                    continuity: None,
+                };
+                let seeded = vec![
+                    NewMessage {
+                        id: ItemId::generate(),
+                        message: Message::user("before crash"),
+                        provenance: MessageProvenance::User,
+                        evidence: MessageEvidence::default(),
+                    },
+                    NewMessage {
+                        id: ItemId::generate(),
+                        message: Message::new(Role::Assistant, vec![Part::ToolCall(orphan_call)]),
+                        provenance: MessageProvenance::Model,
+                        evidence: MessageEvidence::default(),
+                    },
+                ];
+                tokio::task::spawn_blocking(move || -> Result<(), ExtensionError> {
+                    create_conv(&store, c1, "composed", Vec::new())?;
+                    create_conv(&store, c2, "composed-b", Vec::new())?;
+                    create_conv(&store, c_ext, "composed-ext", Vec::new())?;
+                    create_conv(&store, c_rec, "composed-rec", seeded)?;
+                    Ok(())
+                })
+                .await
+                .map_err(|_| ExtensionError::message("conversation task failed"))??;
+                std::fs::write(root.join("conversation.txt"), c1.to_string())
+                    .map_err(|_| ExtensionError::message("conv1 write failed"))?;
+                std::fs::write(root.join("conversation_b.txt"), c2.to_string())
+                    .map_err(|_| ExtensionError::message("conv2 write failed"))?;
+                std::fs::write(root.join("conversation_ext.txt"), c_ext.to_string())
+                    .map_err(|_| ExtensionError::message("conv_ext write failed"))?;
+                std::fs::write(root.join("conversation_rec.txt"), c_rec.to_string())
+                    .map_err(|_| ExtensionError::message("conv_rec write failed"))?;
+                c1
+            }
+        };
+
+        // C7-R11: without explicit `[authority].interactive_extensions`, calling
+        // AgentLoop::submit/run MUST fail with LoopError::Unauthorized.
+        let request = SubmitRequest {
+            conversation,
+            agent: None,
+            input: InputId::generate(),
+            operation: OperationId::generate(),
+            item: ItemId::generate(),
+            message: Message::user("composed"),
+            delivery: DeliveryPolicy::Submit,
+            wake: WakePolicy::WakeIfIdle,
+        };
+        let marker = match service.submit(request).await {
+            Err(LoopError::Unauthorized) => "loop=unauthorized\n",
+            Err(_) => "loop=other-err\n",
+            Ok(_) => "loop=unexpected\n",
+        };
+        std::fs::write(root.join("marker.txt"), marker)
+            .map_err(|_| ExtensionError::message("marker write failed"))?;
+
+        // W06 / C7-R11: when armed by `run_ext_check.txt`, prove ExternalInput
+        // fails on ungranted `conversation` and succeeds on granted `conversation_ext`.
+        if root.join("run_ext_check.txt").is_file() {
+            if let Some(ext) = external {
+                let c_ext = ConversationId::from_str(
+                    std::fs::read_to_string(root.join("conversation_ext.txt"))
+                        .map_err(|_| ExtensionError::message("conv_ext missing"))?
+                        .trim(),
+                )
+                .map_err(|_| ExtensionError::message("conv_ext invalid"))?;
+                let denied = matches!(
+                    ext.deliver(ExternalInputRequest {
+                        conversation,
+                        agent: None,
+                        input: InputId::generate(),
+                        operation: OperationId::generate(),
+                        item: ItemId::generate(),
+                        message: Message::user("denied external"),
+                        delivery: DeliveryPolicy::Submit,
+                        wake: WakePolicy::WakeIfIdle,
+                    })
+                    .await,
+                    Err(LoopError::Unauthorized)
+                );
+                let granted = ext
+                    .deliver(ExternalInputRequest {
+                        conversation: c_ext,
+                        agent: None,
+                        input: InputId::generate(),
+                        operation: OperationId::generate(),
+                        item: ItemId::generate(),
+                        message: Message::user("w06 external notification"),
+                        delivery: DeliveryPolicy::Submit,
+                        wake: WakePolicy::WakeIfIdle,
+                    })
+                    .await
+                    .is_ok();
+                std::fs::write(
+                    root.join("ext_result.txt"),
+                    format!("denied={denied}\ngranted={granted}\n"),
+                )
+                .map_err(|_| ExtensionError::message("ext result write failed"))?;
+            }
+        }
+        let _ = CancellationToken::new();
+        Ok(())
+    }
+
+    async fn shutdown(&mut self) -> Result<(), ExtensionError> {
+        Ok(())
+    }
+}
+
+/// Fixed conventional factory for this fixture package.
+#[must_use]
+pub fn extension() -> Box<dyn Extension> {
+    Box::new(LoopConsumer)
+}

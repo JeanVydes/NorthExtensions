@@ -60,7 +60,16 @@ It requires the following services:
 - `north.tools.provider` 1.0.0, zero or more.
 - `north.operations.contribute` 0.1.0, exactly one (host-provided).
 
-It provides `north.agent-loop.execute` 0.1.0.
+It provides:
+
+- `north.agent-loop.execute` `0.2.0` (`AgentLoopContract`, published via
+  `ExtensionContext::publish_scoped` with fail-closed operator authorization,
+  and also exposed as a principal-authenticated supervised RAEP operation of
+  the same name and version supporting text and multimodal native `parts`).
+- `north.agent-loop.external-input` `0.1.0` (`ExternalInputContract`, published
+  via `ExtensionContext::publish_scoped` so each consuming extension is bound
+  permanently to its host-authenticated `ExtensionId` and enforced against
+  per-conversation operator grants).
 
 The host inference grants are ordinary extension grants, for example:
 
@@ -84,6 +93,7 @@ max_inferences = 32
 max_tool_calls = 64
 timeout_ms = 300000
 writer_wait_ms = 30000
+settlement_timeout_ms = 10000
 
 [history]
 page_size = 64
@@ -100,6 +110,29 @@ max_continuity_bytes = 1048576
 max_output_bytes = 1048576
 max_total_output_bytes = 4194304
 max_output_parts = 128
+
+[queue]
+max_pending_per_conversation = 32
+max_total_pending = 512
+
+[observation]
+max_retained_executions = 256
+max_events_per_execution = 512
+max_bytes = 524288
+
+[retry]
+max_retries = 3
+base_delay_ms = 1000
+max_delay_ms = 30000
+
+[authority]
+# Fail-closed defaults: no extension may act on behalf of a human user or
+# deliver external inputs unless explicitly granted here.
+interactive_extensions = []
+# [[authority.external_inputs]]
+# extension = "example.notifier"
+# conversations = ["<conversation-id>"]
+# # or all_conversations = true
 ```
 
 Limits are validated at startup: zero is rejected where a positive value is
@@ -118,29 +151,54 @@ absence of the file uses defaults and needs no writable directory.
 Another extension requires the contract during initialization:
 
 ```rust
-use north_agent_loop::{AgentLoopContract, RunRequest};
+use north_agent_loop::{
+    AgentLoopContract, DeliveryPolicy, InputId, SubmitRequest, WakePolicy,
+};
 use north_conversations::{ConversationId, ItemId, OperationId};
 use norte_core::Message;
 
 let loop_service = context.require::<AgentLoopContract>()?;
-let outcome = loop_service
-    .run(
-        RunRequest {
-            conversation: ConversationId::from_str("...")?,
-            agent: None,
-            operation: OperationId::generate(),
-            item: ItemId::generate(),
-            message: Message::user("hello"),
-        },
-        cancellation,
-    )
+let receipt = loop_service
+    .submit(SubmitRequest {
+        conversation: ConversationId::from_str("...")?,
+        agent: None,
+        input: InputId::generate(),
+        operation: OperationId::generate(),
+        item: ItemId::generate(),
+        message: Message::user("hello"),
+        delivery: DeliveryPolicy::Submit,
+        wake: WakePolicy::WakeIfIdle,
+    })
     .await?;
 ```
+
+Independent extensions delivering background or external inputs (such as future
+Shell or multiagent extensions) require `ExternalInputContract` (`0.1.0`) and
+receive an `Arc<dyn ExternalInput>` bound by North to their authentic
+`ExtensionId`. Committed messages always stamp
+`MessageProvenance::Extension(authenticated_id)` while preserving native
+`Role::User`; callers cannot forge human, model, or another extension's
+provenance.
 
 The caller creates the conversation through Conversations first. `operation`
 and `item` are caller-owned stable identities for the initial user-message
 commit: retrying the same submission reuses them, and a committed submission is
 never silently resumed into another inference or tool execution.
+
+All producers share the 64-part and 4 MiB decoded input limits. The encoded
+message, including metadata, must fit in 8 MiB. Pending messages together
+must fit in the configured history byte budget. Removal frees the reservation.
+Use `submit` for asynchronous queuing. A rejected `run` leaves no pending
+input. Abandoning a duplicate observer leaves the original owner in control.
+
+While the input fingerprint is retained, reconciliation checks the complete
+request, including agent and delivery policy. A committed input still running
+returns `duplicate-active`. A retained failure returns `duplicate-failed`
+with the original execution ID and termination. After eviction the loop
+resolves the stable item in the active segment and compares native content
+and provenance. A match returns `duplicate-historical` with a reference only.
+The store cannot recover an expired execution, agent or delivery policy.
+Callers must reuse the original operation and item identities.
 
 ## Agent selection
 
@@ -232,12 +290,30 @@ reconstruct deployment fingerprints, strip opaque tokens or edit historical
 messages. A host rejection of incompatible continuity is propagated as a
 typed failure.
 
-## Settled inference
+## Streaming inference and bounded observation
 
-`InferenceService::infer` returns the settled `Accumulated`; the loop is
-asynchronous but does not expose token-by-token streaming. Tool progress
-available through the native `ToolContext` remains the tool provider's
-concern. The loop does not fabricate streaming by splitting completed text.
+`InferenceService::infer_stream` provides supervised native `StreamEvent`
+deltas, host `ExecutionId` correlation, bounded backpressure with gap
+reporting, delivery-time revocation enforcement, and partial usage recovery on
+cancellation or stream failure. The loop forwards provisional deltas, tool
+progress chunks, phase transitions, and terminal outcomes into an event- and
+byte-bounded per-execution observation ring (`max_events_per_execution`,
+`max_bytes`). Opaque provider continuity tokens are never exposed in
+observations, and terminal outcomes or errors remain immutable across repeated
+reconciliation queries.
+
+On cancellation the loop waits for the admission receipt and settles the
+stream. Recoverable text, reasoning and media are committed with model
+provenance and interrupted status, excluding unverified continuity and
+unfinished tool calls. The execution retains attempt accounting and terminal
+status separately from the event ring. RAEP exposes typed event fields,
+part indices, call IDs, references and token counters. Opaque vendor data
+stays local. A live provider grant gates progress at emission and replay.
+A withheld record advances the cursor and sets the gap flag.
+
+Provider transport retries and scheduled loop retries consume one shared
+budget per inference step. A provider delay beyond the configured maximum
+or remaining deadline ends the attempt without an early retry.
 
 ## Authority model
 

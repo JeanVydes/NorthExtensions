@@ -1,8 +1,7 @@
 //! Caller abandonment and physical settlement.
 #![cfg(feature = "native")]
 mod support;
-
-use north_agent_loop::{AgentLoop, LoopError, RunRequest};
+use north_agent_loop::{AgentLoop, DeliveryPolicy, InputId, LoopError, SubmitRequest, WakePolicy};
 use north_conversations::{
     ConversationId, ConversationName, ConversationStore, CreateConversation, ItemId, OperationId,
     StoreError, Wait,
@@ -76,12 +75,15 @@ impl Setup {
         })
     }
 
-    fn request(&self) -> RunRequest {
-        RunRequest {
+    fn request(&self) -> SubmitRequest {
+        SubmitRequest {
             conversation: self.conversation,
             agent: None,
             operation: OperationId::generate(),
             item: ItemId::generate(),
+            input: InputId::generate(),
+            delivery: DeliveryPolicy::Submit,
+            wake: WakePolicy::WakeIfIdle,
             message: norte_core::Message::user("hello"),
         }
     }
@@ -197,11 +199,14 @@ async fn shutdown_drains_an_abandoned_run() -> R {
         loop {
             let result = service
                 .run(
-                    RunRequest {
+                    SubmitRequest {
                         conversation: request.conversation,
                         agent: request.agent.clone(),
                         operation: request.operation,
                         item: request.item,
+                        input: InputId::generate(),
+                        delivery: DeliveryPolicy::Submit,
+                        wake: WakePolicy::WakeIfIdle,
                         message: request.message.clone(),
                     },
                     CancellationToken::new(),
@@ -226,10 +231,42 @@ async fn shutdown_drains_an_abandoned_run() -> R {
 async fn revoked_tool_results_are_never_disclosed_or_reexecuted() -> R {
     let setup = Setup::new().await?;
     let caller = setup.start().await?;
+    let execution = setup
+        .service
+        .active_execution(setup.conversation)
+        .await?
+        .ok_or("missing execution")?;
+    let progress = || async {
+        let page = setup
+            .service
+            .observe(north_agent_loop::ObserveRequest {
+                execution,
+                after: None,
+                limit: 128,
+            })
+            .await?;
+        Ok::<_, LoopError>(
+            page.events
+                .into_iter()
+                .filter_map(|r| match r.event {
+                    north_agent_loop::ObservationEvent::ToolProgress { message, .. } => {
+                        Some(message)
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>(),
+        )
+    };
+    assert_eq!(progress().await?, ["before revoke"]);
     setup.gate.revoke();
+    assert_eq!(progress().await?, Vec::<String>::new());
     setup.gate.release()?;
     let result = tokio::time::timeout(Duration::from_secs(10), caller).await??;
     assert!(matches!(result, Err(LoopError::DisclosureDenied)));
+    assert_eq!(progress().await?, Vec::<String>::new());
+    setup.gate.restore();
+    assert_eq!(progress().await?, ["before revoke"]);
+    setup.gate.revoke();
     setup
         .service
         .run(setup.request(), CancellationToken::new())

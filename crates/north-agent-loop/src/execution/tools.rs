@@ -1,127 +1,289 @@
-//! Native tool batch validation and sequential execution.
+//! Sequential native tool execution with immediate bounded settlement on stop,
+//! revocation, budget exhaustion, or failure.
 //!
-//! One assistant batch executes in order. Each authorized result is committed
-//! before the next call starts, so a completed external effect is never left
-//! without its committed result when the process can still commit it.
+//! Ordinary cancellation prevents unstarted calls from running, but never
+//! discards the real output of a tool that physically finished while its
+//! disclosure remains authorized. Every tool-result commit uses the bounded
+//! settlement `Wait` detached from ordinary execution cancellation.
 
 use super::RunState;
 use super::history::{commit_message_with, loop_provenance};
+use super::settlement::{
+    TOOL_CANCELLED, TOOL_DISCLOSURE_DENIED, TOOL_NOT_EXECUTED_ABORTED, TOOL_NOT_EXECUTED_CANCELLED,
+    TOOL_NOT_EXECUTED_DEADLINE, TOOL_NOT_EXECUTED_LIMIT, settle_calls, settle_one, settlement_wait,
+};
 use super::tool_authority;
+use super::tool_progress::RingProgressSink;
 use crate::LoopError;
 use crate::disclosure;
+use crate::observe::{ObservationEvent, ToolSettlementKind};
+use crate::outcome::{ExecutionPhase, RunTermination};
 use crate::persistence::Storage;
 use crate::service::{LoopService, RunContext};
-use norte_core::{Message, ToolCallPart, ToolContext, ToolResultPart};
+use norte_core::{Message, ProgressSink, ToolCallPart, ToolContext, ToolResultPart};
 use north_agents::ResolvedAgent;
-use north_conversations::Wait;
-use std::collections::BTreeSet;
+use north_conversations::{MessageProvenance, Wait};
+use std::sync::Arc;
+
+pub(super) use super::tool_progress::calls;
 
 /// Fixed explanation for a call whose tool is not in the effective snapshot.
 pub(super) const UNAVAILABLE: &str = "The requested tool is unavailable for this execution.";
 
-/// Validates the batch shape and returns it in model order.
-pub(super) fn calls(
-    assistant: &Message,
-    seen: &mut BTreeSet<norte_core::CallId>,
-) -> Result<Vec<ToolCallPart>, LoopError> {
-    if assistant
-        .parts
-        .iter()
-        .any(|part| matches!(part, norte_core::Part::ToolResult(_)))
-    {
-        return Err(LoopError::InvalidModelResponse);
-    }
-    let mut calls = Vec::new();
-    for call in assistant.tool_calls() {
-        if !seen.insert(call.call_id) {
-            return Err(LoopError::DuplicateToolCall);
-        }
-        calls.push(call.clone());
-    }
-    Ok(calls)
+/// Outcome of executing one committed tool-call batch.
+pub(super) enum BatchOutcome {
+    /// Every call in the batch committed normally; continue the loop.
+    Continue,
+    /// Stop condition hit after settling every committed call in the batch.
+    Stopped(RunTermination),
 }
 
-/// Executes and commits one validated batch.
+/// Executes and commits one validated batch, guaranteeing that every committed
+/// tool call is settled before returning on stop, budget exhaustion,
+/// revocation, or tool failure.
+#[allow(
+    clippy::too_many_lines,
+    reason = "sequential batch orchestration keeps immediate settlement invariants in one place"
+)]
 pub(super) async fn execute(
     service: &LoopService,
     storage: &Storage,
     resolved: &ResolvedAgent,
     state: &mut RunState,
     calls: Vec<ToolCallPart>,
-    wait: &Wait,
+    _wait: &Wait,
     context: &RunContext,
-) -> Result<(), LoopError> {
+) -> Result<BatchOutcome, LoopError> {
+    context.record.set_phase(ExecutionPhase::ExecutingTools);
     let registry = resolved.tools().registry();
-    // The tool observes the run's own cancellation and absolute deadline.
+    let limits = &service.inner.limits;
+    let batch = u32::try_from(calls.len()).unwrap_or(u32::MAX);
+    if state.tool_calls.saturating_add(batch) > limits.max_tool_calls.get() {
+        settle_calls(
+            service,
+            storage,
+            state,
+            &calls,
+            TOOL_NOT_EXECUTED_LIMIT,
+            ToolSettlementKind::NotExecuted,
+            context,
+        )
+        .await?;
+        return Ok(BatchOutcome::Stopped(RunTermination::ToolCallLimit));
+    }
     let base = ToolContext::new().with_cancellation(context.cancellation.clone());
-    for call in calls {
-        context.check()?;
-        let mut provenance = None;
+
+    for (index, call) in calls.iter().enumerate() {
+        let remaining = calls.get(index..).unwrap_or(&[]);
+        if let Err(stopped_err) = context.check() {
+            let (reason, termination) = classify_stop(&stopped_err);
+            settle_calls(
+                service,
+                storage,
+                state,
+                remaining,
+                reason,
+                ToolSettlementKind::NotExecuted,
+                context,
+            )
+            .await?;
+            return finish_stop(&stopped_err, termination);
+        }
+        if state.tool_calls >= limits.max_tool_calls.get() {
+            settle_calls(
+                service,
+                storage,
+                state,
+                remaining,
+                TOOL_NOT_EXECUTED_LIMIT,
+                ToolSettlementKind::NotExecuted,
+                context,
+            )
+            .await?;
+            return Ok(BatchOutcome::Stopped(RunTermination::ToolCallLimit));
+        }
+
+        let after_this = calls.get(index.saturating_add(1)..).unwrap_or(&[]);
         let call_id = call.call_id;
-        let result = match resolved.tools().identity(&call.name) {
-            None => ToolResultPart::error(call.call_id, UNAVAILABLE),
-            Some(_) if !resolved.tools().is_authorized(&call.name) => {
-                ToolResultPart::error(call.call_id, UNAVAILABLE)
-            }
+        let mut provenance = None;
+        let mut stopped_during_call = false;
+        let (result, status_kind) = match resolved.tools().identity(&call.name) {
+            None => (
+                ToolResultPart::error(call_id, UNAVAILABLE),
+                ToolSettlementKind::Failed,
+            ),
+            Some(_) if !resolved.tools().is_authorized(&call.name) => (
+                ToolResultPart::error(call_id, UNAVAILABLE),
+                ToolSettlementKind::Failed,
+            ),
             Some(identity) => {
                 provenance = Some(identity.clone());
-                let tool_name = call.name;
-                let scoped = base.clone().with_call(call_id);
+                context.record.emit(ObservationEvent::ToolStarted {
+                    call_id,
+                    name: call.name.clone(),
+                });
+                let sink: Arc<dyn ProgressSink> = Arc::new(RingProgressSink {
+                    access: resolved.tools().access(&call.name),
+                    call_id,
+                    record: Arc::clone(&context.record),
+                });
+                let scoped = base.clone().with_call(call_id).with_progress(sink);
                 let mut executed =
-                    std::pin::pin!(registry.execute(&scoped, &tool_name, call.arguments));
-                // On stop, keep awaiting the same future instead of abandoning
-                // it: capacity and authority stay held until the executor
-                // settles. A cooperative executor observes the tool context
-                // cancellation; an uncooperative one bounds shutdown.
-                let mut stopped = false;
+                    std::pin::pin!(registry.execute(&scoped, &call.name, call.arguments.clone()));
                 let settled = loop {
                     tokio::select! {
                         biased;
-                        () = context.cancellation.cancelled(), if !stopped => stopped = true,
+                        () = context.cancellation.cancelled(), if !stopped_during_call => {
+                            stopped_during_call = true;
+                        }
                         result = executed.as_mut() => break result,
                     }
                 };
-                if stopped {
-                    // A cancelled run has no authority to disclose a late result.
-                    // The next run repairs the pending call without reexecution.
+                if !resolved.tools().is_authorized(&call.name) {
                     drop(settled);
-                    return Err(context.stopped());
-                }
-                context.check()?;
-                if !resolved.tools().is_authorized(&tool_name) {
+                    state.tool_calls = state.tool_calls.saturating_add(1);
+                    settle_one(
+                        service,
+                        storage,
+                        state,
+                        call_id,
+                        TOOL_DISCLOSURE_DENIED,
+                        ToolSettlementKind::DisclosureDenied,
+                        context,
+                    )
+                    .await?;
+                    settle_calls(
+                        service,
+                        storage,
+                        state,
+                        after_this,
+                        TOOL_NOT_EXECUTED_ABORTED,
+                        ToolSettlementKind::NotExecuted,
+                        context,
+                    )
+                    .await?;
                     return Err(LoopError::DisclosureDenied);
                 }
                 match settled {
-                    Ok(output) => disclosure::result(
-                        &service.inner.limits,
-                        &mut state.output_budget,
-                        call_id,
-                        output,
-                    )?,
-                    Err(error) => return Err(LoopError::ToolExecution(error)),
+                    Ok(output) => {
+                        match disclosure::result(limits, &mut state.output_budget, call_id, output)
+                        {
+                            Ok(part) => {
+                                let status = if part.is_error {
+                                    ToolSettlementKind::Failed
+                                } else {
+                                    ToolSettlementKind::Completed
+                                };
+                                (part, status)
+                            }
+                            Err(err) => {
+                                super::settlement::failed_call(
+                                    service, storage, state, call_id, after_this, context,
+                                )
+                                .await?;
+                                return Err(err);
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        if stopped_during_call || context.check().is_err() {
+                            let stopped_err = context.stopped();
+                            let (unstarted_reason, termination) = classify_stop(&stopped_err);
+                            state.tool_calls = state.tool_calls.saturating_add(1);
+                            settle_one(
+                                service,
+                                storage,
+                                state,
+                                call_id,
+                                TOOL_CANCELLED,
+                                ToolSettlementKind::Cancelled,
+                                context,
+                            )
+                            .await?;
+                            settle_calls(
+                                service,
+                                storage,
+                                state,
+                                after_this,
+                                unstarted_reason,
+                                ToolSettlementKind::NotExecuted,
+                                context,
+                            )
+                            .await?;
+                            return finish_stop(&stopped_err, termination);
+                        }
+                        super::settlement::failed_call(
+                            service, storage, state, call_id, after_this, context,
+                        )
+                        .await?;
+                        return Err(LoopError::ToolExecution(Arc::new(error)));
+                    }
                 }
             }
         };
+
         state.tool_calls = state
             .tool_calls
             .checked_add(1)
             .ok_or(LoopError::RequestLimit)?;
         let message_provenance = match &provenance {
-            Some(tool_id) => {
-                north_conversations::MessageProvenance::Extension(tool_id.extension.clone())
-            }
+            Some(tool_id) => MessageProvenance::Extension(tool_id.extension.clone()),
             None => loop_provenance()?,
         };
         let evidence = tool_authority::evidence(call_id, provenance)?;
+        let commit_wait = settlement_wait(service, context);
         commit_message_with(
+            service,
             storage,
             state,
             Message::tool(vec![result]),
             message_provenance,
             evidence,
-            wait,
+            &commit_wait,
+            context,
+            false,
         )
         .await?;
+        context.record.emit(ObservationEvent::ToolSettled {
+            call_id,
+            status: status_kind,
+        });
+
+        if stopped_during_call || context.check().is_err() {
+            let stopped_err = context.stopped();
+            let (unstarted_reason, termination) = classify_stop(&stopped_err);
+            settle_calls(
+                service,
+                storage,
+                state,
+                after_this,
+                unstarted_reason,
+                ToolSettlementKind::NotExecuted,
+                context,
+            )
+            .await?;
+            return finish_stop(&stopped_err, termination);
+        }
     }
-    Ok(())
+    Ok(BatchOutcome::Continue)
+}
+
+fn finish_stop(
+    stopped_err: &LoopError,
+    termination: RunTermination,
+) -> Result<BatchOutcome, LoopError> {
+    if matches!(stopped_err, LoopError::ShuttingDown) {
+        Err(LoopError::ShuttingDown)
+    } else {
+        Ok(BatchOutcome::Stopped(termination))
+    }
+}
+
+fn classify_stop(error: &LoopError) -> (&'static str, RunTermination) {
+    match error {
+        LoopError::DeadlineExceeded => {
+            (TOOL_NOT_EXECUTED_DEADLINE, RunTermination::DeadlineExceeded)
+        }
+        _ => (TOOL_NOT_EXECUTED_CANCELLED, RunTermination::Cancelled),
+    }
 }

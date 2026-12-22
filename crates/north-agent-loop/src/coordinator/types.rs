@@ -1,0 +1,197 @@
+//! Internal data types owned by the per-conversation coordinator.
+
+use crate::error::LoopError;
+use crate::identity::{InputId, LoopExecutionId};
+use crate::request::{DeliveryPolicy, WakePolicy};
+use crate::ring::ExecutionRecord;
+use norte_core::Message;
+use north_agents::AgentId;
+use north_conversations::{ConversationId, ItemId, MessageProvenance, MessageRef, OperationId};
+use sha2::{Digest, Sha256};
+use std::collections::VecDeque;
+use std::sync::Arc;
+use tokio::sync::OwnedSemaphorePermit;
+use tokio_util::sync::CancellationToken;
+
+/// Canonical SHA-256 semantic fingerprint of an admitted input request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct InputFingerprint([u8; 32]);
+
+impl InputFingerprint {
+    /// Computes a deterministic domain-separated digest over every semantic
+    /// field of an admitted input so duplicate `InputId` reconciliation rejects
+    /// conflicting content, provenance, agent, identity, or delivery/wake policy.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "hashes every semantic field of an admitted input in one canonical place"
+    )]
+    pub(crate) fn compute(
+        conversation: ConversationId,
+        agent: Option<&AgentId>,
+        operation: OperationId,
+        item: ItemId,
+        message: &Message,
+        provenance: &MessageProvenance,
+        delivery: DeliveryPolicy,
+        wake: WakePolicy,
+    ) -> Result<(Self, usize), LoopError> {
+        let mut hasher = Sha256::new();
+        hasher.update(b"north.agent-loop.input-fingerprint/v1\0");
+        feed(&mut hasher, conversation.to_string().as_bytes());
+        match agent {
+            Some(id) => {
+                hasher.update([1_u8]);
+                feed(&mut hasher, id.as_str().as_bytes());
+            }
+            None => hasher.update([0_u8]),
+        }
+        feed(&mut hasher, operation.to_string().as_bytes());
+        feed(&mut hasher, item.to_string().as_bytes());
+        match provenance {
+            MessageProvenance::User => hasher.update([1_u8]),
+            MessageProvenance::Model => hasher.update([2_u8]),
+            MessageProvenance::Extension(id) => {
+                hasher.update([3_u8]);
+                feed(&mut hasher, id.as_str().as_bytes());
+            }
+        }
+        hasher.update([match delivery {
+            DeliveryPolicy::Submit => 1_u8,
+            DeliveryPolicy::Steer => 2_u8,
+            DeliveryPolicy::Enqueue => 3_u8,
+            DeliveryPolicy::Interrupt => 4_u8,
+        }]);
+        hasher.update([match wake {
+            WakePolicy::None => 0_u8,
+            WakePolicy::WakeIfIdle => 1_u8,
+        }]);
+        let mut encoded = BoundedMessage(Vec::new());
+        serde_json::to_writer(&mut encoded, message).map_err(|_| LoopError::InvalidInput)?;
+        let encoded = encoded.0;
+        feed(&mut hasher, &encoded);
+        Ok((Self(hasher.finalize().into()), encoded.len()))
+    }
+}
+
+fn feed(hasher: &mut Sha256, bytes: &[u8]) {
+    let len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+    hasher.update(len.to_le_bytes());
+    hasher.update(bytes);
+}
+
+/// One validated input carried through admission, queuing, and commit.
+#[derive(Clone)]
+pub(crate) struct AdmittedInput {
+    pub(crate) bytes: usize,
+    pub(crate) conversation: ConversationId,
+    pub(crate) agent: Option<AgentId>,
+    pub(crate) input: InputId,
+    pub(crate) operation: OperationId,
+    pub(crate) item: ItemId,
+    pub(crate) message: Message,
+    pub(crate) provenance: MessageProvenance,
+    pub(crate) delivery: DeliveryPolicy,
+    pub(crate) wake: WakePolicy,
+    pub(crate) fingerprint: InputFingerprint,
+    pub(crate) in_flight: bool,
+    pub(crate) preallocated: Option<PreallocatedExecution>,
+}
+
+/// Pre-allocated execution slot for an `Interrupt` replacement so callers can
+/// immediately observe or await it while the prior execution settles.
+#[derive(Clone)]
+pub(crate) struct PreallocatedExecution {
+    pub(crate) id: LoopExecutionId,
+    pub(crate) cancel: CancellationToken,
+    pub(crate) record: Arc<ExecutionRecord>,
+}
+
+/// Ready-to-spawn execution owning a global permit and its execution record.
+pub(crate) struct Dispatch {
+    pub(crate) id: LoopExecutionId,
+    pub(crate) input: AdmittedInput,
+    pub(crate) cancel: CancellationToken,
+    pub(crate) record: Arc<ExecutionRecord>,
+    pub(crate) permit: Arc<OwnedSemaphorePermit>,
+}
+
+/// Result of checking for newly arrived steers at the linearized terminal
+/// boundary before releasing the conversation writer.
+pub(crate) enum SteerBoundary {
+    /// At least one steered input is pending; keep writer and commit/continue.
+    Continue,
+    /// No steers pending; slot is marked finishing so writer can release safely.
+    ReadyToRelease,
+}
+
+pub(super) struct ActiveSlot {
+    pub(super) id: LoopExecutionId,
+    pub(super) initial_input: InputId,
+    pub(super) cancel: CancellationToken,
+    pub(super) finishing: bool,
+}
+
+#[derive(Default)]
+pub(super) struct ConversationSlot {
+    pub(super) active: Option<ActiveSlot>,
+    pub(super) pending: VecDeque<AdmittedInput>,
+}
+
+pub(super) struct ExecutionEntry {
+    pub(super) cancel: CancellationToken,
+    pub(super) record: Arc<ExecutionRecord>,
+    pub(super) active: bool,
+}
+
+pub(super) enum InputState {
+    Pending {
+        owner: MessageProvenance,
+        fingerprint: InputFingerprint,
+    },
+    Active {
+        owner: MessageProvenance,
+        fingerprint: InputFingerprint,
+        execution: LoopExecutionId,
+    },
+    Committed {
+        owner: MessageProvenance,
+        fingerprint: InputFingerprint,
+        execution: LoopExecutionId,
+        reference: Option<MessageRef>,
+    },
+}
+
+impl InputState {
+    pub(super) fn owner(&self) -> &MessageProvenance {
+        match self {
+            Self::Pending { owner, .. }
+            | Self::Active { owner, .. }
+            | Self::Committed { owner, .. } => owner,
+        }
+    }
+
+    pub(super) fn fingerprint(&self) -> InputFingerprint {
+        match self {
+            Self::Pending { fingerprint, .. }
+            | Self::Active { fingerprint, .. }
+            | Self::Committed { fingerprint, .. } => *fingerprint,
+        }
+    }
+}
+
+// Bound escaped text, base64 expansion and metadata before hashing.
+struct BoundedMessage(Vec<u8>);
+impl std::io::Write for BoundedMessage {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if self.0.len().saturating_add(buf.len())
+            > crate::request::MAX_INPUT_BYTES.saturating_mul(2)
+        {
+            return Err(std::io::ErrorKind::InvalidData.into());
+        }
+        self.0.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}

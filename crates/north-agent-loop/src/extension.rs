@@ -1,7 +1,8 @@
 //! The native Agent Loop extension lifecycle.
 
 use crate::config::load;
-use crate::contract::AgentLoopContract;
+use crate::contract::{AgentLoopContract, ExternalInputContract};
+use crate::external::{ScopedAgentLoop, ScopedExternalInput};
 use crate::service::{LoopService, Services};
 use north_agents::AgentsContract;
 use north_conversations::ConversationsContract;
@@ -30,7 +31,7 @@ impl Extension for AgentLoopExtension {
         context: &mut ExtensionContext<'_>,
     ) -> Result<(), ExtensionError> {
         let directory = context.directory().root().to_path_buf();
-        let limits = tokio::task::spawn_blocking(move || load(&directory))
+        let config = tokio::task::spawn_blocking(move || load(&directory))
             .await
             .map_err(|_| ExtensionError::message("agent loop configuration task failed"))?
             .map_err(|error| {
@@ -44,14 +45,33 @@ impl Extension for AgentLoopExtension {
             inference: context.require::<InferenceContract>()?,
             providers: context.require_all_with_origin::<ToolProviderContract>()?,
         };
-        let service = Arc::new(LoopService::new(services, limits));
-        let loop_service = Arc::clone(&service) as Arc<dyn crate::AgentLoop>;
-        let source = crate::operation::AgentOperationSource::source(loop_service)
+        let service = Arc::new(LoopService::new(services, config.limits, config.authority));
+        // The RAEP operation boundary is authenticated by North as the host
+        // principal, so it receives the principal-scoped service directly.
+        let principal = Arc::clone(&service) as Arc<dyn crate::AgentLoop>;
+        let source = crate::operation::AgentOperationSource::source(principal)
             .map_err(|error| ExtensionError::message(format!("agent loop operation: {error}")))?;
         operations
             .contribute(source)
             .map_err(|error| ExtensionError::message(format!("agent loop operation: {error}")))?;
-        context.publish::<AgentLoopContract>(Arc::clone(&service) as Arc<dyn crate::AgentLoop>)?;
+
+        // Compiled extensions receive consumer-scoped handles bound by North to
+        // their authentic ExtensionId and checked against the fail-closed
+        // operator `[authority]` policy.
+        let loop_inner = Arc::clone(&service.inner);
+        context.publish_scoped::<AgentLoopContract, _>(move |consumer| {
+            Arc::new(ScopedAgentLoop::new(
+                consumer.clone(),
+                Arc::clone(&loop_inner),
+            ))
+        })?;
+        let external_inner = Arc::clone(&service.inner);
+        context.publish_scoped::<ExternalInputContract, _>(move |consumer| {
+            Arc::new(ScopedExternalInput::new(
+                consumer.clone(),
+                Arc::clone(&external_inner),
+            ))
+        })?;
         self.service = Some(service);
         Ok(())
     }

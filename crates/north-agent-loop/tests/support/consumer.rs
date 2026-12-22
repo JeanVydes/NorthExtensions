@@ -10,7 +10,10 @@ mod seed;
 
 use async_trait::async_trait;
 use norte_core::Message;
-use north_agent_loop::{AgentLoopContract, RunRequest};
+use north_agent_loop::{
+    AgentLoopContract, DeliveryPolicy, ExternalInput, ExternalInputContract, InputId,
+    SubmitRequest, WakePolicy,
+};
 use north_agents::AgentId;
 use north_conversations::{
     ConversationId, ConversationName, ConversationsContract, CreateConversation, ItemId,
@@ -58,6 +61,19 @@ pub fn take_store(
         .remove(directory)
         .ok_or_else(|| ExtensionError::message("store missing"))
 }
+type Externals = Mutex<std::collections::BTreeMap<PathBuf, Arc<dyn ExternalInput>>>;
+fn externals() -> &'static Externals {
+    static EXTERNALS: OnceLock<Externals> = OnceLock::new();
+    EXTERNALS.get_or_init(Mutex::default)
+}
+/// Takes the consumer-scoped external-input handle delivered to a manual test consumer.
+pub fn take_external(directory: &Path) -> Result<Arc<dyn ExternalInput>, ExtensionError> {
+    externals()
+        .lock()
+        .map_err(|_| ExtensionError::message("external registry poisoned"))?
+        .remove(directory)
+        .ok_or_else(|| ExtensionError::message("external handle missing"))
+}
 /// Takes the published contract delivered to a manual test consumer.
 pub fn take_service(
     directory: &Path,
@@ -71,6 +87,29 @@ pub fn take_service(
 /// Consumer extension instance.
 pub struct Consumer;
 
+fn register_manual(
+    context: &mut ExtensionContext<'_>,
+    directory: PathBuf,
+    service: Arc<dyn north_agent_loop::AgentLoop>,
+) -> Result<(), ExtensionError> {
+    let store = context.require::<ConversationsContract>()?;
+    if let Some(external) = context.optional::<ExternalInputContract>()? {
+        externals()
+            .lock()
+            .map_err(|_| ExtensionError::message("external registry poisoned"))?
+            .insert(directory.clone(), external);
+    }
+    stores()
+        .lock()
+        .map_err(|_| ExtensionError::message("store registry poisoned"))?
+        .insert(directory.clone(), store);
+    services()
+        .lock()
+        .map_err(|_| ExtensionError::message("service registry poisoned"))?
+        .insert(directory, service);
+    Ok(())
+}
+
 #[async_trait]
 impl Extension for Consumer {
     async fn initialize(
@@ -83,16 +122,7 @@ impl Extension for Consumer {
         let scenario = Scenario::parse(&text)?;
         let service = context.require::<AgentLoopContract>()?;
         if text.lines().any(|line| line == "manual=true") {
-            let store = context.require::<ConversationsContract>()?;
-            stores()
-                .lock()
-                .map_err(|_| ExtensionError::message("store registry poisoned"))?
-                .insert(directory.clone(), store);
-            services()
-                .lock()
-                .map_err(|_| ExtensionError::message("service registry poisoned"))?
-                .insert(directory, service);
-            return Ok(());
+            return register_manual(context, directory, service);
         }
         let conversations = context.require::<ConversationsContract>()?;
         let conversation = match &scenario.conversation {
@@ -143,12 +173,15 @@ impl Extension for Consumer {
                 _ => (OperationId::generate(), ItemId::generate()),
             };
             repeated = Some((operation, item));
-            let request = RunRequest {
+            let request = SubmitRequest {
                 conversation,
                 agent,
+                input: InputId::generate(),
                 operation,
                 item,
                 message: Message::user(scenario.prompt.clone()),
+                delivery: DeliveryPolicy::Submit,
+                wake: WakePolicy::WakeIfIdle,
             };
             let cancellation = CancellationToken::new();
             if scenario.cancel {

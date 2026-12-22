@@ -6,7 +6,7 @@
 use north_agents::AgentRegistry;
 use north_extension_api::{
     CompositionAccess, CompositionError, ExtensionContext, ExtensionDirectory, ExtensionError,
-    ResolveMode, ResolvedService, ServiceId,
+    ResolveMode, ResolvedService, ScopedServiceFactory, ServiceId,
 };
 use std::any::{Any, TypeId};
 use std::path::Path;
@@ -51,6 +51,17 @@ impl CompositionAccess for Bridge {
     ) -> Result<(), CompositionError> {
         self.published.push((service.clone(), value));
         Ok(())
+    }
+
+    fn publish_scoped(
+        &mut self,
+        service: &ServiceId,
+        _contract_type: TypeId,
+        _service_type: TypeId,
+        _version: &str,
+        _factory: ScopedServiceFactory,
+    ) -> Result<(), CompositionError> {
+        Err(CompositionError::MissingService(service.clone()))
     }
 
     fn resolve(

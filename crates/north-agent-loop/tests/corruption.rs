@@ -2,7 +2,7 @@
 #![cfg(feature = "native")]
 mod support;
 
-use north_agent_loop::{LoopError, RunRequest};
+use north_agent_loop::{DeliveryPolicy, InputId, LoopError, SubmitRequest, WakePolicy};
 use north_conversations::{
     ConversationId, ConversationName, ConversationStore, CreateConversation, ItemId, OperationId,
     SegmentId, Wait,
@@ -54,11 +54,14 @@ async fn corrupt_history_does_not_block_or_modify_an_independent_conversation() 
     for (conversation, valid) in [(bad, false), (good, true)] {
         let result = service
             .run(
-                RunRequest {
+                SubmitRequest {
                     conversation,
                     agent: None,
                     operation: OperationId::generate(),
                     item: ItemId::generate(),
+                    input: InputId::generate(),
+                    delivery: DeliveryPolicy::Submit,
+                    wake: WakePolicy::WakeIfIdle,
                     message: norte_core::Message::user("hello"),
                 },
                 CancellationToken::new(),
