@@ -24,6 +24,8 @@ mod loop_setup;
 mod shell;
 #[path = "composed/shell_client.rs"]
 mod shell_client;
+#[path = "composed/shell_pty.rs"]
+mod shell_pty;
 #[path = "composed/support.rs"]
 mod support;
 

@@ -49,6 +49,18 @@ struct ShellInvocation<'a, I> {
 }
 
 #[derive(Serialize)]
+#[serde(tag = "input", rename_all = "snake_case")]
+pub(super) enum TerminalPayload<'a> {
+    Text { text: &'a str },
+}
+
+#[derive(Serialize)]
+pub(super) struct PtySizeWire {
+    pub(super) rows: u16,
+    pub(super) cols: u16,
+}
+
+#[derive(Serialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub(super) enum ShellInput<'a> {
     List {
@@ -57,6 +69,35 @@ pub(super) enum ShellInput<'a> {
     },
     Status {
         job_id: &'a str,
+    },
+    Read {
+        job_id: &'a str,
+        cursor: u64,
+        view: &'a str,
+    },
+    Write {
+        job_id: &'a str,
+        payload: TerminalPayload<'a>,
+    },
+    Resize {
+        job_id: &'a str,
+        size: PtySizeWire,
+    },
+    Interrupt {
+        job_id: &'a str,
+    },
+    SendKey {
+        job_id: &'a str,
+        key: &'a str,
+    },
+    WaitOutput {
+        job_id: &'a str,
+        cursor: u64,
+        timeout_ms: u64,
+    },
+    Wait {
+        job_id: &'a str,
+        timeout_ms: u64,
     },
     Detach {
         job_id: &'a str,
@@ -71,13 +112,32 @@ pub(super) struct JobSummaryWire {
     pub(super) job_id: String,
     pub(super) phase: String,
     #[serde(default)]
+    pub(super) mode: String,
+    #[serde(default)]
     pub(super) detached: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "view", rename_all = "snake_case")]
+pub(super) enum ProjectionWire {
+    Text {
+        text: String,
+        next_cursor: u64,
+    },
+    Screen {
+        contents: String,
+        rows: u16,
+        cols: u16,
+    },
 }
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(super) enum JobResponseWire {
     Job(JobSummaryWire),
+    Projection { projection: ProjectionWire },
+    WaitOutput { ready: bool, cursor: u64 },
+    Control { job_id: String },
     Detach { outcome: String },
     Cancel { outcome: String },
     List { jobs: Vec<JobSummaryWire> },
@@ -94,16 +154,17 @@ pub(super) async fn exchange(client: &mut Client<NetworkCarrier>, request: Reque
     Ok(reply.message)
 }
 
-pub(super) async fn call_shell_op(
+pub(super) async fn call_shell_op_with_id(
     client: &mut Client<NetworkCarrier>,
     binding: &Attachment,
+    id: InvocationId,
     op_name: &str,
     resource: ResourceRef,
     input: ShellInput<'_>,
 ) -> R<Response> {
     let invocation = ShellInvocation {
         attachment: &binding.attachment,
-        id: InvocationId::generate(),
+        id,
         contract: OperationContractId {
             name: ExtensionName::new(op_name)?,
             version: ContractVersion::new("0.1.0")?,
@@ -113,6 +174,24 @@ pub(super) async fn call_shell_op(
     };
     let request: InvokeRequest = serde_json::from_slice(&serde_json::to_vec(&invocation)?)?;
     exchange(client, Request::Invoke(request)).await
+}
+
+pub(super) async fn call_shell_op(
+    client: &mut Client<NetworkCarrier>,
+    binding: &Attachment,
+    op_name: &str,
+    resource: ResourceRef,
+    input: ShellInput<'_>,
+) -> R<Response> {
+    call_shell_op_with_id(
+        client,
+        binding,
+        InvocationId::generate(),
+        op_name,
+        resource,
+        input,
+    )
+    .await
 }
 
 pub(super) fn decode_response(response: Response) -> R<JobResponseWire> {
@@ -146,6 +225,8 @@ pub(super) fn install_shell_daemon(
          [[authority.external_inputs]]\nextension = \"north.shell\"\n\
          all_conversations = true\n",
     )?;
+    let shell_dir = instance.extension_dir(&ExtensionId::new("north.shell")?);
+    write(&shell_dir.join("config.toml"), "[pty]\nenabled = true\n")?;
     let agents = instance.extension_dir(&ExtensionId::new("north.agents")?);
     write(&agents.join("config.toml"), "default = \"shared\"\n")?;
     write(

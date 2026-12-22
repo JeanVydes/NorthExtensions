@@ -4,7 +4,7 @@
 use crate::config::ShellConfig;
 use crate::types::JobId;
 use norte_core::{Cancellation, CorrelationId};
-use norte_tools::{ShellOutput, ShellSnapshotReader};
+use norte_tools::{ShellMode, ShellOutput, ShellSnapshotReader, TerminalControl, TerminalReader};
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::Instant;
@@ -15,6 +15,7 @@ use tokio::sync::watch;
 pub(super) struct TerminalSnapshot {
     pub(super) output: Arc<ShellOutput>,
     pub(super) detached: bool,
+    pub(super) mode: ShellMode,
     pub(super) pid: Option<u32>,
 }
 
@@ -22,15 +23,20 @@ pub(super) enum JobState {
     Running {
         attached: bool,
         detached_ever: bool,
+        mode: ShellMode,
         pid: Option<u32>,
         reader: Box<ShellSnapshotReader>,
+        terminal: Option<TerminalReader>,
+        control: Option<TerminalControl>,
         cancel: Cancellation,
         detach_tx: watch::Sender<bool>,
     },
     Finished {
         output: Arc<ShellOutput>,
         detached_ever: bool,
+        mode: ShellMode,
         pid: Option<u32>,
+        terminal: Option<TerminalReader>,
         finished_at: Instant,
         retained_bytes: usize,
     },
@@ -102,6 +108,7 @@ impl JobTable {
         &mut self,
         id: JobId,
         correlation: Option<CorrelationId>,
+        mode: ShellMode,
         output: Arc<ShellOutput>,
         config: &ShellConfig,
     ) {
@@ -109,6 +116,7 @@ impl JobTable {
         let snap = TerminalSnapshot {
             output: Arc::clone(&output),
             detached: false,
+            mode,
             pid: None,
         };
         let (done_tx, _) = watch::channel(Some(snap));
@@ -122,7 +130,9 @@ impl JobTable {
                 state: JobState::Finished {
                     output,
                     detached_ever: false,
+                    mode,
                     pid: None,
+                    terminal: None,
                     finished_at: Instant::now(),
                     retained_bytes: bytes,
                 },
@@ -143,15 +153,22 @@ impl JobTable {
         let mut notify_target = (false, None);
         let bytes = output_bytes(&output);
         if let Some(entry) = self.entries.get_mut(&id) {
-            let (detached_ever, pid) = match &entry.state {
+            let (detached_ever, mode, pid, terminal) = match &entry.state {
                 JobState::Running {
-                    detached_ever, pid, ..
-                } => (*detached_ever, *pid),
+                    detached_ever,
+                    mode,
+                    pid,
+                    terminal,
+                    ..
+                } => (*detached_ever, *mode, *pid, terminal.clone()),
                 JobState::Finished { .. } => return notify_target,
             };
+            let terminal_bytes = terminal.as_ref().map_or(0, TerminalReader::retained_bytes);
+            let total_bytes = bytes.saturating_add(terminal_bytes);
             let snap = TerminalSnapshot {
                 output: Arc::clone(&output),
                 detached: detached_ever,
+                mode,
                 pid,
             };
             // Deliver canonical terminal snapshot before eviction can run.
@@ -159,11 +176,13 @@ impl JobTable {
             entry.state = JobState::Finished {
                 output,
                 detached_ever,
+                mode,
                 pid,
+                terminal,
                 finished_at: Instant::now(),
-                retained_bytes: bytes,
+                retained_bytes: total_bytes,
             };
-            self.retained_bytes = self.retained_bytes.saturating_add(bytes);
+            self.retained_bytes = self.retained_bytes.saturating_add(total_bytes);
             self.finished_order.push_back(id);
             notify_target = (
                 detached_ever && config.notify_on_completion,

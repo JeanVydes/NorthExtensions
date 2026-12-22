@@ -102,6 +102,15 @@ class Handler(BaseHTTPRequestHandler):
                  "usage": {"prompt_tokens": 2, "completion_tokens": 3, "total_tokens": 5}},
             ])
 
+        if "shell-pty" in prompt and not has_tool_result:
+            delta = {"tool_calls": [{"index": 0, "id": "call_shell_pty", "type": "function",
+                                     "function": {"name": "shell", "arguments": json.dumps({"script": "exec sh -i", "mode": "pty", "detach": True})}}]}
+            return send_sse(self, [
+                {"id": "sh_pty", "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": delta}]},
+                {"id": "sh_pty", "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}],
+                 "usage": {"prompt_tokens": 2, "completion_tokens": 3, "total_tokens": 5}},
+            ])
+
         if "w02-stream" in prompt:
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")

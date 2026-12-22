@@ -11,11 +11,10 @@ mod jobs;
 mod operation;
 mod tools;
 mod types;
+mod types_terminal;
 
-pub use types::{
-    CancelOutcome, DetachOutcome, JobAction, JobControl, JobId, JobPhase, JobQuery, JobResponse,
-    JobSummary, JobView, ShellError,
-};
+pub use types::{CancelOutcome, DetachOutcome, JobId, JobPhase, JobSummary, JobView, ShellError};
+pub use types_terminal::{JobAction, JobControl, JobQuery, JobResponse, TerminalInput};
 
 use jobs::JobRegistry;
 use norte_tools::ShellTool;

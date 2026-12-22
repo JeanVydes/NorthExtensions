@@ -6,8 +6,12 @@
 //! - `north.shell.jobs` `0.1.0` (`SideEffect::Mutating`, registered via
 //!   `register_supervised`) for `wait`, `detach`, and `cancel`.
 
+#[path = "operation_map.rs"]
+mod map;
+
 use crate::jobs::JobRegistry;
-use crate::types::{JobAction, JobControl, JobQuery, JobResponse, ShellError};
+use crate::types_terminal::{JobControl, JobQuery, JobResponse};
+use map::{map_control, map_error, map_query};
 use norte_core::Cancellation;
 use north_extension_api::ServiceContract;
 use north_operation_api::{
@@ -168,11 +172,7 @@ impl OperationHandler for ShellQueryOperation {
             if !matches!(resource, ResourceRef::Session(_)) {
                 return Err(RuntimeError::NotFound);
             }
-            let action = match input {
-                JobQuery::Status { job_id } => JobAction::Status { job_id },
-                JobQuery::Output { job_id } => JobAction::Output { job_id },
-                JobQuery::List { limit } => JobAction::List { limit },
-            };
+            let action = map_query(&input);
             let cancel = Cancellation::new();
             let response = self
                 .registry
@@ -230,11 +230,7 @@ impl SupervisedWork for ShellJobsOperation {
             if !matches!(invocation.resource(), ResourceRef::Session(_)) {
                 return Err(RuntimeError::NotFound);
             }
-            let action = match input {
-                JobControl::Wait { job_id, timeout_ms } => JobAction::Wait { job_id, timeout_ms },
-                JobControl::Detach { job_id } => JobAction::Detach { job_id },
-                JobControl::Cancel { job_id } => JobAction::Cancel { job_id },
-            };
+            let action = map_control(input);
             let cancel = Cancellation::from(cancellation);
             let response = self
                 .registry
@@ -243,26 +239,5 @@ impl SupervisedWork for ShellJobsOperation {
                 .map_err(|err| map_error(&err))?;
             Ok(InvocationOutcome::Returned(response))
         })
-    }
-}
-
-fn map_error(error: &ShellError) -> RuntimeError {
-    match error {
-        ShellError::InvalidJobId => RuntimeError::InvalidIdentifier,
-        ShellError::NotFound => RuntimeError::NotFound,
-        ShellError::Capacity => RuntimeError::Conflict {
-            reason: "capacity".to_owned(),
-        },
-        ShellError::BackgroundDisabled => RuntimeError::Denied {
-            reason: "background_disabled".to_owned(),
-        },
-        ShellError::ShuttingDown | ShellError::Internal => RuntimeError::Failed {
-            message: error.to_string(),
-            retryable: false,
-        },
-        ShellError::TimedOut | ShellError::Cancelled => RuntimeError::Failed {
-            message: error.to_string(),
-            retryable: true,
-        },
     }
 }

@@ -48,6 +48,7 @@ pub(super) async fn run_witnesses(
     verify_reconnect_and_wake(&mut client2, &binding2, instance, &conversation).await?;
     verify_hot_detach_and_cancel(&mut client2, &binding2, &conversation).await?;
     client2.shutdown().await?;
+    super::shell_pty::verify_pty_over_raep_and_reconnect(address, &conversation).await?;
     assert!(process.terminate()?.success());
     Ok(())
 }

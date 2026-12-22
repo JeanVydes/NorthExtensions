@@ -4,12 +4,13 @@ mod control;
 mod notify;
 mod render;
 mod table;
+mod terminal;
 mod view;
 
 use crate::config::ShellConfig;
 use crate::types::{DetachOutcome, JobId, JobView, ShellError};
 use norte_core::{Cancellation, CorrelationId, ToolContext, ToolOutput};
-use norte_tools::{ShellHandle, ShellRequest, ShellStart, ShellTool};
+use norte_tools::{ShellHandle, ShellMode, ShellRequest, ShellStart, ShellTool};
 use north_tools::{ToolNotification, ToolNotificationSource};
 use notify::Subscriber;
 use render::{format_completion, render_detached_view, render_with_job};
@@ -65,6 +66,9 @@ impl JobRegistry {
         if request.detach && !self.config.background_enabled {
             return Err(ShellError::BackgroundDisabled);
         }
+        if request.mode == ShellMode::Pty && !self.config.limits.pty.enabled {
+            return Err(ShellError::PtyDisabled);
+        }
         let permit = Arc::clone(&self.permits)
             .try_acquire_owned()
             .map_err(|_| ShellError::Capacity)?;
@@ -92,6 +96,7 @@ impl JobRegistry {
                     table.insert_failed(
                         job_id,
                         context.correlation,
+                        request.mode,
                         Arc::clone(&shared),
                         &self.config,
                     );
@@ -109,6 +114,8 @@ impl JobRegistry {
         let (done_tx, done_rx) = watch::channel(None);
         let (detach_tx, detach_rx) = watch::channel(request.detach);
         let reader = handle.snapshot_reader();
+        let terminal = handle.terminal_reader();
+        let control = handle.terminal_control();
         let pid = handle.pid();
         let attached = !request.detach;
         let (rejected, detached_view) = {
@@ -123,8 +130,11 @@ impl JobRegistry {
                     state: JobState::Running {
                         attached,
                         detached_ever: request.detach,
+                        mode: request.mode,
                         pid,
                         reader: Box::new(reader),
+                        terminal,
+                        control,
                         cancel: process_cancel,
                         detach_tx,
                     },
