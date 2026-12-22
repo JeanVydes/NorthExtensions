@@ -149,12 +149,23 @@ pub(super) async fn commit_admitted_input(
     )
     .await?;
     if let Ok(mut coord) = service.inner.coordinator.lock() {
-        coord.mark_committed(
-            input.conversation,
-            input.input,
-            context.execution,
-            reference,
-        );
+        if is_pending_steer {
+            coord.complete_steer(
+                input.conversation,
+                input.input,
+                context.execution,
+                reference,
+                &service.inner.limits,
+            );
+        } else {
+            coord.mark_committed(
+                input.conversation,
+                input.input,
+                context.execution,
+                reference,
+                &service.inner.limits,
+            );
+        }
     }
     if is_pending_steer {
         context.record.emit(ObservationEvent::PendingInputConsumed {

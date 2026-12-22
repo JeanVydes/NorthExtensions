@@ -5,9 +5,12 @@
 
 mod control;
 mod handoff;
+mod reclaim;
 mod types;
 
-pub(crate) use types::{AdmittedInput, Dispatch, PreallocatedExecution, SteerBoundary};
+pub(crate) use types::{
+    AdmittedInput, Dispatch, InputFingerprint, PreallocatedExecution, SteerBoundary,
+};
 
 use crate::error::LoopError;
 use crate::identity::{InputId, LoopExecutionId};
@@ -28,7 +31,7 @@ pub(crate) struct Coordinator {
     executions: HashMap<LoopExecutionId, ExecutionEntry>,
     retained_order: VecDeque<LoopExecutionId>,
     inputs: HashMap<(ConversationId, InputId), InputState>,
-    input_order: VecDeque<(ConversationId, InputId)>,
+    terminal_input_order: VecDeque<(ConversationId, InputId)>,
     waiting_conversations: VecDeque<ConversationId>,
     total_pending: usize,
 }
@@ -41,13 +44,14 @@ impl Coordinator {
             executions: HashMap::new(),
             retained_order: VecDeque::new(),
             inputs: HashMap::new(),
-            input_order: VecDeque::new(),
+            terminal_input_order: VecDeque::new(),
             waiting_conversations: VecDeque::new(),
             total_pending: 0,
         }
     }
 
-    /// Admits an input or reconciles a duplicate `InputId`.
+    /// Admits an input or reconciles a duplicate `InputId` after verifying
+    /// exact semantic equivalence via [`InputFingerprint`].
     pub(crate) fn admit(
         &mut self,
         input: AdmittedInput,
@@ -59,7 +63,7 @@ impl Coordinator {
             return Err(LoopError::ShuttingDown);
         }
         let key = (input.conversation, input.input);
-        if let Some(existing) = self.reconcile(key) {
+        if let Some(existing) = self.reconcile(key, input.fingerprint)? {
             return Ok((
                 SubmitReceipt {
                     input: input.input,
@@ -164,6 +168,7 @@ impl Coordinator {
                     replacement_id,
                     conv,
                     limits.max_observations_per_execution.get(),
+                    limits.max_observation_bytes.get(),
                 ));
                 self.insert_execution(replacement_id, cancel.clone(), Arc::clone(&record), false);
                 input.preallocated = Some(PreallocatedExecution {
@@ -219,9 +224,11 @@ impl Coordinator {
         }
         let key = (input.conversation, input.input);
         let owner = input.provenance.clone();
+        let fingerprint = input.fingerprint;
         slot.pending.push_back(input);
         self.total_pending = self.total_pending.saturating_add(1);
-        self.record_input(key, InputState::Pending { owner }, limits);
+        self.inputs
+            .insert(key, InputState::Pending { owner, fingerprint });
         Ok(())
     }
 }

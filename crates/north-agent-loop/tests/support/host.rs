@@ -33,6 +33,8 @@ pub struct Options {
     pub scenario: String,
     /// Host contracts deliberately not provided.
     pub missing: Vec<&'static str>,
+    /// Skip default `[authority]` interactive grant for `example.loop-consumer`.
+    pub unprivileged_consumer: bool,
 }
 
 impl Default for Options {
@@ -47,6 +49,7 @@ impl Default for Options {
             conversations: true,
             scenario: "prompt=hello\n".to_owned(),
             missing: Vec::new(),
+            unprivileged_consumer: false,
         }
     }
 }
@@ -96,8 +99,16 @@ impl Fixture {
         let consumer_id = ExtensionId::new("example.loop-consumer")?;
         let loop_dir = root.extension_dir(&loop_id);
         std::fs::create_dir_all(&loop_dir)?;
-        if let Some(text) = &options.loop_config {
-            std::fs::write(loop_dir.join("config.toml"), text)?;
+        let auth = "[authority]\ninteractive_extensions = [\"example.loop-consumer\"]\n";
+        let text = match (&options.loop_config, options.unprivileged_consumer) {
+            (Some(t), true) => Some(t.clone()),
+            (Some(t), false) if t.contains("[authority]") => Some(t.clone()),
+            (Some(t), false) => Some(format!("{t}\n{auth}")),
+            (None, false) => Some(auth.to_owned()),
+            (None, true) => None,
+        };
+        if let Some(t) = text {
+            std::fs::write(loop_dir.join("config.toml"), t)?;
         }
         let consumer_dir = root.extension_dir(&consumer_id);
         std::fs::create_dir_all(&consumer_dir)?;
@@ -262,25 +273,16 @@ impl Fixture {
     }
 
     /// A read-only handle over the same JSONL storage.
-    ///
-    /// # Errors
-    /// Returns a storage failure when the directory is unusable.
     pub fn read_store(&self) -> R<JsonlStore> {
         Ok(JsonlStore::open(&self.conversations_dir, storage()?)?)
     }
 
     /// Retrieves the published contract through the independent consumer.
-    ///
-    /// # Errors
-    /// Returns an error if the consumer did not publish its handle.
     pub fn take_service(&self) -> R<Arc<dyn north_agent_loop::AgentLoop>> {
         Ok(super::consumer::take_service(&self.consumer_dir())?)
     }
 
     /// Shuts every extension down in reverse order.
-    ///
-    /// # Errors
-    /// Returns the host's shutdown failure.
     pub async fn stop(mut self) -> R {
         if let Some(running) = self.running.take() {
             running.shutdown().await?;

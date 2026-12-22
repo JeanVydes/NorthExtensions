@@ -34,6 +34,7 @@ pub(super) fn build_stream(
                 rx,
                 dropped,
                 cancel,
+                CancellationToken::new(),
                 async move {
                     Err(InferenceFailure {
                         error,
@@ -57,6 +58,7 @@ pub(super) fn build_stream(
                 rx,
                 dropped,
                 cancel,
+                CancellationToken::new(),
                 async move {
                     Ok(InferenceResult {
                         execution: finish_exec,
@@ -101,6 +103,7 @@ pub(super) fn build_stream(
                 rx,
                 dropped,
                 cancel,
+                CancellationToken::new(),
                 async move {
                     Ok(InferenceResult {
                         execution: finish_exec,
@@ -166,12 +169,19 @@ fn spawn_gated(
         drop(tx);
         let _ = out_tx.send(result);
     });
-    InferenceStream::new(execution, rx, dropped, cancel, async move {
-        out_rx.await.unwrap_or(Err(InferenceFailure {
-            error: InferenceError::Cancelled,
-            partial: None,
-        }))
-    })
+    InferenceStream::new(
+        execution,
+        rx,
+        dropped,
+        cancel,
+        CancellationToken::new(),
+        async move {
+            out_rx.await.unwrap_or(Err(InferenceFailure {
+                error: InferenceError::Cancelled,
+                partial: None,
+            }))
+        },
+    )
 }
 
 #[allow(
@@ -206,12 +216,19 @@ fn spawn_delayed(
         drop(sender);
         let _ = out_tx.send(result);
     });
-    InferenceStream::new(execution, rx, dropped, cancel, async move {
-        out_rx.await.unwrap_or(Err(InferenceFailure {
-            error: InferenceError::Cancelled,
-            partial: None,
-        }))
-    })
+    InferenceStream::new(
+        execution,
+        rx,
+        dropped,
+        cancel,
+        CancellationToken::new(),
+        async move {
+            out_rx.await.unwrap_or(Err(InferenceFailure {
+                error: InferenceError::Cancelled,
+                partial: None,
+            }))
+        },
+    )
 }
 
 fn immediate_response(

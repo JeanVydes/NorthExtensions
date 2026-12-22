@@ -58,7 +58,7 @@ pub(super) async fn infer_step(
                     retry_attempt = next_retry;
                     continue;
                 }
-                return Err(LoopError::Inference(error));
+                return Err(LoopError::Inference(std::sync::Arc::new(error)));
             }
         };
         let execution_id = stream.execution().clone();
@@ -117,7 +117,7 @@ pub(super) async fn infer_step(
                     retry_attempt = next_retry;
                     continue;
                 }
-                return Err(LoopError::Inference(failed.error));
+                return Err(LoopError::Inference(std::sync::Arc::new(failed.error)));
             }
         }
     }

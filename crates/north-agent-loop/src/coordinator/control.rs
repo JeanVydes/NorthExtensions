@@ -1,8 +1,8 @@
-//! Explicit cancellation, pending-input removal, and duplicate reconciliation
-//! on [`super::Coordinator`].
+//! Explicit cancellation, pending-input removal, and semantic-equivalence
+//! duplicate reconciliation on [`super::Coordinator`].
 
 use super::Coordinator;
-use super::types::InputState;
+use super::types::{InputFingerprint, InputState};
 use crate::error::LoopError;
 use crate::identity::InputId;
 use crate::outcome::ExecutionPhase;
@@ -60,6 +60,9 @@ impl Coordinator {
         if let Some(slot) = self.conversations.get_mut(&conversation)
             && let Some(pos) = slot.pending.iter().position(|item| item.input == input_id)
         {
+            if slot.pending.get(pos).is_some_and(|item| item.in_flight) {
+                return RemovePendingOutcome::AlreadyConsumed;
+            }
             if let Some(removed) = slot.pending.remove(pos)
                 && let Some(pre) = removed.preallocated
             {
@@ -74,9 +77,21 @@ impl Coordinator {
         RemovePendingOutcome::AlreadyConsumed
     }
 
-    pub(super) fn reconcile(&self, key: (ConversationId, InputId)) -> Option<ReconciliationState> {
-        let state = self.inputs.get(&key)?;
-        Some(match state {
+    /// Reconciles an existing `(conversation, input_id)` entry, rejecting
+    /// reuse with any semantically conflicting payload, provenance, agent,
+    /// identity, or delivery/wake policy.
+    pub(super) fn reconcile(
+        &self,
+        key: (ConversationId, InputId),
+        incoming: InputFingerprint,
+    ) -> Result<Option<ReconciliationState>, LoopError> {
+        let Some(state) = self.inputs.get(&key) else {
+            return Ok(None);
+        };
+        if state.fingerprint() != incoming {
+            return Err(LoopError::InputConflict);
+        }
+        Ok(Some(match state {
             InputState::Pending { .. } => ReconciliationState::Pending {
                 active: self.active_execution(key.0),
             },
@@ -105,6 +120,6 @@ impl Coordinator {
                     outcome,
                 }
             }
-        })
+        }))
     }
 }

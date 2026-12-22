@@ -15,6 +15,7 @@ pub enum Fault {
     None,
     Assistant,
     ToolResult,
+    SteerUser,
 }
 
 /// Holds a committed tool result before the append returns to the loop.
@@ -121,6 +122,12 @@ impl ConversationStore for Intercept {
         let role = r.messages.first().map(|m| m.message.role);
         let operation = r.operation_id;
         if self.fault == Fault::Assistant && role == Some(Role::Assistant) {
+            return Err(StoreError::TimedOut);
+        }
+        if self.fault == Fault::SteerUser
+            && role == Some(Role::User)
+            && r.messages.first().is_some_and(|m| m.message.text() == "s1")
+        {
             return Err(StoreError::TimedOut);
         }
         let result = self.inner.append(writer, r, w);

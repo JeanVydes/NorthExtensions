@@ -1,4 +1,8 @@
-//! RAEP client for the composed loop witness.
+//! RAEP client for the composed loop witnesses (W01-W12).
+use super::loop_client_dto::{
+    ActiveDto, ActiveInput, ExecInput, Invocation, MultimodalInput, ObservationPageDto,
+    ObserveInput, Outcome, ReceiptDto, RemoveInput, StatusDto, TaskInput,
+};
 use super::support::{R, TOKEN};
 use raep_client::Client;
 use raep_net::{Endpoint, NetworkCarrier};
@@ -10,8 +14,17 @@ use raep_types::{
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
 
+pub(super) use super::loop_client_dto::{MediaSourceInput, PartInput};
+
 pub(super) async fn connect(address: SocketAddr) -> R<Client<NetworkCarrier>> {
-    let endpoint = Endpoint::new(&format!("http://{address}"), TOKEN)?;
+    connect_with_token(address, TOKEN).await
+}
+
+pub(super) async fn connect_with_token(
+    address: SocketAddr,
+    token: &str,
+) -> R<Client<NetworkCarrier>> {
+    let endpoint = Endpoint::new(&format!("http://{address}"), token)?;
     let offer = Negotiate {
         client: ClientId::generate(),
         capabilities: vec![],
@@ -59,68 +72,15 @@ pub(super) async fn attach(client: &mut Client<NetworkCarrier>) -> R<Attachment>
     }
 }
 
-#[derive(Serialize)]
-struct Invocation<'a, I> {
-    attachment: &'a raep_types::AttachmentId,
-    #[serde(rename = "invocation")]
-    id: InvocationId,
-    contract: OperationContractId,
-    resource: ResourceRef,
-    input: I,
-}
-
-#[derive(Serialize)]
-struct RunInput<'a> {
-    action: &'static str,
-    conversation: &'a str,
-    task: &'a str,
-}
-
-#[derive(Serialize)]
-struct ObserveInput<'a> {
-    action: &'static str,
-    execution: &'a str,
-    limit: usize,
-}
-
-#[derive(Serialize)]
-struct ActiveInput<'a> {
-    action: &'static str,
-    conversation: &'a str,
-}
-
-#[derive(Deserialize)]
-pub(super) struct Outcome {
-    pub(super) execution: String,
-    pub(super) termination: String,
-    pub(super) inferences: u32,
-    pub(super) tool_calls: u32,
-}
-
-#[derive(Deserialize)]
-pub(super) struct ObservationEventDto {
-    pub(super) event: String,
-}
-
-#[derive(Deserialize)]
-pub(super) struct ObservationPageDto {
-    pub(super) phase: String,
-    pub(super) events: Vec<ObservationEventDto>,
-}
-
-#[derive(Deserialize)]
-pub(super) struct ActiveDto {
-    pub(super) execution: Option<String>,
-}
-
-async fn call_op<I: Serialize, O: for<'de> Deserialize<'de>>(
+pub(super) async fn call_raw<I: Serialize, O: for<'de> Deserialize<'de>>(
     client: &mut Client<NetworkCarrier>,
     binding: &Attachment,
+    invocation_id: InvocationId,
     input: I,
 ) -> R<O> {
     let invocation = Invocation {
         attachment: &binding.attachment,
-        id: InvocationId::generate(),
+        id: invocation_id,
         contract: OperationContractId {
             name: ExtensionName::new("north.agent-loop.execute")?,
             version: ContractVersion::new("0.2.0")?,
@@ -141,16 +101,87 @@ pub(super) async fn invoke(
     conversation: &str,
     task: &str,
 ) -> R<Outcome> {
-    call_op(
-        client,
-        binding,
-        RunInput {
-            action: "run",
-            conversation,
-            task,
-        },
-    )
-    .await
+    let input = TaskInput {
+        action: "run",
+        conversation,
+        task,
+        delivery: None,
+        wake: None,
+        input_id: None,
+    };
+    call_raw(client, binding, InvocationId::generate(), input).await
+}
+
+pub(super) async fn submit(
+    client: &mut Client<NetworkCarrier>,
+    binding: &Attachment,
+    conversation: &str,
+    task: &str,
+    delivery: Option<&'static str>,
+    wake: Option<&'static str>,
+    input_id: Option<&str>,
+) -> R<ReceiptDto> {
+    let input = TaskInput {
+        action: "submit",
+        conversation,
+        task,
+        delivery,
+        wake,
+        input_id,
+    };
+    call_raw(client, binding, InvocationId::generate(), input).await
+}
+
+pub(super) async fn run_multimodal(
+    client: &mut Client<NetworkCarrier>,
+    binding: &Attachment,
+    conversation: &str,
+    parts: &[PartInput<'_>],
+) -> R<Outcome> {
+    let input = MultimodalInput {
+        action: "run",
+        conversation,
+        parts,
+    };
+    call_raw(client, binding, InvocationId::generate(), input).await
+}
+
+pub(super) async fn cancel_exec(
+    client: &mut Client<NetworkCarrier>,
+    binding: &Attachment,
+    execution: &str,
+) -> R<StatusDto> {
+    let input = ExecInput {
+        action: "cancel",
+        execution,
+    };
+    call_raw(client, binding, InvocationId::generate(), input).await
+}
+
+pub(super) async fn remove_pending(
+    client: &mut Client<NetworkCarrier>,
+    binding: &Attachment,
+    conversation: &str,
+    input_id: &str,
+) -> R<StatusDto> {
+    let input = RemoveInput {
+        action: "remove-pending",
+        conversation,
+        input_id,
+    };
+    call_raw(client, binding, InvocationId::generate(), input).await
+}
+
+pub(super) async fn await_exec(
+    client: &mut Client<NetworkCarrier>,
+    binding: &Attachment,
+    execution: &str,
+) -> R<Outcome> {
+    let input = ExecInput {
+        action: "await",
+        execution,
+    };
+    call_raw(client, binding, InvocationId::generate(), input).await
 }
 
 pub(super) async fn observe(
@@ -158,16 +189,12 @@ pub(super) async fn observe(
     binding: &Attachment,
     execution: &str,
 ) -> R<ObservationPageDto> {
-    call_op(
-        client,
-        binding,
-        ObserveInput {
-            action: "observe",
-            execution,
-            limit: 64,
-        },
-    )
-    .await
+    let input = ObserveInput {
+        action: "observe",
+        execution,
+        limit: 64,
+    };
+    call_raw(client, binding, InvocationId::generate(), input).await
 }
 
 pub(super) async fn active(
@@ -175,13 +202,9 @@ pub(super) async fn active(
     binding: &Attachment,
     conversation: &str,
 ) -> R<ActiveDto> {
-    call_op(
-        client,
-        binding,
-        ActiveInput {
-            action: "active",
-            conversation,
-        },
-    )
-    .await
+    let input = ActiveInput {
+        action: "active",
+        conversation,
+    };
+    call_raw(client, binding, InvocationId::generate(), input).await
 }

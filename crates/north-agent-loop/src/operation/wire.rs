@@ -20,7 +20,10 @@ pub(super) enum WireCommand {
         conversation: String,
         #[serde(default)]
         agent: Option<String>,
-        task: String,
+        #[serde(default)]
+        task: Option<String>,
+        #[serde(default)]
+        parts: Option<Vec<WireInputPart>>,
         #[serde(default)]
         delivery: Option<WireDelivery>,
         #[serde(default)]
@@ -33,7 +36,10 @@ pub(super) enum WireCommand {
         conversation: String,
         #[serde(default)]
         agent: Option<String>,
-        task: String,
+        #[serde(default)]
+        task: Option<String>,
+        #[serde(default)]
+        parts: Option<Vec<WireInputPart>>,
         #[serde(default)]
         delivery: Option<WireDelivery>,
         #[serde(default)]
@@ -65,6 +71,42 @@ pub(super) enum WireCommand {
     Active { conversation: String },
     /// Await terminal settlement of an already admitted execution.
     Await { execution: String },
+}
+
+/// One typed multimodal user message part accepted over RAEP.
+#[derive(Deserialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
+pub(super) enum WireInputPart {
+    /// UTF-8 text segment.
+    Text { text: String },
+    /// Native media segment (image, audio, video, or document).
+    Media {
+        kind: WireMediaKind,
+        mime: String,
+        source: WireMediaSource,
+    },
+}
+
+/// Native media family accepted on the wire.
+#[derive(Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub(super) enum WireMediaKind {
+    Image,
+    Audio,
+    Video,
+    Document,
+}
+
+/// Native media byte source accepted on the wire.
+#[derive(Deserialize, JsonSchema)]
+#[serde(tag = "source", rename_all = "kebab-case", deny_unknown_fields)]
+pub(super) enum WireMediaSource {
+    /// Base64-encoded inline media bytes.
+    Inline { data_base64: String },
+    /// Remote media URL.
+    Url { url: String },
+    /// Pre-stored Norte blob identifier.
+    Blob { id: String },
 }
 
 #[derive(Clone, Copy, Deserialize, JsonSchema)]

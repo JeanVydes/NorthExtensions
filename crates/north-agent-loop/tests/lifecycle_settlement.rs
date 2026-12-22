@@ -112,8 +112,7 @@ async fn cancelling_mid_tool_batch_settles_active_and_unstarted_calls_immediatel
     assert_eq!(outcome.termination, RunTermination::Cancelled);
     assert_eq!(outcome.tool_calls, 1);
 
-    // Second tool must NEVER have executed, yet BOTH committed calls must
-    // already have committed error tool results (no unrepaired calls left).
+    // AL-C13 (C7-R01): first completed tool preserves real output; second stays unstarted.
     assert_eq!(
         tools::calls(&fixture.root, "example.tool-provider-a")?,
         vec!["first".to_owned()]
@@ -147,10 +146,18 @@ async fn cancelling_mid_tool_batch_settles_active_and_unstarted_calls_immediatel
         .collect();
     assert_eq!(calls.len(), 2);
     assert_eq!(results.len(), 2);
-    assert!(results.iter().all(|(_, is_err)| *is_err));
+    let [first_res, second_res] = results.as_slice() else {
+        return Err("expected two tool results".into());
+    };
+    assert!(!first_res.1, "completed tool output must be preserved");
+    assert!(second_res.1, "unstarted tool must settle as error");
+    let tool_prov = MessageProvenance::Extension(north_extension_api::ExtensionId::new(
+        "example.tool-provider-a",
+    )?);
     let loop_prov =
         MessageProvenance::Extension(north_extension_api::ExtensionId::new("north.agent-loop")?);
-    assert!(entries.iter().skip(2).all(|e| e.provenance == loop_prov));
+    assert_eq!(entries.get(2).ok_or("first entry")?.provenance, tool_prov);
+    assert_eq!(entries.get(3).ok_or("second entry")?.provenance, loop_prov);
 
     let page = service
         .observe(ObserveRequest {
@@ -163,7 +170,7 @@ async fn cancelling_mid_tool_batch_settles_active_and_unstarted_calls_immediatel
     assert!(page.events.iter().any(|r| matches!(
         r.event,
         ObservationEvent::ToolSettled {
-            status: ToolSettlementKind::Cancelled,
+            status: ToolSettlementKind::Completed,
             ..
         }
     )));

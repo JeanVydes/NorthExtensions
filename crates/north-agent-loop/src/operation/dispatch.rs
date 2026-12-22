@@ -1,15 +1,15 @@
 //! Command decoding, deterministic identity derivation, and service dispatch
 //! for the Agent Loop RAEP operation.
 
+use super::input::decode_user_message;
 use super::project::{
     project_cancel, project_outcome, project_page, project_receipt, project_remove,
 };
-use super::wire::{WireCommand, WireDelivery, WireResponse, WireWake};
+use super::wire::{WireCommand, WireDelivery, WireInputPart, WireResponse, WireWake};
 use crate::{
     AgentLoop, CancelTarget, DeliveryPolicy, InputId, LoopError, LoopExecutionId,
     ObservationCursor, ObserveRequest, SubmitRequest, WakePolicy,
 };
-use norte_core::Message;
 use north_agents::AgentId;
 use north_conversations::{ConversationId, ItemId, OperationId};
 use north_operation_api::{InvocationView, RuntimeError};
@@ -29,6 +29,7 @@ pub(super) async fn dispatch(
             conversation,
             agent,
             task,
+            parts,
             delivery,
             wake,
             input_id,
@@ -38,6 +39,7 @@ pub(super) async fn dispatch(
                 &conversation,
                 agent.as_deref(),
                 task,
+                parts,
                 delivery,
                 wake,
                 input_id.as_deref(),
@@ -49,6 +51,7 @@ pub(super) async fn dispatch(
             conversation,
             agent,
             task,
+            parts,
             delivery,
             wake,
             input_id,
@@ -58,6 +61,7 @@ pub(super) async fn dispatch(
                 &conversation,
                 agent.as_deref(),
                 task,
+                parts,
                 delivery,
                 wake,
                 input_id.as_deref(),
@@ -141,18 +145,21 @@ async fn dispatch_control(
     }
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "decodes one complete RAEP Run or Submit command into a typed SubmitRequest"
+)]
 fn build_request(
     context: &InvocationView,
     conversation: &str,
     agent: Option<&str>,
-    task: String,
+    task: Option<String>,
+    parts: Option<Vec<WireInputPart>>,
     delivery: Option<WireDelivery>,
     wake: Option<WireWake>,
     input_id: Option<&str>,
 ) -> Result<SubmitRequest, RuntimeError> {
-    if task.is_empty() || task.len() > 4096 || task.trim().is_empty() {
-        return Err(RuntimeError::InvalidIdentifier);
-    }
+    let message = decode_user_message(task, parts)?;
     let conversation =
         ConversationId::from_str(conversation).map_err(|_| RuntimeError::InvalidIdentifier)?;
     let agent = agent
@@ -161,26 +168,37 @@ fn build_request(
         .map_err(|_| RuntimeError::InvalidIdentifier)?;
     let input = match input_id {
         Some(raw) => InputId::from_str(raw).map_err(|_| RuntimeError::InvalidIdentifier)?,
-        None => InputId::from_uuid(identity(context, b"north.agent-loop.input/v2")),
+        None => InputId::from_uuid(derive_uuid(
+            b"north.agent-loop.input/v2",
+            context.invocation().as_str().as_bytes(),
+        )),
     };
+    let input_seed = input.to_string();
     Ok(SubmitRequest {
         conversation,
         agent,
         input,
-        operation: OperationId::from_uuid(identity(context, b"north.agent-loop.operation/v1"))
-            .map_err(|_| RuntimeError::InvalidIdentifier)?,
-        item: ItemId::from_uuid(identity(context, b"north.agent-loop.item/v1"))
-            .map_err(|_| RuntimeError::InvalidIdentifier)?,
-        message: Message::user(task),
+        operation: OperationId::from_uuid(derive_uuid(
+            b"north.agent-loop.operation/v2",
+            input_seed.as_bytes(),
+        ))
+        .map_err(|_| RuntimeError::InvalidIdentifier)?,
+        item: ItemId::from_uuid(derive_uuid(
+            b"north.agent-loop.item/v2",
+            input_seed.as_bytes(),
+        ))
+        .map_err(|_| RuntimeError::InvalidIdentifier)?,
+        message,
         delivery: delivery.map_or(DeliveryPolicy::Submit, DeliveryPolicy::from),
         wake: wake.map_or(WakePolicy::WakeIfIdle, WakePolicy::from),
     })
 }
 
-fn identity(context: &InvocationView, domain: &[u8]) -> Uuid {
+fn derive_uuid(domain: &[u8], seed: &[u8]) -> Uuid {
     let mut hash = Sha256::new();
     hash.update(domain);
-    hash.update(context.invocation().as_str().as_bytes());
+    hash.update(b"\0");
+    hash.update(seed);
     let digest = hash.finalize();
     let mut bytes = [0_u8; 16];
     if let Some(head) = digest.get(..16) {

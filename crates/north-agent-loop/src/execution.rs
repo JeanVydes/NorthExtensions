@@ -59,15 +59,13 @@ pub(crate) async fn run_owned(
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
                     coord.check_steer_or_begin_finish(conversation, context.execution)
                 };
-                if let SteerBoundary::Continue(steers) = boundary {
+                if matches!(boundary, SteerBoundary::Continue) {
                     let storage = Storage::new(
                         Arc::clone(&service.inner.services.conversations),
                         Arc::clone(&permit),
                     );
-                    match continue_after_steers(
-                        service, &storage, &initial, &mut state, steers, context,
-                    )
-                    .await
+                    match continue_after_steers(service, &storage, &initial, &mut state, context)
+                        .await
                     {
                         Ok(next_term) => {
                             termination = next_term;
@@ -195,17 +193,13 @@ async fn continue_after_steers(
     storage: &Storage,
     initial: &AdmittedInput,
     state: &mut RunState,
-    steers: Vec<AdmittedInput>,
     context: &RunContext,
 ) -> Result<RunTermination, LoopError> {
     let wait = wait(service, context)?;
     let (resolved, authority) = resolve::agent(service, initial.agent.as_ref(), context).await?;
     let mut seen = recovery::collect_seen(&state.messages)?;
     context.record.set_phase(ExecutionPhase::Preparing);
-    for steer in &steers {
-        history::commit_admitted_input(service, storage, steer, state, &wait, context, true)
-            .await?;
-    }
+    turn::commit_pending_steers(service, storage, state, &wait, context).await?;
     turn::drive_loop(
         service, storage, &resolved, &authority, state, &mut seen, &wait, context,
     )

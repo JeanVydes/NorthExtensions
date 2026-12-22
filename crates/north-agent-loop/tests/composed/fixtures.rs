@@ -35,6 +35,7 @@ north-agent-loop = { path = \"../../../crates/north-agent-loop\" }
 north-conversations = { path = \"../../../crates/north-conversations\" }
 norte-core = { workspace = true }
 async-trait = { workspace = true }
+serde_json = { workspace = true }
 tokio = { workspace = true }
 tokio-util = { workspace = true }
 ",
@@ -70,6 +71,10 @@ cardinality = "zero-or-more"
 [requires."north.agent-loop.execute"]
 version = "0.2.0"
 cardinality = "exactly-one"
+
+[requires."north.agent-loop.external-input"]
+version = "0.1.0"
+cardinality = "zero-or-one"
 
 [requires."north.conversations.store"]
 version = "0.2.0"

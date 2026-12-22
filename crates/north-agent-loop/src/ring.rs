@@ -1,7 +1,11 @@
-//! Bounded per-execution observation ring buffer and terminal completion state.
+//! Event- and byte-bounded per-execution observation ring buffer and immutable
+//! terminal completion state.
 //!
-//! Observers never block execution. When bounded capacity fills, oldest records
-//! are evicted and lagging cursors observe `gap = true`.
+//! Observers never block execution. Both event count and aggregate retained
+//! bytes are strictly enforced; when either bound fills, oldest records are
+//! evicted and lagging cursors observe `gap = true`. Terminal results are
+//! immutable for their entire retention lifetime so every caller querying a
+//! retained execution receives the exact same outcome or error.
 
 use crate::error::LoopError;
 use crate::identity::{LoopExecutionId, ObservationCursor};
@@ -20,111 +24,31 @@ pub(crate) struct ExecutionRecord {
     terminal: Arc<Notify>,
 }
 
-enum TerminalState {
-    Ok(RunOutcome),
-    Err {
-        primary: Option<LoopError>,
-        fallback: ErrorCategory,
-    },
-}
-
-#[derive(Clone, Copy)]
-enum ErrorCategory {
-    InvalidInput,
-    InvalidDeliveryPolicy,
-    UnknownAgent,
-    MissingDefaultAgent,
-    ConversationNotFound,
-    ExecutionNotFound,
-    ConversationUnavailable,
-    AlreadySubmitted,
-    InvalidHistory,
-    InvalidModelResponse,
-    DuplicateToolCall,
-    ToolUnavailable,
-    DisclosureDenied,
-    HistoryLimit,
-    RequestLimit,
-    Capacity,
-    PendingQueueFull,
-    ShuttingDown,
-    Cancelled,
-    DeadlineExceeded,
-    OutcomeUnknown,
-}
-
-impl ErrorCategory {
-    fn from_error(error: &LoopError) -> Self {
-        match error {
-            LoopError::InvalidInput => Self::InvalidInput,
-            LoopError::InvalidDeliveryPolicy => Self::InvalidDeliveryPolicy,
-            LoopError::UnknownAgent => Self::UnknownAgent,
-            LoopError::MissingDefaultAgent => Self::MissingDefaultAgent,
-            LoopError::ConversationNotFound => Self::ConversationNotFound,
-            LoopError::ExecutionNotFound => Self::ExecutionNotFound,
-            LoopError::ConversationUnavailable => Self::ConversationUnavailable,
-            LoopError::AlreadySubmitted => Self::AlreadySubmitted,
-            LoopError::InvalidHistory => Self::InvalidHistory,
-            LoopError::InvalidModelResponse => Self::InvalidModelResponse,
-            LoopError::DuplicateToolCall => Self::DuplicateToolCall,
-            LoopError::ToolUnavailable => Self::ToolUnavailable,
-            LoopError::DisclosureDenied => Self::DisclosureDenied,
-            LoopError::HistoryLimit => Self::HistoryLimit,
-            LoopError::RequestLimit => Self::RequestLimit,
-            LoopError::Capacity => Self::Capacity,
-            LoopError::PendingQueueFull => Self::PendingQueueFull,
-            LoopError::ShuttingDown => Self::ShuttingDown,
-            LoopError::Cancelled => Self::Cancelled,
-            LoopError::DeadlineExceeded => Self::DeadlineExceeded,
-            LoopError::OutcomeUnknown
-            | LoopError::ContinuityEvidence(_)
-            | LoopError::Resolution(_)
-            | LoopError::Discovery(_)
-            | LoopError::Inference(_)
-            | LoopError::ToolExecution(_)
-            | LoopError::Storage(_) => Self::OutcomeUnknown,
-        }
-    }
-
-    fn into_error(self) -> LoopError {
-        match self {
-            Self::InvalidInput => LoopError::InvalidInput,
-            Self::InvalidDeliveryPolicy => LoopError::InvalidDeliveryPolicy,
-            Self::UnknownAgent => LoopError::UnknownAgent,
-            Self::MissingDefaultAgent => LoopError::MissingDefaultAgent,
-            Self::ConversationNotFound => LoopError::ConversationNotFound,
-            Self::ExecutionNotFound => LoopError::ExecutionNotFound,
-            Self::ConversationUnavailable => LoopError::ConversationUnavailable,
-            Self::AlreadySubmitted => LoopError::AlreadySubmitted,
-            Self::InvalidHistory => LoopError::InvalidHistory,
-            Self::InvalidModelResponse => LoopError::InvalidModelResponse,
-            Self::DuplicateToolCall => LoopError::DuplicateToolCall,
-            Self::ToolUnavailable => LoopError::ToolUnavailable,
-            Self::DisclosureDenied => LoopError::DisclosureDenied,
-            Self::HistoryLimit => LoopError::HistoryLimit,
-            Self::RequestLimit => LoopError::RequestLimit,
-            Self::Capacity => LoopError::Capacity,
-            Self::PendingQueueFull => LoopError::PendingQueueFull,
-            Self::ShuttingDown => LoopError::ShuttingDown,
-            Self::Cancelled => LoopError::Cancelled,
-            Self::DeadlineExceeded => LoopError::DeadlineExceeded,
-            Self::OutcomeUnknown => LoopError::OutcomeUnknown,
-        }
-    }
+struct RingEntry {
+    record: ObservationRecord,
+    bytes: usize,
 }
 
 struct RingState {
     phase: ExecutionPhase,
     next_seq: u64,
     capacity: usize,
-    events: VecDeque<ObservationRecord>,
+    max_bytes: usize,
+    retained_bytes: usize,
+    events: VecDeque<RingEntry>,
     stream_gap: bool,
-    terminal: Option<TerminalState>,
+    terminal: Option<Result<RunOutcome, LoopError>>,
 }
 
 impl ExecutionRecord {
-    /// Creates a fresh observation record in `Pending` phase.
-    pub(crate) fn new(id: LoopExecutionId, conversation: ConversationId, capacity: usize) -> Self {
+    /// Creates a fresh observation record in `Pending` phase with strict event
+    /// count and byte budgets.
+    pub(crate) fn new(
+        id: LoopExecutionId,
+        conversation: ConversationId,
+        capacity: usize,
+        max_bytes: usize,
+    ) -> Self {
         Self {
             id,
             conversation,
@@ -132,6 +56,8 @@ impl ExecutionRecord {
                 phase: ExecutionPhase::Pending,
                 next_seq: 1,
                 capacity: capacity.max(1),
+                max_bytes: max_bytes.max(256),
+                retained_bytes: 0,
                 events: VecDeque::new(),
                 stream_gap: false,
                 terminal: None,
@@ -151,11 +77,11 @@ impl ExecutionRecord {
     pub(crate) fn termination(&self) -> Option<RunTermination> {
         let guard = self.state.lock().ok()?;
         match guard.terminal.as_ref()? {
-            TerminalState::Ok(outcome) => Some(outcome.termination),
-            TerminalState::Err { fallback, .. } => Some(match fallback {
-                ErrorCategory::Cancelled | ErrorCategory::ShuttingDown => RunTermination::Cancelled,
-                ErrorCategory::DeadlineExceeded => RunTermination::DeadlineExceeded,
-                ErrorCategory::HistoryLimit => RunTermination::HistoryLimit,
+            Ok(outcome) => Some(outcome.termination),
+            Err(error) => Some(match error {
+                LoopError::Cancelled | LoopError::ShuttingDown => RunTermination::Cancelled,
+                LoopError::DeadlineExceeded => RunTermination::DeadlineExceeded,
+                LoopError::HistoryLimit => RunTermination::HistoryLimit,
                 _ => RunTermination::Failed,
             }),
         }
@@ -187,25 +113,16 @@ impl ExecutionRecord {
         }
     }
 
-    /// Publishes the terminal outcome or error and wakes all waiters.
+    /// Publishes the immutable terminal outcome or error and wakes all waiters.
     pub(crate) fn finish(&self, result: Result<RunOutcome, LoopError>) {
         if let Ok(mut guard) = self.state.lock() {
             guard.phase = ExecutionPhase::Terminal;
-            match result {
-                Ok(outcome) => {
-                    guard.push(ObservationEvent::Terminal {
-                        outcome: Box::new(outcome.clone()),
-                    });
-                    guard.terminal = Some(TerminalState::Ok(outcome));
-                }
-                Err(error) => {
-                    let fallback = ErrorCategory::from_error(&error);
-                    guard.terminal = Some(TerminalState::Err {
-                        primary: Some(error),
-                        fallback,
-                    });
-                }
+            if let Ok(outcome) = &result {
+                guard.push(ObservationEvent::Terminal {
+                    outcome: Box::new(outcome.clone()),
+                });
             }
+            guard.terminal = Some(result);
         }
         self.terminal.notify_waiters();
     }
@@ -214,31 +131,26 @@ impl ExecutionRecord {
     pub(crate) fn terminal_outcome(&self) -> Option<RunOutcome> {
         let guard = self.state.lock().ok()?;
         match guard.terminal.as_ref()? {
-            TerminalState::Ok(outcome) => Some(outcome.clone()),
-            TerminalState::Err { .. } => None,
+            Ok(outcome) => Some(outcome.clone()),
+            Err(_) => None,
         }
     }
 
-    /// Awaits terminal completion, returning the exact primary `LoopError` or
-    /// cloned `RunOutcome`.
+    /// Awaits terminal completion, returning an immutable clone of the settled
+    /// `RunOutcome` or `LoopError`.
     pub(crate) async fn wait(&self) -> Result<RunOutcome, LoopError> {
         loop {
             let notified = self.terminal.notified();
-            if let Some(done) = self.take_terminal() {
+            if let Some(done) = self.read_terminal() {
                 return done;
             }
             notified.await;
         }
     }
 
-    fn take_terminal(&self) -> Option<Result<RunOutcome, LoopError>> {
-        let mut guard = self.state.lock().ok()?;
-        match guard.terminal.as_mut()? {
-            TerminalState::Ok(outcome) => Some(Ok(outcome.clone())),
-            TerminalState::Err { primary, fallback } => {
-                Some(Err(primary.take().unwrap_or_else(|| fallback.into_error())))
-            }
-        }
+    fn read_terminal(&self) -> Option<Result<RunOutcome, LoopError>> {
+        let guard = self.state.lock().ok()?;
+        guard.terminal.clone()
     }
 
     /// Reads one bounded observation page starting strictly after `request.after`.
@@ -255,7 +167,7 @@ impl ExecutionRecord {
                 outcome: None,
             };
         };
-        let earliest = guard.events.front().map(|rec| rec.cursor);
+        let earliest = guard.events.front().map(|entry| entry.record.cursor);
         let evicted_gap = match (request.after, earliest) {
             (Some(after), Some(first)) => first.get() > after.get().saturating_add(1),
             (None, Some(first)) => first.get() > 1,
@@ -265,13 +177,17 @@ impl ExecutionRecord {
         let events: Vec<ObservationRecord> = guard
             .events
             .iter()
-            .filter(|rec| request.after.is_none_or(|after| rec.cursor > after))
+            .filter(|entry| {
+                request
+                    .after
+                    .is_none_or(|after| entry.record.cursor > after)
+            })
             .take(limit)
-            .cloned()
+            .map(|entry| entry.record.clone())
             .collect();
         let next_cursor = events.last().map(|rec| rec.cursor).or(request.after);
         let outcome = match guard.terminal.as_ref() {
-            Some(TerminalState::Ok(outcome)) => Some(outcome.clone()),
+            Some(Ok(outcome)) => Some(outcome.clone()),
             _ => None,
         };
         ObservationPage {
@@ -289,11 +205,53 @@ impl ExecutionRecord {
 
 impl RingState {
     fn push(&mut self, event: ObservationEvent) {
+        let bytes = event_bytes(&event);
         let cursor = ObservationCursor::new(self.next_seq);
         self.next_seq = self.next_seq.saturating_add(1);
-        if self.events.len() >= self.capacity {
-            let _ = self.events.pop_front();
+        if bytes > self.max_bytes {
+            self.stream_gap = true;
+            return;
         }
-        self.events.push_back(ObservationRecord { cursor, event });
+        while self.events.len() >= self.capacity
+            || self.retained_bytes.saturating_add(bytes) > self.max_bytes
+        {
+            let Some(evicted) = self.events.pop_front() else {
+                break;
+            };
+            self.retained_bytes = self.retained_bytes.saturating_sub(evicted.bytes);
+        }
+        self.retained_bytes = self.retained_bytes.saturating_add(bytes);
+        self.events.push_back(RingEntry {
+            record: ObservationRecord { cursor, event },
+            bytes,
+        });
+    }
+}
+
+fn event_bytes(event: &ObservationEvent) -> usize {
+    const FIXED: usize = 64;
+    match event {
+        ObservationEvent::ProvisionalTextDelta { text, .. }
+        | ObservationEvent::ProvisionalReasoningDelta { text, .. } => {
+            FIXED.saturating_add(text.len())
+        }
+        ObservationEvent::ToolProgress { message, .. } => FIXED.saturating_add(message.len()),
+        ObservationEvent::ToolStarted { name, .. }
+        | ObservationEvent::ProvisionalToolCallStarted { name, .. } => {
+            FIXED.saturating_add(name.as_str().len())
+        }
+        ObservationEvent::InferenceStarted { execution, .. } => {
+            FIXED.saturating_add(execution.as_str().len())
+        }
+        ObservationEvent::Terminal { outcome } => {
+            128_usize.saturating_add(outcome.usage.attempts.len().saturating_mul(96))
+        }
+        ObservationEvent::PhaseChanged { .. }
+        | ObservationEvent::RetryScheduled { .. }
+        | ObservationEvent::RetryStarted { .. }
+        | ObservationEvent::MessageCommitted { .. }
+        | ObservationEvent::ToolSettled { .. }
+        | ObservationEvent::PendingInputConsumed { .. }
+        | ObservationEvent::UsageUpdated { .. } => FIXED,
     }
 }

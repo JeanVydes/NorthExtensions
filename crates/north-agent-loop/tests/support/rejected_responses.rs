@@ -132,8 +132,14 @@ async fn valid_batch_survives_evidence_failure_without_effects() -> R {
     .await?;
     assert!(fixture.result()?.contains("ContinuityEvidence"));
     let history = fixture.history()?;
-    assert_eq!(history.len(), 2);
-    assert_eq!(history.last().ok_or("assistant")?.parts, parts);
+    assert_eq!(history.len(), 3);
+    assert_eq!(history.get(1).ok_or("assistant")?.parts, parts);
+    let settled = history.get(2).ok_or("settled tool result")?;
+    assert_eq!(settled.role, Role::Tool);
+    assert!(settled.parts.iter().any(|part| matches!(
+        part,
+        Part::ToolResult(result) if result.is_error
+    )));
     assert_eq!(tools::calls(&fixture.root, PROVIDER)?, Vec::<String>::new());
     fixture.stop().await
 }

@@ -16,12 +16,18 @@ mod fixtures;
 mod icr;
 #[path = "composed/loop_client.rs"]
 mod loop_client;
+#[path = "composed/loop_client_dto.rs"]
+mod loop_client_dto;
 #[path = "composed/loop_e2e.rs"]
 mod loop_e2e;
 #[path = "composed/loop_setup.rs"]
 mod loop_setup;
 #[path = "composed/support.rs"]
 mod support;
+#[path = "composed/witness_suite.rs"]
+mod witness_suite;
+#[path = "composed/witness_suite_ext.rs"]
+mod witness_suite_ext;
 
 use config::{write_loop_config, write_loop_service_config};
 use daemon::spawn;
@@ -76,7 +82,7 @@ async fn composed_loop_service_reaches_an_independent_consumer() -> R {
     write_loop_service_config(&config_path, &repo, &rev, &registry)?;
     run_once(&artifact, &config_path)?;
     let marker = read_at(&plugin_dir(&instance, "example.loop-consumer")?.join("marker.txt"))?;
-    assert_eq!(marker, "loop=cancelled\n");
+    assert_eq!(marker, "loop=unauthorized\n");
     let probe = plugin_dir(&instance, "example.loop-consumer")?.join("filesystem.txt");
     assert_eq!(read_at(&probe)?, "absent");
     filesystem::enable_and_run(&dir, &repo, &rev, &instance, &config_path).await

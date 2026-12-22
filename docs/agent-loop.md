@@ -62,11 +62,14 @@ It requires the following services:
 
 It provides:
 
-- `north.agent-loop.execute` `0.2.0` (`AgentLoopContract`, shared, also exposed as
-  a supervised RAEP operation of the same name and version).
+- `north.agent-loop.execute` `0.2.0` (`AgentLoopContract`, published via
+  `ExtensionContext::publish_scoped` with fail-closed operator authorization,
+  and also exposed as a principal-authenticated supervised RAEP operation of
+  the same name and version supporting text and multimodal native `parts`).
 - `north.agent-loop.external-input` `0.1.0` (`ExternalInputContract`, published
   via `ExtensionContext::publish_scoped` so each consuming extension is bound
-  permanently to its host-authenticated `ExtensionId`).
+  permanently to its host-authenticated `ExtensionId` and enforced against
+  per-conversation operator grants).
 
 The host inference grants are ordinary extension grants, for example:
 
@@ -115,11 +118,21 @@ max_total_pending = 512
 [observation]
 max_retained_executions = 256
 max_events_per_execution = 512
+max_bytes = 524288
 
 [retry]
 max_retries = 3
 base_delay_ms = 1000
 max_delay_ms = 30000
+
+[authority]
+# Fail-closed defaults: no extension may act on behalf of a human user or
+# deliver external inputs unless explicitly granted here.
+interactive_extensions = []
+# [[authority.external_inputs]]
+# extension = "example.notifier"
+# conversations = ["<conversation-id>"]
+# # or all_conversations = true
 ```
 
 Limits are validated at startup: zero is rejected where a positive value is
@@ -262,12 +275,17 @@ reconstruct deployment fingerprints, strip opaque tokens or edit historical
 messages. A host rejection of incompatible continuity is propagated as a
 typed failure.
 
-## Settled inference
+## Streaming inference and bounded observation
 
-`InferenceService::infer` returns the settled `Accumulated`; the loop is
-asynchronous but does not expose token-by-token streaming. Tool progress
-available through the native `ToolContext` remains the tool provider's
-concern. The loop does not fabricate streaming by splitting completed text.
+`InferenceService::infer_stream` provides supervised native `StreamEvent`
+deltas, host `ExecutionId` correlation, bounded backpressure with gap
+reporting, delivery-time revocation enforcement, and partial usage recovery on
+cancellation or stream failure. The loop forwards provisional deltas, tool
+progress chunks, phase transitions, and terminal outcomes into an event- and
+byte-bounded per-execution observation ring (`max_events_per_execution`,
+`max_bytes`). Opaque provider continuity tokens are never exposed in
+observations, and terminal outcomes or errors remain immutable across repeated
+reconciliation queries.
 
 ## Authority model
 

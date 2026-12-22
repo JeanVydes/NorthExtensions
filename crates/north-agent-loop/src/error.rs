@@ -4,10 +4,11 @@
 //! payloads and executor diagnostics are never printed.
 
 use std::fmt;
+use std::sync::Arc;
 use thiserror::Error;
 
 /// One loop execution, control action, or the loop service failed.
-#[derive(Error)]
+#[derive(Clone, Error)]
 #[non_exhaustive]
 pub enum LoopError {
     /// The request or its native message is not a valid user input.
@@ -17,6 +18,14 @@ pub enum LoopError {
     /// is invalid.
     #[error("invalid delivery policy")]
     InvalidDeliveryPolicy,
+    /// A previously admitted `InputId` was reused with semantically different
+    /// content, provenance, agent, identity, or delivery/wake policy.
+    #[error("input identity reused with conflicting content or policy")]
+    InputConflict,
+    /// The caller is not authorized to perform this action or deliver to the
+    /// target conversation.
+    #[error("caller is not authorized")]
+    Unauthorized,
     /// The requested agent identity is not registered.
     #[error("unknown agent")]
     UnknownAgent,
@@ -53,7 +62,7 @@ pub enum LoopError {
     DisclosureDenied,
     /// The completed inference could not produce continuity evidence.
     #[error("continuity evidence unavailable")]
-    ContinuityEvidence(#[source] north_inference_api::EvidenceError),
+    ContinuityEvidence(#[source] Arc<north_inference_api::EvidenceError>),
     /// The configured history bound was exhausted.
     #[error("history limit exceeded")]
     HistoryLimit,
@@ -81,19 +90,19 @@ pub enum LoopError {
 
     /// An agent definition could not be resolved.
     #[error("agent resolution failed")]
-    Resolution(#[source] north_agents::AgentResolutionError),
+    Resolution(#[source] Arc<north_agents::AgentResolutionError>),
     /// Tool discovery or composition failed.
     #[error("tool discovery failed")]
-    Discovery(#[source] north_tools::ToolCompositionError),
+    Discovery(#[source] Arc<north_tools::ToolCompositionError>),
     /// Supervised inference failed.
     #[error("inference failed")]
-    Inference(#[source] north_inference_api::InferenceError),
+    Inference(#[source] Arc<north_inference_api::InferenceError>),
     /// A native tool executor failed.
     #[error("tool execution failed")]
-    ToolExecution(#[source] norte_core::Error),
+    ToolExecution(#[source] Arc<norte_core::Error>),
     /// Conversation storage failed.
     #[error("conversation storage failed")]
-    Storage(#[source] north_conversations::StoreError),
+    Storage(#[source] Arc<north_conversations::StoreError>),
 }
 
 impl fmt::Debug for LoopError {
@@ -101,6 +110,8 @@ impl fmt::Debug for LoopError {
         let category = match self {
             Self::InvalidInput => "InvalidInput",
             Self::InvalidDeliveryPolicy => "InvalidDeliveryPolicy",
+            Self::InputConflict => "InputConflict",
+            Self::Unauthorized => "Unauthorized",
             Self::UnknownAgent => "UnknownAgent",
             Self::MissingDefaultAgent => "MissingDefaultAgent",
             Self::ConversationNotFound => "ConversationNotFound",

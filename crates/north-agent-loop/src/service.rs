@@ -4,10 +4,10 @@
 mod api;
 
 use crate::LoopError;
-use crate::coordinator::{AdmittedInput, Coordinator, Dispatch};
+use crate::coordinator::{AdmittedInput, Coordinator, Dispatch, InputFingerprint};
 use crate::execution;
 use crate::identity::{InputId, LoopExecutionId};
-use crate::limits::LoopLimits;
+use crate::limits::{AuthorityPolicy, LoopLimits};
 use crate::outcome::ExecutionPhase;
 use crate::request::{DeliveryPolicy, RemovePendingOutcome, SubmitReceipt, WakePolicy};
 use crate::ring::ExecutionRecord;
@@ -44,6 +44,7 @@ pub(crate) struct LoopService {
 pub(crate) struct Inner {
     pub(crate) services: Services,
     pub(crate) limits: LoopLimits,
+    pub(crate) authority: AuthorityPolicy,
     permits: Arc<Semaphore>,
     pub(crate) shutdown: CancellationToken,
     pub(crate) coordinator: Mutex<Coordinator>,
@@ -101,7 +102,7 @@ impl RunContext {
 
 impl LoopService {
     /// Builds the service from injected capabilities.
-    pub(crate) fn new(services: Services, limits: LoopLimits) -> Self {
+    pub(crate) fn new(services: Services, limits: LoopLimits, authority: AuthorityPolicy) -> Self {
         Self {
             inner: Arc::new(Inner {
                 services,
@@ -110,6 +111,7 @@ impl LoopService {
                 coordinator: Mutex::new(Coordinator::new()),
                 tasks: TaskTracker::new(),
                 limits,
+                authority,
             }),
         }
     }
@@ -152,6 +154,16 @@ impl Inner {
         delivery: DeliveryPolicy,
         wake: WakePolicy,
     ) -> Result<SubmitReceipt, LoopError> {
+        let fingerprint = InputFingerprint::compute(
+            conversation,
+            agent.as_ref(),
+            operation,
+            item,
+            &message,
+            &provenance,
+            delivery,
+            wake,
+        )?;
         let admitted = AdmittedInput {
             conversation,
             agent,
@@ -162,6 +174,8 @@ impl Inner {
             provenance,
             delivery,
             wake,
+            fingerprint,
+            in_flight: false,
             preallocated: None,
         };
         let (receipt, dispatch) = {

@@ -105,7 +105,7 @@ async fn exercise(fault: Fault) -> R {
             );
             assert_eq!(fixture.inference.requests()?.len(), 2);
         }
-        Fault::None => return Err("missing fault".into()),
+        Fault::None | Fault::SteerUser => return Err("missing fault".into()),
     }
     fixture.stop().await?;
     source.stop().await?;

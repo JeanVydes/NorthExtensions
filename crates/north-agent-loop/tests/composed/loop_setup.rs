@@ -17,7 +17,30 @@ pub(super) struct ProviderRequest {
 #[derive(Deserialize)]
 pub(super) struct ProviderMessage {
     pub(super) role: String,
-    pub(super) content: Option<String>,
+    #[serde(default)]
+    pub(super) content: Option<ProviderContent>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub(super) enum ProviderContent {
+    Text(String),
+    Parts(Vec<ProviderContentPart>),
+}
+
+#[derive(Deserialize)]
+pub(super) struct ProviderContentPart {
+    #[serde(default)]
+    pub(super) text: Option<String>,
+}
+
+impl ProviderMessage {
+    pub(super) fn text(&self) -> Option<&str> {
+        match self.content.as_ref()? {
+            ProviderContent::Text(text) => Some(text.as_str()),
+            ProviderContent::Parts(parts) => parts.iter().find_map(|p| p.text.as_deref()),
+        }
+    }
 }
 
 pub(super) struct Witness {

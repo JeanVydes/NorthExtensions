@@ -27,9 +27,9 @@ pub(super) async fn agent(
             &limits,
         ) => discovered,
     };
-    let snapshot = discovered.map_err(LoopError::Discovery)?;
+    let snapshot = discovered.map_err(|err| LoopError::Discovery(std::sync::Arc::new(err)))?;
     let resolved = definition
         .resolve(service.inner.services.models.as_ref(), &snapshot)
-        .map_err(LoopError::Resolution)?;
+        .map_err(|err| LoopError::Resolution(std::sync::Arc::new(err)))?;
     Ok((resolved, snapshot))
 }

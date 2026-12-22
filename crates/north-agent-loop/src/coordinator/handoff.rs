@@ -1,10 +1,8 @@
-//! Steering extraction, linearized terminal handoff, shutdown, and bounded
-//! state reclamation for [`super::Coordinator`].
+//! Commit-before-remove steering, linearized terminal handoff, starvation-free
+//! cross-conversation fairness, shutdown, and effective bounded reclamation.
 
 use super::Coordinator;
-use super::types::{
-    ActiveSlot, AdmittedInput, Dispatch, ExecutionEntry, InputState, SteerBoundary,
-};
+use super::types::{ActiveSlot, AdmittedInput, Dispatch, InputState, SteerBoundary};
 use crate::error::LoopError;
 use crate::identity::{InputId, LoopExecutionId};
 use crate::limits::LoopLimits;
@@ -12,56 +10,79 @@ use crate::outcome::RunOutcome;
 use crate::request::{DeliveryPolicy, WakePolicy};
 use crate::ring::ExecutionRecord;
 use north_conversations::{ConversationId, MessageRef};
-use std::collections::VecDeque;
 use std::sync::Arc;
 use tokio::sync::OwnedSemaphorePermit;
 use tokio_util::sync::CancellationToken;
 
 impl Coordinator {
-    /// Atomically drains pending `Steer` inputs for `execution` at a valid
-    /// transcript boundary.
-    pub(crate) fn take_steers(
+    /// Marks the oldest pending `Steer` input as in-flight and returns a clone
+    /// WITHOUT removing it from the pending queue. Removal happens only in
+    /// [`Self::complete_steer`] after durable commit succeeds; on commit failure
+    /// [`Self::abort_steer`] leaves it safely pending.
+    pub(crate) fn begin_next_steer(
         &mut self,
         conversation: ConversationId,
         execution: LoopExecutionId,
-    ) -> Vec<AdmittedInput> {
-        let Some(slot) = self.conversations.get_mut(&conversation) else {
-            return Vec::new();
-        };
+    ) -> Option<AdmittedInput> {
+        let slot = self.conversations.get_mut(&conversation)?;
         if slot.active.as_ref().map(|a| a.id) != Some(execution) {
-            return Vec::new();
+            return None;
         }
-        let mut taken = Vec::new();
-        let mut kept = VecDeque::with_capacity(slot.pending.len());
-        while let Some(item) = slot.pending.pop_front() {
-            if item.delivery == DeliveryPolicy::Steer {
-                self.total_pending = self.total_pending.saturating_sub(1);
-                if let Some(entry) = self.inputs.get_mut(&(conversation, item.input)) {
-                    let owner = entry.owner().clone();
-                    *entry = InputState::Active { owner, execution };
-                }
-                taken.push(item);
-            } else {
-                kept.push_back(item);
-            }
-        }
-        slot.pending = kept;
-        taken
+        let item = slot
+            .pending
+            .iter_mut()
+            .find(|item| item.delivery == DeliveryPolicy::Steer && !item.in_flight)?;
+        item.in_flight = true;
+        Some(item.clone())
     }
 
-    /// Step A of the linearized terminal boundary: if steers arrived, continue;
-    /// otherwise mark `finishing = true` so the writer can be released before
-    /// publishing `Terminal` or starting a queued execution.
+    /// Removes a committed steer from the pending queue and transitions its
+    /// input state to `Committed` with bounded terminal retention.
+    pub(crate) fn complete_steer(
+        &mut self,
+        conversation: ConversationId,
+        input_id: InputId,
+        execution: LoopExecutionId,
+        reference: MessageRef,
+        limits: &LoopLimits,
+    ) {
+        if let Some(slot) = self.conversations.get_mut(&conversation)
+            && let Some(pos) = slot.pending.iter().position(|item| item.input == input_id)
+        {
+            let _ = slot.pending.remove(pos);
+            self.total_pending = self.total_pending.saturating_sub(1);
+        }
+        self.mark_committed(conversation, input_id, execution, reference, limits);
+    }
+
+    /// Restores an in-flight steer to ordinary pending state if its storage
+    /// commit failed before confirmation, preserving it and all later steers.
+    pub(crate) fn abort_steer(&mut self, conversation: ConversationId, input_id: InputId) {
+        if let Some(slot) = self.conversations.get_mut(&conversation)
+            && let Some(item) = slot.pending.iter_mut().find(|item| item.input == input_id)
+        {
+            item.in_flight = false;
+        }
+    }
+
+    /// Step A of the linearized terminal boundary: if any pending steer exists,
+    /// keep the writer and continue; otherwise mark `finishing = true` so the
+    /// writer can be released before publishing `Terminal` or handing off work.
     pub(crate) fn check_steer_or_begin_finish(
         &mut self,
         conversation: ConversationId,
         execution: LoopExecutionId,
     ) -> SteerBoundary {
-        if !self.shutting_down {
-            let steers = self.take_steers(conversation, execution);
-            if !steers.is_empty() {
-                return SteerBoundary::Continue(steers);
-            }
+        if !self.shutting_down
+            && self.conversations.get(&conversation).is_some_and(|slot| {
+                slot.active.as_ref().map(|a| a.id) == Some(execution)
+                    && slot
+                        .pending
+                        .iter()
+                        .any(|item| item.delivery == DeliveryPolicy::Steer)
+            })
+        {
+            return SteerBoundary::Continue;
         }
         if let Some(slot) = self.conversations.get_mut(&conversation)
             && let Some(active) = slot.active.as_mut()
@@ -72,27 +93,38 @@ impl Coordinator {
         SteerBoundary::ReadyToRelease
     }
 
-    /// Records that `input_id` was atomically committed at `reference`.
+    /// Records that `input_id` was atomically committed at `reference` and
+    /// enforces bounded terminal input retention.
     pub(crate) fn mark_committed(
         &mut self,
         conversation: ConversationId,
         input_id: InputId,
         execution: LoopExecutionId,
         reference: MessageRef,
+        limits: &LoopLimits,
     ) {
-        if let Some(entry) = self.inputs.get_mut(&(conversation, input_id)) {
+        let key = (conversation, input_id);
+        if let Some(entry) = self.inputs.get_mut(&key) {
             let owner = entry.owner().clone();
+            let fingerprint = entry.fingerprint();
+            let was_committed = matches!(entry, InputState::Committed { .. });
             *entry = InputState::Committed {
                 owner,
+                fingerprint,
                 execution,
                 reference: Some(reference),
             };
+            if !was_committed {
+                self.terminal_input_order.push_back(key);
+                self.evict_terminal_inputs(limits);
+            }
         }
     }
 
     /// Step C of the linearized terminal boundary (called ONLY after the
     /// conversation writer is released): publishes terminal state, clears
-    /// `active`, and hands off the global permit to the next runnable work.
+    /// `active`, and hands off the global permit in starvation-free round-robin
+    /// order across waiting conversations.
     pub(crate) fn finalize_and_handoff(
         &mut self,
         conversation: ConversationId,
@@ -108,51 +140,52 @@ impl Coordinator {
             self.retained_order.push_back(execution);
         }
         self.evict_retained(limits);
-        if let Some(slot) = self.conversations.get_mut(&conversation)
-            && slot.active.as_ref().map(|a| a.id) == Some(execution)
-        {
-            slot.active = None;
+        let initial_input = self.conversations.get_mut(&conversation).and_then(|slot| {
+            if slot.active.as_ref().map(|a| a.id) == Some(execution) {
+                slot.active.take().map(|a| a.initial_input)
+            } else {
+                None
+            }
+        });
+        if let Some(input_id) = initial_input {
+            let key = (conversation, input_id);
+            if matches!(self.inputs.get(&key), Some(InputState::Active { .. })) {
+                self.inputs.remove(&key);
+            }
         }
         if self.shutting_down {
             self.prune_conversation(conversation);
             return None;
         }
-        if let Some(next_input) = self.pop_runnable(conversation) {
-            return Some(self.start_execution(next_input, permit, shutdown, limits));
+        if self.has_runnable(conversation) {
+            if !self.waiting_conversations.contains(&conversation) {
+                self.waiting_conversations.push_back(conversation);
+            }
+        } else {
+            self.prune_conversation(conversation);
         }
-        self.prune_conversation(conversation);
-        while let Some(waiting_conv) = self.waiting_conversations.pop_front() {
+        while let Some(next_conv) = self.waiting_conversations.pop_front() {
             if self
                 .conversations
-                .get(&waiting_conv)
+                .get(&next_conv)
                 .is_some_and(|s| s.active.is_some())
             {
                 continue;
             }
-            if let Some(next_input) = self.pop_runnable(waiting_conv) {
+            if let Some(next_input) = self.pop_runnable(next_conv) {
                 return Some(self.start_execution(next_input, permit, shutdown, limits));
             }
-            self.prune_conversation(waiting_conv);
+            self.prune_conversation(next_conv);
         }
         None
     }
 
-    /// Transitions the coordinator into shutdown, cancelling active runs and
-    /// failing any queued preallocated replacements cleanly.
-    pub(crate) fn begin_shutdown(&mut self) {
-        self.shutting_down = true;
-        self.waiting_conversations.clear();
-        for slot in self.conversations.values_mut() {
-            if let Some(active) = &slot.active {
-                active.cancel.cancel();
-            }
-            while let Some(pending) = slot.pending.pop_front() {
-                self.total_pending = self.total_pending.saturating_sub(1);
-                if let Some(pre) = pending.preallocated {
-                    pre.record.finish(Err(LoopError::ShuttingDown));
-                }
-            }
-        }
+    fn has_runnable(&self, conversation: ConversationId) -> bool {
+        self.conversations.get(&conversation).is_some_and(|slot| {
+            slot.pending.iter().any(|item| {
+                item.delivery == DeliveryPolicy::Interrupt || item.wake == WakePolicy::WakeIfIdle
+            })
+        })
     }
 
     pub(super) fn pop_runnable(&mut self, conversation: ConversationId) -> Option<AdmittedInput> {
@@ -196,23 +229,26 @@ impl Coordinator {
                 id,
                 conv,
                 limits.max_observations_per_execution.get(),
+                limits.max_observation_bytes.get(),
             ));
             self.insert_execution(id, cancel.clone(), Arc::clone(&record), true);
             (id, cancel, record)
         };
         let key = (conv, input.input);
         let owner = input.provenance.clone();
-        self.record_input(
+        let fingerprint = input.fingerprint;
+        self.inputs.insert(
             key,
             InputState::Active {
                 owner,
+                fingerprint,
                 execution: id,
             },
-            limits,
         );
         let slot = self.conversations.entry(conv).or_default();
         slot.active = Some(ActiveSlot {
             id,
+            initial_input: input.input,
             cancel: cancel.clone(),
             finishing: false,
         });
@@ -222,70 +258,6 @@ impl Coordinator {
             cancel,
             record,
             permit,
-        }
-    }
-
-    pub(super) fn insert_execution(
-        &mut self,
-        id: LoopExecutionId,
-        cancel: CancellationToken,
-        record: Arc<ExecutionRecord>,
-        active: bool,
-    ) {
-        self.executions.insert(
-            id,
-            ExecutionEntry {
-                cancel,
-                record,
-                active,
-            },
-        );
-    }
-
-    pub(super) fn record_input(
-        &mut self,
-        key: (ConversationId, InputId),
-        state: InputState,
-        limits: &LoopLimits,
-    ) {
-        if !self.inputs.contains_key(&key) {
-            self.input_order.push_back(key);
-        }
-        self.inputs.insert(key, state);
-        let max_inputs = limits.max_retained_executions.get().saturating_mul(4);
-        while self.input_order.len() > max_inputs {
-            let Some(oldest) = self.input_order.front().copied() else {
-                break;
-            };
-            if matches!(
-                self.inputs.get(&oldest),
-                Some(InputState::Pending { .. } | InputState::Active { .. })
-            ) {
-                break;
-            }
-            let _ = self.input_order.pop_front();
-            self.inputs.remove(&oldest);
-        }
-    }
-
-    pub(super) fn prune_conversation(&mut self, conv: ConversationId) {
-        if self
-            .conversations
-            .get(&conv)
-            .is_some_and(|slot| slot.active.is_none() && slot.pending.is_empty())
-        {
-            self.conversations.remove(&conv);
-        }
-    }
-
-    fn evict_retained(&mut self, limits: &LoopLimits) {
-        while self.retained_order.len() > limits.max_retained_executions.get() {
-            let Some(oldest) = self.retained_order.pop_front() else {
-                break;
-            };
-            if self.executions.get(&oldest).is_some_and(|e| !e.active) {
-                self.executions.remove(&oldest);
-            }
         }
     }
 }

@@ -123,6 +123,6 @@ fn storage(error: StoreError) -> LoopError {
         StoreError::OutcomeUnknown { .. } => LoopError::OutcomeUnknown,
         StoreError::Cancelled => LoopError::Cancelled,
         StoreError::TimedOut => LoopError::DeadlineExceeded,
-        other => LoopError::Storage(other),
+        other => LoopError::Storage(std::sync::Arc::new(other)),
     }
 }

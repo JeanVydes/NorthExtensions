@@ -1,11 +1,13 @@
-//! Core turn loop: steering consumption, inference step, assistant commit, and
-//! tool batch orchestration.
+//! Core turn loop: commit-before-remove steering consumption, inference step,
+//! assistant commit with continuity settlement, and tool batch orchestration.
 
 use super::RunState;
 use super::history;
 use super::inference;
+use super::settlement;
 use super::tools;
 use crate::LoopError;
+use crate::observe::ToolSettlementKind;
 use crate::outcome::RunTermination;
 use crate::persistence::Storage;
 use crate::service::{LoopService, RunContext};
@@ -13,6 +15,7 @@ use north_agents::ResolvedAgent;
 use north_conversations::{MessageEvidence, Wait};
 use north_tools::ToolSnapshot;
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 enum Decision {
     Terminal(RunTermination),
@@ -87,8 +90,22 @@ pub(super) async fn drive_loop(
         if let Some(attempt) = state.usage.attempts.get_mut(attempt_idx) {
             attempt.committed_message = Some(reference);
         }
-        continuity.map_err(LoopError::ContinuityEvidence)?;
         state.last_assistant = Some(reference);
+        if let Err(evidence_err) = continuity {
+            if !calls.is_empty() {
+                settlement::settle_calls(
+                    service,
+                    storage,
+                    state,
+                    &calls,
+                    settlement::TOOL_NOT_EXECUTED_ABORTED,
+                    ToolSettlementKind::NotExecuted,
+                    context,
+                )
+                .await?;
+            }
+            return Err(LoopError::ContinuityEvidence(Arc::new(evidence_err)));
+        }
         match decision {
             Decision::Terminal(termination) => return Ok(termination),
             Decision::Tools => {
@@ -103,25 +120,38 @@ pub(super) async fn drive_loop(
     }
 }
 
-async fn commit_pending_steers(
+/// Commits pending `Steer` inputs one by one, removing each steer from the
+/// pending queue ONLY after its storage commit succeeds. If a commit fails,
+/// that steer and every subsequent pending steer remain intact in the queue.
+pub(super) async fn commit_pending_steers(
     service: &LoopService,
     storage: &Storage,
     state: &mut RunState,
     wait: &Wait,
     context: &RunContext,
 ) -> Result<(), LoopError> {
-    let steers = {
-        let mut coord = service
-            .inner
-            .coordinator
-            .lock()
-            .map_err(|_| LoopError::OutcomeUnknown)?;
-        coord.take_steers(state.snapshot.conversation_id, context.execution)
-    };
-    for steer in &steers {
-        history::commit_admitted_input(service, storage, steer, state, wait, context, true).await?;
+    loop {
+        let next = {
+            let mut coord = service
+                .inner
+                .coordinator
+                .lock()
+                .map_err(|_| LoopError::OutcomeUnknown)?;
+            coord.begin_next_steer(state.snapshot.conversation_id, context.execution)
+        };
+        let Some(steer) = next else {
+            return Ok(());
+        };
+        if let Err(err) =
+            history::commit_admitted_input(service, storage, &steer, state, wait, context, true)
+                .await
+        {
+            if let Ok(mut coord) = service.inner.coordinator.lock() {
+                coord.abort_steer(steer.conversation, steer.input);
+            }
+            return Err(err);
+        }
     }
-    Ok(())
 }
 
 fn classify(finish: &norte_core::FinishReason, calls_empty: bool) -> Result<Decision, LoopError> {

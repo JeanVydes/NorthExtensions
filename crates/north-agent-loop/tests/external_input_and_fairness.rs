@@ -55,7 +55,10 @@ async fn start_fixture(
 async fn external_input_stamps_host_authenticated_provenance_and_isolates_ownership() -> R {
     let gate = Arc::new(inference::Gate::default());
     let (fixture, conv, _) = start_fixture(
-        None,
+        Some(
+            "[authority]\ninteractive_extensions = [\"example.loop-consumer\"]\n[[authority.external_inputs]]\nextension = \"example.loop-consumer\"\nall_conversations = true\n"
+                .to_owned(),
+        ),
         vec![
             inference::Response::Gate(Arc::clone(&gate)),
             inference::Response::Text("acknowledged".to_owned()),
