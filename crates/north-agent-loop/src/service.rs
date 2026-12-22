@@ -50,6 +50,7 @@ pub(crate) struct Inner {
     lookups: Arc<Semaphore>,
     pub(crate) shutdown: CancellationToken,
     pub(crate) coordinator: Mutex<Coordinator>,
+    correlations: Mutex<crate::notifications::CorrelationMap>,
     tasks: TaskTracker,
 }
 
@@ -112,6 +113,7 @@ impl LoopService {
                 permits: Arc::new(Semaphore::new(limits.max_concurrent_runs.get())),
                 shutdown: CancellationToken::new(),
                 coordinator: Mutex::new(Coordinator::new()),
+                correlations: Mutex::new(crate::notifications::CorrelationMap::new()),
                 tasks: TaskTracker::new(),
                 limits,
                 authority,
@@ -124,9 +126,53 @@ impl LoopService {
     pub(crate) async fn shutdown(&self) {
         self.inner.shutdown().await;
     }
+
+    /// Starts supervised notification intake tasks for authenticated tool
+    /// notification providers.
+    pub(crate) fn start_notifications(
+        &self,
+        sources: Vec<ProvidedServiceRef<north_tools::ToolNotificationContract>>,
+    ) {
+        crate::notifications::start(&self.inner, sources);
+    }
 }
 
 impl Inner {
+    pub(crate) fn correlation_for(
+        &self,
+        conversation: ConversationId,
+    ) -> norte_core::CorrelationId {
+        self.correlations
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .correlation_for(conversation)
+    }
+
+    pub(crate) fn lookup_correlation(
+        &self,
+        correlation: norte_core::CorrelationId,
+    ) -> Option<ConversationId> {
+        self.correlations
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .conversation_for(correlation)
+    }
+
+    pub(crate) fn spawn_notification_task(
+        &self,
+        future: impl std::future::Future<Output = ()> + Send + 'static,
+    ) {
+        let mut guard = self
+            .coordinator
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self.shutdown.is_cancelled() {
+            return;
+        }
+        self.tasks.spawn(future);
+        let _ = &mut *guard;
+    }
+
     /// Shuts down the loop cleanly and awaits all owned tasks.
     pub(crate) async fn shutdown(&self) {
         {

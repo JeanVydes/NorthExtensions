@@ -6,8 +6,8 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 NEUTRAL = {"norte-core", "norte-types", "norte-macros", "norte-tools"}
-NORTE_REV = "c9ce7b4c64aa18d62ddfce439d55dd9ae3f17f82"
-NORTH_REV = "30cb3bc9245eb7af7dfab71dfd16ceb03edd3ef8"
+NORTE_REV = "b04001fd9d6e7982b1ee33d69dfa1ba8f964a4a9"
+NORTH_REV = "11fbb269f5ccb01bc1097bc11658ef52e2d82c16"
 RAEP_REV = "5c42b87a85cf28968bc4d3cbe611d9690a373d70"
 
 
@@ -101,6 +101,30 @@ def production(info):
     for owner in ("north-agent-loop", "north-agents", "north-conversations", "north-tools"):
         if "north-filesystem" in normal_edges(by_name[owner]):
             raise SystemExit(f"{owner} must discover providers through contracts")
+    shell = by_name["north-shell"]
+    shell_normal = normal_edges(shell)
+    shell_forbidden = {
+        name
+        for name in shell_normal
+        if name in {
+            "north-agent-loop", "north-agents", "north-conversations", "north-filesystem",
+            "north-runtime", "north-daemon", "north-extension-host", "icr",
+            "reqwest", "ureq", "curl",
+        }
+        or name.startswith(("north-store-", "raep-"))
+        or (name.split("-")[0] == "norte" and name not in NEUTRAL)
+    }
+    if shell_forbidden:
+        raise SystemExit(
+            "north-shell: forbidden production dependencies: "
+            + ", ".join(sorted(shell_forbidden))
+        )
+    for owner in (
+        "north-agent-loop", "north-agents", "north-conversations",
+        "north-tools", "north-filesystem",
+    ):
+        if "north-shell" in normal_edges(by_name[owner]):
+            raise SystemExit(f"{owner} must discover shell through contracts")
     loop = by_name["north-agent-loop"]
     loop_normal = normal_edges(loop)
     loop_forbidden = {

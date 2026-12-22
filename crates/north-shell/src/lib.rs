@@ -1,0 +1,65 @@
+//! Supervised native shell job extension for North.
+//!
+//! Every shell invocation is always a job with a stable [`JobId`] owned by
+//! this extension's supervised `TaskTracker`. Attached jobs may be hot-detached
+//! without interrupting the running process and survive the originating turn
+//! until explicit cancellation, timeout, or extension shutdown. There is no
+//! sandbox: commands execute under the host OS permissions.
+
+mod config;
+mod jobs;
+mod operation;
+mod tools;
+mod types;
+
+pub use types::{
+    CancelOutcome, DetachOutcome, JobAction, JobId, JobPhase, JobResponse, JobView, ShellError,
+};
+
+use jobs::JobRegistry;
+use norte_tools::ShellTool;
+use north_extension_api::{Extension, ExtensionContext, ExtensionError};
+use north_operation_api::OperationContract;
+use north_tools::{ToolNotificationContract, ToolProviderContract};
+use std::sync::Arc;
+
+struct ShellExtension {
+    registry: Option<Arc<JobRegistry>>,
+}
+
+#[async_trait::async_trait]
+impl Extension for ShellExtension {
+    async fn initialize(
+        &mut self,
+        context: &mut ExtensionContext<'_>,
+    ) -> Result<(), ExtensionError> {
+        let config = config::load(context.directory().root()).await?;
+        let operations = context.require::<OperationContract>()?;
+        let tool = ShellTool::new().with_limits(config.limits);
+        let registry = Arc::new(JobRegistry::new(tool, config));
+        let source = operation::ShellOperationSource::source(Arc::clone(&registry))
+            .map_err(|err| ExtensionError::message(format!("shell operation: {err}")))?;
+        operations
+            .contribute(source)
+            .map_err(|err| ExtensionError::message(format!("shell operation: {err}")))?;
+        let provider = tools::ShellProvider::new(Arc::clone(&registry))
+            .map_err(|err| ExtensionError::message(format!("shell tool provider: {err}")))?;
+        context.publish::<ToolProviderContract>(Arc::new(provider))?;
+        context.publish::<ToolNotificationContract>(registry.clone())?;
+        self.registry = Some(registry);
+        Ok(())
+    }
+
+    async fn shutdown(&mut self) -> Result<(), ExtensionError> {
+        if let Some(registry) = self.registry.take() {
+            registry.shutdown().await;
+        }
+        Ok(())
+    }
+}
+
+/// Constructs the native Shell extension without performing I/O.
+#[must_use]
+pub fn extension() -> Box<dyn Extension> {
+    Box::new(ShellExtension { registry: None })
+}

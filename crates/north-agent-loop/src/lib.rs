@@ -39,6 +39,8 @@ mod external;
 #[cfg(feature = "native")]
 mod limits;
 #[cfg(feature = "native")]
+mod notifications;
+#[cfg(feature = "native")]
 mod operation;
 #[cfg(feature = "native")]
 mod persistence;

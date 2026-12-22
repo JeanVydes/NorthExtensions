@@ -71,7 +71,12 @@ pub(super) async fn execute(
         .await?;
         return Ok(BatchOutcome::Stopped(RunTermination::ToolCallLimit));
     }
-    let base = ToolContext::new().with_cancellation(context.cancellation.clone());
+    let correlation = service
+        .inner
+        .correlation_for(state.snapshot.conversation_id);
+    let base = ToolContext::new()
+        .with_correlation(correlation)
+        .with_cancellation(context.cancellation.clone());
 
     for (index, call) in calls.iter().enumerate() {
         let remaining = calls.get(index..).unwrap_or(&[]);
