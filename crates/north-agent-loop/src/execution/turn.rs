@@ -63,7 +63,16 @@ pub(super) async fn drive_loop(
         )
         .await;
         if let Some(recovered) = partial {
-            commit_interrupted(service, storage, resolved, state, context, *recovered).await?;
+            commit_interrupted(
+                service,
+                storage,
+                resolved,
+                state,
+                context,
+                recovered,
+                inference.as_ref().err(),
+            )
+            .await?;
         }
         let (result, attempt_idx) = inference?;
         let continuity = result.continuity;
@@ -184,31 +193,24 @@ fn classify(finish: &norte_core::FinishReason, calls_empty: bool) -> Result<Deci
     Ok(terminal)
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "commits recoverable partial output while preserving the primary terminal error on HistoryLimit"
+)]
 async fn commit_interrupted(
     service: &LoopService,
     storage: &Storage,
     resolved: &ResolvedAgent,
     state: &mut RunState,
     context: &RunContext,
-    mut recovered: norte_core::Accumulated,
+    recovered: inference::PartialAssistant,
+    primary_err: Option<&LoopError>,
 ) -> Result<(), LoopError> {
-    recovered.parts.retain_mut(|part| match part {
-        norte_core::Part::Text(text) => {
-            text.continuity = None;
-            !text.text.is_empty()
-        }
-        norte_core::Part::Reasoning(reasoning) => {
-            reasoning.continuity = None;
-            !reasoning.text.is_empty()
-        }
-        norte_core::Part::Media(_) => true,
-        _ => false,
-    });
-    if !recovered.parts.is_empty() {
-        recovered.finish_reason = Some(norte_core::FinishReason::Cancelled);
-        let message = inference::materialize(recovered, resolved)?;
+    let message =
+        inference::materialize_partial(*recovered.accumulated, resolved, recovered.finish);
+    if !message.parts.is_empty() {
         let wait = settlement::settlement_wait(service, context);
-        let reference = history::commit_assistant(
+        let reference = match history::commit_assistant(
             service,
             storage,
             state,
@@ -217,7 +219,20 @@ async fn commit_interrupted(
             &wait,
             context,
         )
-        .await?;
+        .await
+        {
+            Ok(reference) => reference,
+            Err(LoopError::HistoryLimit) => {
+                if let Some(primary) = primary_err {
+                    // Never exceed explicit history bounds; mark visibility
+                    // loss and preserve the real terminal error cause.
+                    context.record.mark_stream_gap();
+                    return Err(primary.clone());
+                }
+                return Err(LoopError::HistoryLimit);
+            }
+            Err(err) => return Err(err),
+        };
         if let Some(attempt) = state.usage.attempts.last_mut() {
             attempt.committed_message = Some(reference);
         }

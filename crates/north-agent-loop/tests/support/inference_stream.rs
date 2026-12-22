@@ -23,26 +23,21 @@ pub(super) fn build_stream(
 
     match response {
         Response::Error(error) => Err(error),
-        Response::ErrorWithUsage(error, usage) => {
-            let partial = Accumulated {
+        Response::ErrorWithPartial(error, partial) => Ok(failed_stream(
+            execution, rx, tx, dropped, cancel, error, partial,
+        )),
+        Response::ErrorWithUsage(error, usage) => Ok(failed_stream(
+            execution,
+            rx,
+            tx,
+            dropped,
+            cancel,
+            error,
+            Accumulated {
                 usage,
                 ..Accumulated::default()
-            };
-            drop(tx);
-            Ok(InferenceStream::new(
-                execution,
-                rx,
-                dropped,
-                cancel,
-                CancellationToken::new(),
-                async move {
-                    Err(InferenceFailure {
-                        error,
-                        partial: Some(Box::new(partial)),
-                    })
-                },
-            ))
-        }
+            },
+        )),
         Response::StreamEvents {
             events,
             result,
@@ -270,6 +265,28 @@ fn immediate_response(
         _ => return Err(InferenceError::InvalidRequest),
     };
     Ok((accumulated, continuity))
+}
+
+fn failed_stream(
+    execution: ExecutionId,
+    rx: mpsc::Receiver<StreamEvent>,
+    tx: mpsc::Sender<StreamEvent>,
+    dropped: Arc<AtomicBool>,
+    cancel: CancellationToken,
+    error: InferenceError,
+    partial: Accumulated,
+) -> InferenceStream {
+    drop(tx);
+    let partial = Some(Box::new(partial));
+    let fut = async move { Err(InferenceFailure { error, partial }) };
+    InferenceStream::new(
+        execution,
+        rx,
+        dropped,
+        cancel,
+        CancellationToken::new(),
+        fut,
+    )
 }
 
 fn settled(parts: Vec<Part>, finish_reason: FinishReason) -> Accumulated {

@@ -302,18 +302,31 @@ byte-bounded per-execution observation ring (`max_events_per_execution`,
 observations, and terminal outcomes or errors remain immutable across repeated
 reconciliation queries.
 
-On cancellation the loop waits for the admission receipt and settles the
-stream. Recoverable text, reasoning and media are committed with model
-provenance and interrupted status, excluding unverified continuity and
-unfinished tool calls. The execution retains attempt accounting and terminal
-status separately from the event ring. RAEP exposes typed event fields,
-part indices, call IDs, references and token counters. Opaque vendor data
-stays local. A live provider grant gates progress at emission and replay.
-A withheld record advances the cursor and sets the gap flag.
+On cancellation or a terminal stream error after retries are exhausted, the
+loop waits for the admission receipt and settles the stream. Recoverable text,
+reasoning and media are committed with model provenance, `MessageStatus::Interrupted`,
+and the real termination reason (`FinishReason::Cancelled` on cancellation or
+`FinishReason::Other("stream_error")` on terminal provider/transport failure),
+excluding unverified continuity and unfinished tool calls. If committing that
+partial message would exceed the explicit history limits, it is not committed
+(marking a stream gap with `committed_message = None`) and the original
+cancellation or inference error is preserved. The execution retains attempt
+accounting and terminal status separately from the event ring; `[observation].max_bytes`
+bounds the retained ring event entries (including dynamic strings, usage
+extension maps, attempt records, and retained `ToolAccess` handles), while the
+single per-execution summary is bounded by `max_retained_executions` and
+`max_inferences` + `max_retries`. RAEP exposes typed event fields, part
+indices, call IDs, references and token counters. Opaque vendor data stays
+local. A live provider grant gates progress at emission and replay. A withheld
+record advances the cursor and sets the gap flag.
 
-Provider transport retries and scheduled loop retries consume one shared
-budget per inference step. A provider delay beyond the configured maximum
-or remaining deadline ends the attempt without an early retry.
+Provider transport retries reported on errors and scheduled loop retries consume
+one shared budget per inference step. The official North daemon disables
+internal HTTP transport retries (`TransportPolicy::without_retries()`); custom
+`InferenceService` implementations are not pre-bounded by `InferenceRequest`,
+so they should disable internal retries or report them accurately on failure.
+A provider delay beyond the configured maximum or remaining deadline ends the
+attempt without an early retry.
 
 ## Authority model
 

@@ -60,7 +60,8 @@ impl ExternalInput for ScopedExternalInput {
         validate_user_message(&request.message)?;
         validate_policy(request.delivery, request.wake)?;
         let provenance = MessageProvenance::Extension(self.extension.clone());
-        self.inner
+        Ok(self
+            .inner
             .admit_input(
                 request.conversation,
                 request.agent,
@@ -73,7 +74,8 @@ impl ExternalInput for ScopedExternalInput {
                 request.wake,
                 false,
             )
-            .await
+            .await?
+            .receipt)
     }
 
     async fn remove_pending(

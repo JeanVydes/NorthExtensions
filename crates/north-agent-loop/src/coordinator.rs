@@ -9,7 +9,8 @@ mod reclaim;
 mod types;
 
 pub(crate) use types::{
-    AdmittedInput, Dispatch, InputFingerprint, PreallocatedExecution, SteerBoundary,
+    AdmittedInput, AdmittedReceipt, Dispatch, InputFingerprint, PreallocatedExecution,
+    SteerBoundary,
 };
 
 use crate::error::LoopError;
@@ -32,6 +33,7 @@ pub(crate) struct Coordinator {
     retained_order: VecDeque<LoopExecutionId>,
     inputs: HashMap<(ConversationId, InputId), InputState>,
     terminal_input_order: VecDeque<(ConversationId, InputId)>,
+    history_epoch: u64,
     waiting_conversations: VecDeque<ConversationId>,
     total_pending: usize,
 }
@@ -45,9 +47,16 @@ impl Coordinator {
             retained_order: VecDeque::new(),
             inputs: HashMap::new(),
             terminal_input_order: VecDeque::new(),
+            history_epoch: 0,
             waiting_conversations: VecDeque::new(),
             total_pending: 0,
         }
+    }
+
+    /// Monotonic counter incremented whenever a committed input record is
+    /// evicted from memory, used to detect stale negative store lookups.
+    pub(crate) fn history_epoch(&self) -> u64 {
+        self.history_epoch
     }
 
     /// Admits an input or reconciles a duplicate `InputId` after verifying
@@ -60,7 +69,7 @@ impl Coordinator {
         permits: &Arc<Semaphore>,
         shutdown: &CancellationToken,
         limits: &LoopLimits,
-    ) -> Result<(SubmitReceipt, Option<Dispatch>), LoopError> {
+    ) -> Result<(AdmittedReceipt, Option<Dispatch>), LoopError> {
         if self.shutting_down {
             return Err(LoopError::ShuttingDown);
         }
@@ -68,11 +77,21 @@ impl Coordinator {
         // Prefer the current state if an execution advanced during the store
         // lookup. An evicted or removed prior receipt must never start fresh work.
         if let Some(existing) = self.reconcile(key, input.fingerprint)?.or(prior) {
+            let record = match &existing {
+                crate::ReconciliationState::Active { execution, .. }
+                | crate::ReconciliationState::Failed { execution, .. } => {
+                    self.execution_record(*execution)
+                }
+                _ => None,
+            };
             return Ok((
-                SubmitReceipt {
-                    input: input.input,
-                    conversation: input.conversation,
-                    disposition: SubmitDisposition::Duplicate(existing),
+                AdmittedReceipt {
+                    receipt: SubmitReceipt {
+                        input: input.input,
+                        conversation: input.conversation,
+                        disposition: SubmitDisposition::Duplicate(existing),
+                    },
+                    record,
                 },
                 None,
             ));
@@ -94,10 +113,13 @@ impl Coordinator {
             }
             self.push_pending(input, limits)?;
             return Ok((
-                SubmitReceipt {
-                    input: key.1,
-                    conversation: conv,
-                    disposition: SubmitDisposition::Queued { active: None },
+                AdmittedReceipt {
+                    receipt: SubmitReceipt {
+                        input: key.1,
+                        conversation: conv,
+                        disposition: SubmitDisposition::Queued { active: None },
+                    },
+                    record: None,
                 },
                 None,
             ));
@@ -111,22 +133,29 @@ impl Coordinator {
                 self.waiting_conversations.push_back(conv);
             }
             return Ok((
-                SubmitReceipt {
-                    input: key.1,
-                    conversation: conv,
-                    disposition: SubmitDisposition::Queued { active: None },
+                AdmittedReceipt {
+                    receipt: SubmitReceipt {
+                        input: key.1,
+                        conversation: conv,
+                        disposition: SubmitDisposition::Queued { active: None },
+                    },
+                    record: None,
                 },
                 None,
             ));
         };
         let dispatch = self.start_execution(input, Arc::new(permit), shutdown, limits);
+        let record = Arc::clone(&dispatch.record);
         Ok((
-            SubmitReceipt {
-                input: key.1,
-                conversation: conv,
-                disposition: SubmitDisposition::Started {
-                    execution: dispatch.id,
+            AdmittedReceipt {
+                receipt: SubmitReceipt {
+                    input: key.1,
+                    conversation: conv,
+                    disposition: SubmitDisposition::Started {
+                        execution: dispatch.id,
+                    },
                 },
+                record: Some(record),
             },
             Some(dispatch),
         ))
@@ -137,7 +166,7 @@ impl Coordinator {
         mut input: AdmittedInput,
         shutdown: &CancellationToken,
         limits: &LoopLimits,
-    ) -> Result<(SubmitReceipt, Option<Dispatch>), LoopError> {
+    ) -> Result<(AdmittedReceipt, Option<Dispatch>), LoopError> {
         let conv = input.conversation;
         let input_id = input.input;
         let (active_id, finishing) = self
@@ -150,10 +179,13 @@ impl Coordinator {
             DeliveryPolicy::Steer if !finishing => {
                 self.push_pending(input, limits)?;
                 Ok((
-                    SubmitReceipt {
-                        input: input_id,
-                        conversation: conv,
-                        disposition: SubmitDisposition::Steered { active: active_id },
+                    AdmittedReceipt {
+                        receipt: SubmitReceipt {
+                            input: input_id,
+                            conversation: conv,
+                            disposition: SubmitDisposition::Steered { active: active_id },
+                        },
+                        record: self.execution_record(active_id),
                     },
                     None,
                 ))
@@ -161,12 +193,15 @@ impl Coordinator {
             DeliveryPolicy::Steer | DeliveryPolicy::Enqueue => {
                 self.push_pending(input, limits)?;
                 Ok((
-                    SubmitReceipt {
-                        input: input_id,
-                        conversation: conv,
-                        disposition: SubmitDisposition::Queued {
-                            active: Some(active_id),
+                    AdmittedReceipt {
+                        receipt: SubmitReceipt {
+                            input: input_id,
+                            conversation: conv,
+                            disposition: SubmitDisposition::Queued {
+                                active: Some(active_id),
+                            },
                         },
+                        record: None,
                     },
                     None,
                 ))
@@ -184,7 +219,7 @@ impl Coordinator {
                 input.preallocated = Some(PreallocatedExecution {
                     id: replacement_id,
                     cancel,
-                    record,
+                    record: Arc::clone(&record),
                 });
                 if let Err(err) = self.push_pending(input, limits) {
                     self.executions.remove(&replacement_id);
@@ -198,13 +233,16 @@ impl Coordinator {
                     active.cancel.cancel();
                 }
                 Ok((
-                    SubmitReceipt {
-                        input: input_id,
-                        conversation: conv,
-                        disposition: SubmitDisposition::Interrupting {
-                            cancelling: active_id,
-                            replacement: replacement_id,
+                    AdmittedReceipt {
+                        receipt: SubmitReceipt {
+                            input: input_id,
+                            conversation: conv,
+                            disposition: SubmitDisposition::Interrupting {
+                                cancelling: active_id,
+                                replacement: replacement_id,
+                            },
                         },
+                        record: Some(record),
                     },
                     None,
                 ))

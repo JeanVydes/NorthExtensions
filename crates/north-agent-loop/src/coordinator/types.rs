@@ -115,6 +115,13 @@ pub(crate) struct Dispatch {
     pub(crate) permit: Arc<OwnedSemaphorePermit>,
 }
 
+/// Receipt returned atomically with an optional handle to the associated
+/// [`ExecutionRecord`] so `run()` never suffers an admission-to-eviction race.
+pub(crate) struct AdmittedReceipt {
+    pub(crate) receipt: crate::request::SubmitReceipt,
+    pub(crate) record: Option<Arc<ExecutionRecord>>,
+}
+
 /// Result of checking for newly arrived steers at the linearized terminal
 /// boundary before releasing the conversation writer.
 pub(crate) enum SteerBoundary {
