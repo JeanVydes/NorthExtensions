@@ -17,7 +17,7 @@ const RETRY_INTERVAL: Duration = Duration::from_millis(25);
 
 pub(super) struct Subscriber {
     sender: mpsc::Sender<ToolNotification>,
-    pending: VecDeque<JobId>,
+    pending: VecDeque<(JobId, CorrelationId)>,
 }
 
 impl Subscriber {
@@ -26,6 +26,14 @@ impl Subscriber {
             sender,
             pending: VecDeque::new(),
         }
+    }
+
+    pub(super) fn has_pending_correlation(&self, correlation: CorrelationId) -> bool {
+        self.pending.iter().any(|(_, cid)| *cid == correlation)
+    }
+
+    fn contains_job(&self, id: JobId) -> bool {
+        self.pending.iter().any(|(job_id, _)| *job_id == id)
     }
 }
 
@@ -63,12 +71,12 @@ impl JobRegistry {
                     if sub.sender.is_closed() {
                         return false;
                     }
-                    if !sub.pending.contains(&id) {
+                    if !sub.contains_job(id) {
                         if sub.pending.len() >= max_pending {
                             let _ = sub.pending.pop_front();
                             let _ = self.dropped_notifications.fetch_add(1, Ordering::Relaxed);
                         }
-                        sub.pending.push_back(id);
+                        sub.pending.push_back((id, correlation));
                     }
                     need_retry = true;
                     return true;
@@ -77,12 +85,12 @@ impl JobRegistry {
                     Ok(()) => true,
                     Err(mpsc::error::TrySendError::Closed(_)) => false,
                     Err(mpsc::error::TrySendError::Full(_)) => {
-                        if !sub.pending.contains(&id) {
+                        if !sub.contains_job(id) {
                             if sub.pending.len() >= max_pending {
                                 let _ = sub.pending.pop_front();
                                 let _ = self.dropped_notifications.fetch_add(1, Ordering::Relaxed);
                             }
-                            sub.pending.push_back(id);
+                            sub.pending.push_back((id, correlation));
                         }
                         need_retry = true;
                         true
@@ -145,7 +153,7 @@ impl JobRegistry {
             if sub.sender.is_closed() {
                 return false;
             }
-            while let Some(&job_id) = sub.pending.front() {
+            while let Some(&(job_id, _)) = sub.pending.front() {
                 let Some((correlation, output)) = table.retained_output(job_id) else {
                     // Job was evicted before the subscriber drained its queue.
                     let _ = sub.pending.pop_front();
@@ -171,5 +179,23 @@ impl JobRegistry {
             true
         });
         any_remaining
+    }
+}
+
+/// Thin `Arc`-backed handle implementing [`north_tools::ToolNotificationSource`]
+/// so `subscribe()` can start the supervised notification retry pump lazily.
+pub(crate) struct NotificationHandle(pub(crate) Arc<JobRegistry>);
+
+impl north_tools::ToolNotificationSource for NotificationHandle {
+    fn subscribe(&self) -> mpsc::Receiver<ToolNotification> {
+        self.0.add_subscriber()
+    }
+
+    fn is_correlation_active(&self, correlation: CorrelationId) -> bool {
+        self.0.is_correlation_active(correlation)
+    }
+
+    fn dropped_count(&self) -> u64 {
+        self.0.dropped_count()
     }
 }

@@ -132,5 +132,20 @@ pass through Norte SDK's `Redactor` before entering `Captured`, `CursorRing`,
   (regardless of `SideEffect::ReadOnly`), bounded by `north-daemon`'s
   `receipts_per_session = 128` (`wire.rs:48`). Polling past 128 calls requires
   opening a new session attachment.
+- **Upstream `RAEP` `5c42b87a` scope limitation (C8-R16):** `raep-server`'s
+  `dispatch_bound` rejects `Request::Invoke` targeting `ResourceRef::Server`,
+  so `north.shell.query` and `north.shell.jobs` are currently bound to
+  `ResourceRef::Session` while controlling daemon-owned jobs across sessions
+  in the single-principal host. Multi-client deployments require resolving
+  server-scoped `Request::Invoke` in `RAEP` before granting independent
+  principals access to `north.shell.*`.
+- **Upstream `North` manifest validation limitation (C8-R19):**
+  `north-daemon/src/service/operations.rs:176-184` requires contributed
+  operations to appear in `[provides]`, while
+  `north-extension-host/src/registry_lifecycle.rs:135-146` requires every
+  `[provides]` entry to publish an in-process service. Consequently
+  `north-shell` currently publishes empty `ShellQueryContract` /
+  `ShellJobsContract` markers until `North` separates operation declarations
+  from in-process service contracts.
 - On `Extension::shutdown()`, all active jobs (foreground and detached) are
   cancelled, their process groups terminated, and all helper tasks drained.

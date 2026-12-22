@@ -26,7 +26,16 @@ fn encode_structured(value: &impl Serialize) -> Result<serde_json::Value, ShellE
 
 pub(super) fn render_detached_view(id: JobId, view: &JobView) -> Result<ToolOutput, ShellError> {
     let structured = encode_structured(view)?;
-    let mut text = format!("Shell job {id} is running in background (detached).");
+    let finished = view.phase == crate::types::JobPhase::Finished;
+    let is_error = finished && !matches!(view.code, Some(ShellCode::Success | ShellCode::Detached));
+    let mut text = if finished {
+        match view.code {
+            Some(code) => format!("Shell job {id} finished ({code:?})."),
+            None => format!("Shell job {id} finished."),
+        }
+    } else {
+        format!("Shell job {id} is running in background (detached).")
+    };
     if !view.stdout.is_empty() {
         text.push('\n');
         text.push_str(&view.stdout);
@@ -35,13 +44,13 @@ pub(super) fn render_detached_view(id: JobId, view: &JobView) -> Result<ToolOutp
         text.push_str("\nstderr:\n");
         text.push_str(&view.stderr);
     }
-    if view.stdout.is_empty() && view.stderr.is_empty() {
+    if !finished && view.stdout.is_empty() && view.stderr.is_empty() {
         text.push_str("\nUse manage_jobs to inspect, wait for, or cancel it.");
     }
     Ok(ToolOutput {
         parts: vec![Part::text(text)],
         structured: Some(structured),
-        is_error: false,
+        is_error,
     })
 }
 

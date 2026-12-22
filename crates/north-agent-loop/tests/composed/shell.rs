@@ -258,11 +258,34 @@ async fn verify_hot_detach_and_cancel(
             client,
             binding,
             "north.shell.jobs",
-            sess,
+            sess.clone(),
             ShellInput::Cancel { job_id: &long_id },
         )
         .await?,
     )?;
     assert!(matches!(cancelled, JobResponseWire::Cancel { outcome } if outcome == "signalled"));
+    // W05: verify physical termination (phase == "finished"), not just signalled.
+    let mut terminated = false;
+    for _ in 0..80 {
+        let status = decode_response(
+            call_shell_op(
+                client,
+                binding,
+                "north.shell.query",
+                sess.clone(),
+                ShellInput::Status { job_id: &long_id },
+            )
+            .await?,
+        )?;
+        if matches!(status, JobResponseWire::Job(job) if job.phase == "finished") {
+            terminated = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(
+        terminated,
+        "cancelled shell job did not reach finished state"
+    );
     Ok(())
 }

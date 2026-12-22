@@ -63,8 +63,8 @@ impl AgentLoop for LoopService {
         Ok(coord.active_execution(conversation))
     }
 
-    fn dropped_notifications(&self) -> u64 {
-        self.inner.dropped_notifications()
+    fn dropped_notifications(&self) -> Result<crate::NotificationDropStats, LoopError> {
+        Ok(self.inner.dropped_notifications())
     }
 
     async fn await_execution(&self, execution: LoopExecutionId) -> Result<RunOutcome, LoopError> {

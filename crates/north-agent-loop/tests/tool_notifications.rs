@@ -131,7 +131,28 @@ async fn notifications_deliver_reliably_dedup_and_enforce_authority() -> R {
         5,
         "expected 5 unique notifications: {final_notes:?}"
     );
-    assert_eq!(loop_svc.dropped_notifications(), 0);
+    let initial_drops = loop_svc.dropped_notifications()?;
+    assert_eq!(initial_drops.consumer, 0);
+    assert_eq!(initial_drops.provider, 0);
+    // Deliberately emit with an unknown correlation and verify the real consumer
+    // drop counter is observable through the host-resolved ScopedAgentLoop.
+    allowed.emit(
+        Uuid::now_v7(),
+        norte_core::CorrelationId::new(),
+        "unknown-cid",
+    );
+    let mut saw_drop = false;
+    for _ in 0..80 {
+        if loop_svc.dropped_notifications()?.consumer >= 1 {
+            saw_drop = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(
+        saw_drop,
+        "ScopedAgentLoop must expose real consumer drop count"
+    );
     running.shutdown().await?;
     Ok(())
 }

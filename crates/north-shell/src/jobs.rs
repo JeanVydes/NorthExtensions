@@ -2,6 +2,8 @@
 
 mod control;
 mod notify;
+#[cfg(test)]
+mod reaudit_tests;
 mod render;
 mod table;
 mod terminal;
@@ -11,13 +13,13 @@ use crate::config::ShellConfig;
 use crate::types::{DetachOutcome, JobId, JobView, ShellError};
 use norte_core::{Cancellation, CorrelationId, ToolContext, ToolOutput};
 use norte_tools::{ShellHandle, ShellMode, ShellRequest, ShellStart, ShellTool};
-use north_tools::{ToolNotification, ToolNotificationSource};
+pub(crate) use notify::NotificationHandle;
 use notify::Subscriber;
 use render::{format_completion, render_detached_view, render_with_job};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use table::{JobEntry, JobState, JobTable, TerminalSnapshot};
-use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc, watch};
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, watch};
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
@@ -183,6 +185,11 @@ impl JobRegistry {
                 }
                 res = detach_rx.wait_for(|detached| *detached) => {
                     let _ = res.map_err(|_| ShellError::Internal)?;
+                    if let Some(snap) = observer.borrow().clone() {
+                        return Ok(ShellToolResult {
+                            output: render_with_job(id, &snap.output, snap.pid)?,
+                        });
+                    }
                     let view = self.snapshot_or_done(id, &observer)?;
                     return Ok(ShellToolResult {
                         output: render_detached_view(id, &view)?,
@@ -257,39 +264,31 @@ impl JobRegistry {
             if should_notify && let Some(correlation) = correlation {
                 registry.emit_completion(id, correlation, format_completion(id, &output));
             }
+            if let Ok(mut table) = registry.lock_table() {
+                table.evict(&registry.config);
+            }
         });
     }
 
     fn lock_table(&self) -> Result<std::sync::MutexGuard<'_, JobTable>, ShellError> {
         self.table.lock().map_err(|_| ShellError::Internal)
     }
-}
 
-impl JobRegistry {
     pub(crate) fn is_correlation_active(&self, correlation: CorrelationId) -> bool {
-        self.lock_table()
-            .is_ok_and(|table| table.is_correlation_active(correlation))
+        // Lock subscribers -> table (matches flush_pending_notifications).
+        if let Ok(subs) = self.subscribers.lock()
+            && subs.iter().any(|s| s.has_pending_correlation(correlation))
+        {
+            return true;
+        }
+        let Ok(mut table) = self.lock_table() else {
+            return false;
+        };
+        table.evict(&self.config);
+        table.is_correlation_active(correlation)
     }
 
     pub(crate) fn dropped_count(&self) -> u64 {
         self.dropped_notifications.load(Ordering::Relaxed)
-    }
-}
-
-/// Thin `Arc`-backed handle implementing [`ToolNotificationSource`] so
-/// `subscribe()` can start the supervised notification retry pump lazily.
-pub(crate) struct NotificationHandle(pub(crate) Arc<JobRegistry>);
-
-impl ToolNotificationSource for NotificationHandle {
-    fn subscribe(&self) -> mpsc::Receiver<ToolNotification> {
-        self.0.add_subscriber()
-    }
-
-    fn is_correlation_active(&self, correlation: CorrelationId) -> bool {
-        self.0.is_correlation_active(correlation)
-    }
-
-    fn dropped_count(&self) -> u64 {
-        self.0.dropped_count()
     }
 }
