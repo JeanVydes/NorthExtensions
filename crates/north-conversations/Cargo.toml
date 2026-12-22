@@ -35,7 +35,7 @@ uuid = { workspace = true }
 
 [dev-dependencies]
 north-extension-api = { workspace = true }
-north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "b73be27bf3d501817b27f295e4ee0b6b9c66d96d", version = "=0.1.0" }
+north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "25e86893e5572b604419149702209555ca515881", version = "=0.1.0" }
 norte-core = { workspace = true }
 semver = { workspace = true }
 serde_json = { workspace = true }
