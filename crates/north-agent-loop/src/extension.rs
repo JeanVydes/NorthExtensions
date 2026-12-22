@@ -9,7 +9,7 @@ use north_conversations::ConversationsContract;
 use north_extension_api::{Extension, ExtensionContext, ExtensionError};
 use north_inference_api::{InferenceContract, ModelCatalogContract};
 use north_operation_api::OperationContract;
-use north_tools::ToolProviderContract;
+use north_tools::{ToolNotificationContract, ToolProviderContract};
 use std::sync::Arc;
 
 /// One initialized Agent Loop provider.
@@ -45,7 +45,9 @@ impl Extension for AgentLoopExtension {
             inference: context.require::<InferenceContract>()?,
             providers: context.require_all_with_origin::<ToolProviderContract>()?,
         };
+        let notification_sources = context.require_all_with_origin::<ToolNotificationContract>()?;
         let service = Arc::new(LoopService::new(services, config.limits, config.authority));
+        service.start_notifications(notification_sources);
         // The RAEP operation boundary is authenticated by North as the host
         // principal, so it receives the principal-scoped service directly.
         let principal = Arc::clone(&service) as Arc<dyn crate::AgentLoop>;

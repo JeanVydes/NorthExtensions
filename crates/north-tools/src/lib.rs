@@ -12,6 +12,7 @@ pub mod contribution;
 pub mod discovery;
 pub mod error;
 pub mod identity;
+pub mod notifications;
 pub mod provider;
 mod resolved;
 pub mod selection;
@@ -22,6 +23,10 @@ pub use contribution::ToolContribution;
 pub use discovery::DiscoveryLimits;
 pub use error::{ToolCompositionError, ToolProviderError};
 pub use identity::{InvalidGroupId, ToolGroupId, ToolId};
+pub use notifications::{
+    DEFAULT_NOTIFICATION_CAPACITY, ToolNotification, ToolNotificationContract,
+    ToolNotificationSource,
+};
 pub use provider::{ToolProvider, ToolProviderContract};
 pub use resolved::ComposedTools;
 pub use selection::{ToolAlias, ToolSelection, ToolSelector};
