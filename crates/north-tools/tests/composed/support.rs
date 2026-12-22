@@ -15,7 +15,7 @@ use std::str::FromStr;
 pub(super) type R<T = ()> = Result<T, Box<dyn Error>>;
 
 /// North revision integrated for this stage (Stage C.1 merge commit).
-pub(super) const NORTH_REV: &str = "b664552eee0929e9022235ecaf81396f602db2fc";
+pub(super) const NORTH_REV: &str = "71296c7e3352c0b054c802e099aa142c125d94e1";
 /// Fixture-only daemon bearer credential.
 pub(super) const TOKEN: &str = "north-fixture-only-control-secret-00001";
 

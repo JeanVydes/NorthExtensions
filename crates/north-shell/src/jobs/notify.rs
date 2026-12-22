@@ -1,12 +1,19 @@
-//! Bounded notification fan-out, retry reconciliation from retained terminal
-//! state, and observable loss accounting for [`super::JobRegistry`].
+//! Bounded notification fan-out, atomic finish-and-enqueue, retry
+//! reconciliation from retained terminal state, and observable loss accounting
+//! for [`super::JobRegistry`].
+
+#[path = "notify_sub.rs"]
+mod sub;
+
+pub(crate) use sub::NotificationHandle;
+pub(super) use sub::Subscriber;
+use sub::SubscriberAck;
 
 use super::JobRegistry;
 use super::render::format_completion;
 use crate::types::JobId;
 use norte_core::{CorrelationId, Message};
-use north_tools::{DEFAULT_NOTIFICATION_CAPACITY, ToolNotification};
-use std::collections::VecDeque;
+use north_tools::{DEFAULT_NOTIFICATION_CAPACITY, NotificationAck, ToolNotification};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -15,50 +22,56 @@ use tokio::sync::mpsc;
 const MAX_SUBSCRIBERS: usize = 16;
 const RETRY_INTERVAL: Duration = Duration::from_millis(25);
 
-pub(super) struct Subscriber {
-    sender: mpsc::Sender<ToolNotification>,
-    pending: VecDeque<(JobId, CorrelationId)>,
-}
-
-impl Subscriber {
-    fn new(sender: mpsc::Sender<ToolNotification>) -> Self {
-        Self {
-            sender,
-            pending: VecDeque::new(),
-        }
-    }
-
-    pub(super) fn has_pending_correlation(&self, correlation: CorrelationId) -> bool {
-        self.pending.iter().any(|(_, cid)| *cid == correlation)
-    }
-
-    fn contains_job(&self, id: JobId) -> bool {
-        self.pending.iter().any(|(job_id, _)| *job_id == id)
-    }
-}
-
 impl JobRegistry {
     pub(super) fn add_subscriber(self: &Arc<Self>) -> mpsc::Receiver<ToolNotification> {
+        self.add_subscriber_inner(false).0
+    }
+
+    pub(super) fn add_tracked_subscriber(
+        self: &Arc<Self>,
+    ) -> (
+        mpsc::Receiver<ToolNotification>,
+        Option<Arc<dyn NotificationAck>>,
+    ) {
+        let (rx, maybe_id) = self.add_subscriber_inner(true);
+        let ack = maybe_id.map(|subscriber_id| {
+            Arc::new(SubscriberAck {
+                registry: Arc::downgrade(self),
+                subscriber_id,
+            }) as Arc<dyn NotificationAck>
+        });
+        (rx, ack)
+    }
+
+    fn add_subscriber_inner(
+        self: &Arc<Self>,
+        tracked: bool,
+    ) -> (mpsc::Receiver<ToolNotification>, Option<u64>) {
         let (tx, rx) = mpsc::channel(DEFAULT_NOTIFICATION_CAPACITY);
-        let start_pump = {
+        let sub_id = self.next_subscriber_id.fetch_add(1, Ordering::Relaxed);
+        let (registered, start_pump) = {
             let Ok(mut subs) = self.subscribers.lock() else {
-                return rx;
+                return (rx, None);
             };
             subs.retain(|sub| !sub.sender.is_closed());
-            if subs.len() < MAX_SUBSCRIBERS {
-                subs.push(Subscriber::new(tx));
-            }
-            !self.pump_started.swap(true, Ordering::AcqRel)
+            let registered = if subs.len() < MAX_SUBSCRIBERS {
+                subs.push(Subscriber::new(sub_id, tracked, tx));
+                true
+            } else {
+                false
+            };
+            (registered, !self.pump_started.swap(true, Ordering::AcqRel))
         };
         if start_pump {
             self.spawn_notification_pump();
         }
-        rx
+        (rx, registered.then_some(sub_id))
     }
 
-    /// Atomically transitions `id` to `Finished`, queues any completion
-    /// notification, and evicts stale records under one `subscribers -> table`
-    /// lock order so correlations cannot drop between finish and enqueue.
+    /// Atomically transitions `id` to `Finished`, queues or delivers any
+    /// completion notification, and evicts stale records under one
+    /// `subscribers -> table` lock order so correlations cannot drop between
+    /// finish, enqueue, channel acceptance, and eviction.
     pub(super) fn finish_and_notify(&self, id: JobId, output: &Arc<norte_tools::ShellOutput>) {
         let mut need_retry = false;
         if let Ok(mut subs) = self.subscribers.lock()
@@ -81,7 +94,7 @@ impl JobRegistry {
         }
     }
 
-    pub(super) fn emit_completion_locked(
+    fn emit_completion_locked(
         &self,
         subs: &mut Vec<Subscriber>,
         id: JobId,
@@ -96,11 +109,11 @@ impl JobRegistry {
         let mut need_retry = false;
         let max_pending = self.config.max_retained_results;
         subs.retain_mut(|sub| {
+            if sub.sender.is_closed() {
+                return false;
+            }
             // Preserve FIFO order when older completions are still queued.
             if !sub.pending.is_empty() {
-                if sub.sender.is_closed() {
-                    return false;
-                }
                 if !sub.contains_job(id) {
                     if sub.pending.len() >= max_pending {
                         let _ = sub.pending.pop_front();
@@ -112,7 +125,10 @@ impl JobRegistry {
                 return true;
             }
             match sub.sender.try_send(notification.clone()) {
-                Ok(()) => true,
+                Ok(()) => {
+                    sub.record_sent(id, correlation);
+                    true
+                }
                 Err(mpsc::error::TrySendError::Closed(_)) => false,
                 Err(mpsc::error::TrySendError::Full(_)) => {
                     if !sub.contains_job(id) {
@@ -182,7 +198,6 @@ impl JobRegistry {
             }
             while let Some(&(job_id, _)) = sub.pending.front() {
                 let Some((correlation, output)) = table.retained_output(job_id) else {
-                    // Job was evicted before the subscriber drained its queue.
                     let _ = sub.pending.pop_front();
                     let _ = self.dropped_notifications.fetch_add(1, Ordering::Relaxed);
                     continue;
@@ -195,6 +210,7 @@ impl JobRegistry {
                 match sub.sender.try_send(notification) {
                     Ok(()) => {
                         let _ = sub.pending.pop_front();
+                        sub.record_sent(job_id, correlation);
                     }
                     Err(mpsc::error::TrySendError::Closed(_)) => return false,
                     Err(mpsc::error::TrySendError::Full(_)) => {
@@ -206,23 +222,5 @@ impl JobRegistry {
             true
         });
         any_remaining
-    }
-}
-
-/// Thin `Arc`-backed handle implementing [`north_tools::ToolNotificationSource`]
-/// so `subscribe()` can start the supervised notification retry pump lazily.
-pub(crate) struct NotificationHandle(pub(crate) Arc<JobRegistry>);
-
-impl north_tools::ToolNotificationSource for NotificationHandle {
-    fn subscribe(&self) -> mpsc::Receiver<ToolNotification> {
-        self.0.add_subscriber()
-    }
-
-    fn is_correlation_active(&self, correlation: CorrelationId) -> bool {
-        self.0.is_correlation_active(correlation)
-    }
-
-    fn dropped_count(&self) -> u64 {
-        self.0.dropped_count()
     }
 }

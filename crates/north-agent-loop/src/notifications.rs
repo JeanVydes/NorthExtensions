@@ -15,7 +15,7 @@ use norte_core::CorrelationId;
 use north_agents::AgentId;
 use north_conversations::{ConversationId, ItemId, MessageProvenance, OperationId};
 use north_extension_api::{ExtensionId, ProvidedServiceRef};
-use north_tools::{ToolNotification, ToolNotificationContract};
+use north_tools::{NotificationAck, ToolNotification, ToolNotificationContract};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
@@ -23,9 +23,13 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 use uuid::Uuid;
 
+#[path = "notifications_ack.rs"]
+mod ack;
 #[cfg(test)]
 #[path = "notifications_tests.rs"]
 mod tests;
+
+use ack::AckGuard;
 
 /// Upper bound on retained opaque `CorrelationId <-> ConversationId` correlations.
 const MAX_CORRELATIONS: usize = 4096;
@@ -134,7 +138,7 @@ pub(crate) fn start(
     inner.register_notification_sources(handles);
     for source in sources {
         let provider = source.provider;
-        let mut receiver = source.service.subscribe();
+        let (mut receiver, ack) = source.service.subscribe_tracked();
         let owner = Arc::clone(inner);
         inner.spawn_notification_task(async move {
             loop {
@@ -142,7 +146,7 @@ pub(crate) fn start(
                     biased;
                     () = owner.shutdown.cancelled() => break,
                     next = receiver.recv() => match next {
-                        Some(notification) => deliver(&owner, &provider, notification).await,
+                        Some(notification) => deliver(&owner, &provider, ack.as_ref(), notification).await,
                         None => break,
                     }
                 }
@@ -151,8 +155,18 @@ pub(crate) fn start(
     }
 }
 
-async fn deliver(inner: &Arc<Inner>, provider: &ExtensionId, notification: ToolNotification) {
-    let Some(target) = inner.lookup_correlation(notification.correlation) else {
+async fn deliver(
+    inner: &Arc<Inner>,
+    provider: &ExtensionId,
+    ack: Option<&Arc<dyn NotificationAck>>,
+    notification: ToolNotification,
+) {
+    let mut ack_guard = AckGuard::new(ack, notification.id, notification.correlation);
+    let target = inner.lookup_correlation(notification.correlation);
+    // Acknowledge immediately after resolving `(ConversationId, AgentId)` so
+    // the provider releases its in-transit pin even across delivery retries.
+    ack_guard.finish();
+    let Some(target) = target else {
         inner.record_dropped_notification();
         return;
     };

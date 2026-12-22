@@ -70,3 +70,78 @@ fn c8_r18_render_detached_view_reports_finished_failure_honestly() {
     );
     let _ = (Cancellation::new(), std::mem::size_of::<ShellOutput>());
 }
+
+#[tokio::test]
+async fn c8_r01_in_transit_notification_pins_correlation_until_ack() {
+    use north_tools::ToolNotificationSource;
+    let config = ShellConfig {
+        retention: Duration::from_millis(20),
+        max_retained_results: 1,
+        notify_on_completion: true,
+        ..ShellConfig::default()
+    };
+    let tool = ShellTool::new().with_limits(config.limits);
+    let registry = Arc::new(JobRegistry::new(tool, config));
+    let source = super::NotificationHandle(Arc::clone(&registry));
+    let (mut rx, maybe_ack) = source.subscribe_tracked();
+    let ack = maybe_ack.expect("north-shell must return tracked NotificationAck");
+
+    let cid = CorrelationId::new();
+    let ctx = ToolContext::new().with_correlation(cid);
+    let req = ShellRequest::shell("echo bg-done").with_detach();
+    let _ = registry.execute_shell(&ctx, &req).await.expect("start bg");
+
+    // Wait for the job to finish, enqueue into the mpsc buffer, AND expire from JobTable.
+    tokio::time::sleep(Duration::from_millis(180)).await;
+    assert!(
+        source.is_correlation_active(cid),
+        "accepted in-transit notification must keep correlation pinned after table eviction"
+    );
+
+    let note = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+        .await
+        .expect("timeout receiving note")
+        .expect("channel closed");
+    assert_eq!(note.correlation, cid);
+    assert!(
+        source.is_correlation_active(cid),
+        "correlation must stay pinned until consumer calls acknowledge()"
+    );
+
+    ack.acknowledge(note.id, note.correlation);
+    assert!(
+        !source.is_correlation_active(cid),
+        "correlation pin must release immediately after acknowledge()"
+    );
+    registry.shutdown().await;
+}
+
+#[tokio::test]
+async fn c8_r01_dropping_notification_ack_releases_in_transit_pin() {
+    use north_tools::ToolNotificationSource;
+    let config = ShellConfig {
+        retention: Duration::from_millis(20),
+        max_retained_results: 1,
+        notify_on_completion: true,
+        ..ShellConfig::default()
+    };
+    let tool = ShellTool::new().with_limits(config.limits);
+    let registry = Arc::new(JobRegistry::new(tool, config));
+    let source = super::NotificationHandle(Arc::clone(&registry));
+    let (_rx, maybe_ack) = source.subscribe_tracked();
+    let ack = maybe_ack.expect("north-shell must return tracked NotificationAck");
+
+    let cid = CorrelationId::new();
+    let ctx = ToolContext::new().with_correlation(cid);
+    let req = ShellRequest::shell("echo bg-drop").with_detach();
+    let _ = registry.execute_shell(&ctx, &req).await.expect("start bg");
+
+    tokio::time::sleep(Duration::from_millis(180)).await;
+    assert!(source.is_correlation_active(cid));
+    drop(ack);
+    assert!(
+        !source.is_correlation_active(cid),
+        "dropping NotificationAck must release in-transit correlation pin immediately"
+    );
+    registry.shutdown().await;
+}
