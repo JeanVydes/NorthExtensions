@@ -3,28 +3,47 @@
 //! Each notification provider is discovered via `require_all_with_origin`, so
 //! every delivered message carries the host-authenticated provider
 //! `ExtensionId` and passes the fail-closed `[authority]` check. Correlations
-//! map an opaque `norte_core::CorrelationId` to the originating `ConversationId` so
-//! models and tool providers never supply or forge destination conversations.
+//! map an opaque `norte_core::CorrelationId` to the originating
+//! `(ConversationId, AgentId)` so models and tool providers never supply or
+//! forge destination conversations or agents.
 
+use crate::LoopError;
 use crate::identity::InputId;
 use crate::request::{DeliveryPolicy, WakePolicy, validate_user_message};
 use crate::service::Inner;
 use norte_core::CorrelationId;
+use north_agents::AgentId;
 use north_conversations::{ConversationId, ItemId, MessageProvenance, OperationId};
 use north_extension_api::{ExtensionId, ProvidedServiceRef};
 use north_tools::{ToolNotification, ToolNotificationContract};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
 use uuid::Uuid;
 
 /// Upper bound on retained opaque `CorrelationId <-> ConversationId` correlations.
 const MAX_CORRELATIONS: usize = 4096;
+/// Maximum admission attempts for one notification under transient backpressure.
+const MAX_DELIVERY_ATTEMPTS: usize = 8;
+/// Initial retry backoff for transient admission backpressure.
+const INITIAL_RETRY_DELAY: Duration = Duration::from_millis(20);
+/// Upper bound on retry backoff between attempts.
+const MAX_RETRY_DELAY: Duration = Duration::from_millis(250);
+
+/// Resolved routing metadata associated with one opaque `CorrelationId`.
+#[derive(Clone)]
+pub(crate) struct CorrelationTarget {
+    pub(crate) conversation: ConversationId,
+    pub(crate) agent: AgentId,
+}
 
 /// Bounded LRU bidirectional map between opaque tool correlation IDs and
-/// canonical conversation IDs.
+/// canonical conversation/agent targets. Active correlations pinned by tool
+/// providers are skipped during eviction.
 pub(crate) struct CorrelationMap {
-    by_correlation: HashMap<CorrelationId, ConversationId>,
+    by_correlation: HashMap<CorrelationId, CorrelationTarget>,
     by_conversation: HashMap<ConversationId, CorrelationId>,
     order: VecDeque<CorrelationId>,
 }
@@ -39,32 +58,46 @@ impl CorrelationMap {
         }
     }
 
-    /// Returns the opaque `CorrelationId` assigned to `conversation`, refreshing
-    /// recency on hit and evicting the least recently used entry at capacity.
-    pub(crate) fn correlation_for(&mut self, conversation: ConversationId) -> CorrelationId {
+    /// Returns the opaque `CorrelationId` assigned to `conversation`, updating
+    /// the originating `agent` and refreshing recency. Evicts the oldest
+    /// unpinned entry at capacity; returns `None` only when every slot is pinned.
+    pub(crate) fn correlation_for(
+        &mut self,
+        conversation: ConversationId,
+        agent: AgentId,
+        is_pinned: impl Fn(CorrelationId) -> bool,
+    ) -> Option<CorrelationId> {
         if let Some(&existing) = self.by_conversation.get(&conversation) {
             self.order.retain(|item| *item != existing);
             self.order.push_back(existing);
-            return existing;
+            if let Some(target) = self.by_correlation.get_mut(&existing) {
+                target.agent = agent;
+            }
+            return Some(existing);
         }
         while self.order.len() >= MAX_CORRELATIONS {
-            let Some(oldest) = self.order.pop_front() else {
-                break;
-            };
-            if let Some(conv) = self.by_correlation.remove(&oldest) {
-                self.by_conversation.remove(&conv);
+            let pos = self.order.iter().position(|cid| !is_pinned(*cid))?;
+            let victim = self.order.remove(pos)?;
+            if let Some(target) = self.by_correlation.remove(&victim) {
+                self.by_conversation.remove(&target.conversation);
             }
         }
         let correlation = CorrelationId::new();
-        self.by_correlation.insert(correlation, conversation);
+        self.by_correlation.insert(
+            correlation,
+            CorrelationTarget {
+                conversation,
+                agent,
+            },
+        );
         self.by_conversation.insert(conversation, correlation);
         self.order.push_back(correlation);
-        correlation
+        Some(correlation)
     }
 
-    /// Resolves an opaque `CorrelationId` back to its canonical `ConversationId`.
-    pub(crate) fn conversation_for(&self, correlation: CorrelationId) -> Option<ConversationId> {
-        self.by_correlation.get(&correlation).copied()
+    /// Resolves an opaque `CorrelationId` back to its conversation and agent.
+    pub(crate) fn target_for(&self, correlation: CorrelationId) -> Option<CorrelationTarget> {
+        self.by_correlation.get(&correlation).cloned()
     }
 }
 
@@ -73,6 +106,11 @@ pub(crate) fn start(
     inner: &Arc<Inner>,
     sources: Vec<ProvidedServiceRef<ToolNotificationContract>>,
 ) {
+    let handles = sources
+        .iter()
+        .map(|source| Arc::clone(&source.service))
+        .collect();
+    inner.register_notification_sources(handles);
     for source in sources {
         let provider = source.provider;
         let mut receiver = source.service.subscribe();
@@ -93,32 +131,70 @@ pub(crate) fn start(
 }
 
 async fn deliver(inner: &Arc<Inner>, provider: &ExtensionId, notification: ToolNotification) {
-    let Some(conversation) = inner.lookup_correlation(notification.correlation) else {
+    let Some(target) = inner.lookup_correlation(notification.correlation) else {
+        inner.record_dropped_notification();
         return;
     };
-    if !inner.authority.allows_external(provider, conversation) {
+    if !inner
+        .authority
+        .allows_external(provider, target.conversation)
+    {
         return;
     }
     if validate_user_message(&notification.message).is_err() {
+        inner.record_dropped_notification();
         return;
     }
     let Some((input, operation, item)) = derive_ids(provider, notification.id) else {
+        inner.record_dropped_notification();
         return;
     };
-    let _ = inner
-        .admit_input(
-            conversation,
-            None,
-            input,
-            operation,
-            item,
-            notification.message,
-            MessageProvenance::Extension(provider.clone()),
-            DeliveryPolicy::Steer,
-            WakePolicy::WakeIfIdle,
-            false,
-        )
-        .await;
+    let mut delay = INITIAL_RETRY_DELAY;
+    for attempt in 0..MAX_DELIVERY_ATTEMPTS {
+        if !inner
+            .authority
+            .allows_external(provider, target.conversation)
+        {
+            return;
+        }
+        let result = inner
+            .admit_input(
+                target.conversation,
+                Some(target.agent.clone()),
+                input,
+                operation,
+                item,
+                notification.message.clone(),
+                MessageProvenance::Extension(provider.clone()),
+                DeliveryPolicy::Steer,
+                WakePolicy::WakeIfIdle,
+                false,
+            )
+            .await;
+        match result {
+            Ok(_) | Err(LoopError::ShuttingDown) => return,
+            Err(LoopError::Capacity | LoopError::PendingQueueFull)
+                if attempt.saturating_add(1) < MAX_DELIVERY_ATTEMPTS =>
+            {
+                tokio::select! {
+                    biased;
+                    () = inner.shutdown.cancelled() => return,
+                    () = tokio::time::sleep(delay) => {}
+                }
+                delay = delay.saturating_mul(2).min(MAX_RETRY_DELAY);
+            }
+            Err(_) => {
+                inner.record_dropped_notification();
+                return;
+            }
+        }
+    }
+}
+
+impl Inner {
+    pub(crate) fn record_dropped_notification(&self) {
+        let _ = self.dropped_notifications.fetch_add(1, Ordering::Relaxed);
+    }
 }
 
 fn derive_ids(provider: &ExtensionId, id: Uuid) -> Option<(InputId, OperationId, ItemId)> {

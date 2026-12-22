@@ -13,8 +13,8 @@ mod tools;
 mod types;
 
 pub use types::{
-    CancelOutcome, DetachOutcome, JobAction, JobId, JobPhase, JobResponse, JobSummary, JobView,
-    ShellError,
+    CancelOutcome, DetachOutcome, JobAction, JobControl, JobId, JobPhase, JobQuery, JobResponse,
+    JobSummary, JobView, ShellError,
 };
 
 use jobs::JobRegistry;
@@ -38,15 +38,24 @@ impl Extension for ShellExtension {
         let operations = context.require::<OperationContract>()?;
         let tool = ShellTool::new().with_limits(config.limits);
         let registry = Arc::new(JobRegistry::new(tool, config));
-        let source = operation::ShellOperationSource::source(Arc::clone(&registry))
-            .map_err(|err| ExtensionError::message(format!("shell operation: {err}")))?;
+        let query = operation::query_source(Arc::clone(&registry))
+            .map_err(|err| ExtensionError::message(format!("shell query operation: {err}")))?;
         operations
-            .contribute(source)
-            .map_err(|err| ExtensionError::message(format!("shell operation: {err}")))?;
+            .contribute(query)
+            .map_err(|err| ExtensionError::message(format!("shell query operation: {err}")))?;
+        let jobs = operation::jobs_source(Arc::clone(&registry))
+            .map_err(|err| ExtensionError::message(format!("shell jobs operation: {err}")))?;
+        operations
+            .contribute(jobs)
+            .map_err(|err| ExtensionError::message(format!("shell jobs operation: {err}")))?;
         let provider = tools::ShellProvider::new(Arc::clone(&registry))
             .map_err(|err| ExtensionError::message(format!("shell tool provider: {err}")))?;
         context.publish::<ToolProviderContract>(Arc::new(provider))?;
-        context.publish::<ToolNotificationContract>(registry.clone())?;
+        context.publish::<ToolNotificationContract>(Arc::new(jobs::NotificationHandle(
+            Arc::clone(&registry),
+        )))?;
+        context.publish::<operation::ShellQueryContract>(registry.clone())?;
+        context.publish::<operation::ShellJobsContract>(registry.clone())?;
         self.registry = Some(registry);
         Ok(())
     }

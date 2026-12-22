@@ -34,6 +34,19 @@ pub trait ToolNotificationSource: Send + Sync {
     /// Registers a bounded receiver for future notifications emitted by this
     /// provider. A slow or dropped receiver must never block worker execution.
     fn subscribe(&self) -> mpsc::Receiver<ToolNotification>;
+
+    /// Returns whether `correlation` still has active or retained work that may
+    /// emit notifications later. Used by consumers to avoid evicting live
+    /// correlations under bounded map pressure.
+    fn is_correlation_active(&self, _correlation: CorrelationId) -> bool {
+        false
+    }
+
+    /// Returns the number of notifications dropped after backpressure or
+    /// retention eviction prevented delivery to a subscriber.
+    fn dropped_count(&self) -> u64 {
+        0
+    }
 }
 
 /// Service contract published by tool providers emitting asynchronous updates.

@@ -75,6 +75,33 @@ class Handler(BaseHTTPRequestHandler):
                  "usage": {"prompt_tokens": 2, "completion_tokens": 3, "total_tokens": 5}},
             ])
 
+        if "shell-fg" in prompt and not has_tool_result:
+            delta = {"tool_calls": [{"index": 0, "id": "call_shell_fg", "type": "function",
+                                     "function": {"name": "shell", "arguments": json.dumps({"script": "echo fg-ok; echo fg-err >&2"})}}]}
+            return send_sse(self, [
+                {"id": "sh_fg", "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": delta}]},
+                {"id": "sh_fg", "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}],
+                 "usage": {"prompt_tokens": 2, "completion_tokens": 3, "total_tokens": 5}},
+            ])
+
+        if "shell-bg-wake" in prompt and not has_tool_result:
+            delta = {"tool_calls": [{"index": 0, "id": "call_shell_bg", "type": "function",
+                                     "function": {"name": "shell", "arguments": json.dumps({"script": "sleep 0.4; echo bg-wake-ok", "detach": True})}}]}
+            return send_sse(self, [
+                {"id": "sh_bg", "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": delta}]},
+                {"id": "sh_bg", "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}],
+                 "usage": {"prompt_tokens": 2, "completion_tokens": 3, "total_tokens": 5}},
+            ])
+
+        if "shell-long-fg" in prompt and not has_tool_result:
+            delta = {"tool_calls": [{"index": 0, "id": "call_shell_long", "type": "function",
+                                     "function": {"name": "shell", "arguments": json.dumps({"script": "sleep 30"})}}]}
+            return send_sse(self, [
+                {"id": "sh_long", "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": delta}]},
+                {"id": "sh_long", "object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}],
+                 "usage": {"prompt_tokens": 2, "completion_tokens": 3, "total_tokens": 5}},
+            ])
+
         if "w02-stream" in prompt:
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")

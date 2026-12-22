@@ -1,9 +1,9 @@
 //! Formatting and rendering helpers for `north-shell` job outputs and
-//! completion notifications.
+//! completion notifications, reusing Norte SDK's [`PlainShellRenderer`].
 
 use crate::types::{JobId, JobView, ShellError};
 use norte_core::{Part, ToolOutput};
-use norte_tools::{ShellCode, ShellOutput};
+use norte_tools::{PlainShellRenderer, ShellCode, ShellOutput, ShellRenderer};
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -22,21 +22,6 @@ struct FinishedShellWire<'a> {
 )]
 fn encode_structured(value: &impl Serialize) -> Result<serde_json::Value, ShellError> {
     serde_json::to_value(value).map_err(|_| ShellError::Internal)
-}
-
-fn code_label(code: ShellCode) -> &'static str {
-    match code {
-        ShellCode::Success => "success",
-        ShellCode::NonZeroExit => "non_zero_exit",
-        ShellCode::Signaled => "signaled",
-        ShellCode::Timeout => "timeout",
-        ShellCode::Cancelled => "cancelled",
-        ShellCode::Detached => "detached",
-        ShellCode::SpawnFailed => "spawn_failed",
-        ShellCode::InvalidInput => "invalid_input",
-        ShellCode::IoError => "io_error",
-        _ => "unknown",
-    }
 }
 
 pub(super) fn render_detached_view(id: JobId, view: &JobView) -> Result<ToolOutput, ShellError> {
@@ -71,18 +56,11 @@ pub(super) fn render_with_job(
         output,
     };
     let structured = encode_structured(&wire)?;
-    let exit_part = output
-        .exit_code
-        .map_or_else(String::new, |code| format!(" (exit {code})"));
-    let mut body = format!(
-        "[job {id}] {}{exit_part}\n{}",
-        code_label(output.code),
-        output.stdout
-    );
-    if !output.stderr.is_empty() {
-        body.push_str("\nstderr:\n");
-        body.push_str(&output.stderr);
-    }
+    let mut body = match pid {
+        Some(pid) => format!("job_id: {id}\npid: {pid}\n"),
+        None => format!("job_id: {id}\n"),
+    };
+    body.push_str(&PlainShellRenderer.render(output));
     Ok(ToolOutput {
         parts: vec![Part::text(body)],
         structured: Some(structured),
@@ -91,14 +69,8 @@ pub(super) fn render_with_job(
 }
 
 pub(super) fn format_completion(id: JobId, output: &ShellOutput) -> String {
-    let exit_part = output
-        .exit_code
-        .map_or_else(String::new, |code| format!(", exit {code}"));
     format!(
-        "Background shell job {id} finished: {}{exit_part}, {} ms.\nstdout:\n{}\nstderr:\n{}",
-        code_label(output.code),
-        output.duration_ms,
-        output.stdout,
-        output.stderr
+        "Background shell job {id} finished.\n{}",
+        PlainShellRenderer.render(output)
     )
 }

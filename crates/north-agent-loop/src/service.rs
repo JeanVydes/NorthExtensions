@@ -19,8 +19,9 @@ use north_conversations::{
 };
 use north_extension_api::ProvidedServiceRef;
 use north_inference_api::{InferenceService, ModelCatalog};
-use north_tools::ToolProviderContract;
-use std::sync::{Arc, Mutex};
+use north_tools::{ToolNotificationSource, ToolProviderContract};
+use std::sync::atomic::AtomicU64;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::sync::Semaphore;
 use tokio::task::JoinHandle;
@@ -51,6 +52,8 @@ pub(crate) struct Inner {
     pub(crate) shutdown: CancellationToken,
     pub(crate) coordinator: Mutex<Coordinator>,
     correlations: Mutex<crate::notifications::CorrelationMap>,
+    notification_sources: OnceLock<Vec<Arc<dyn ToolNotificationSource>>>,
+    pub(crate) dropped_notifications: AtomicU64,
     tasks: TaskTracker,
 }
 
@@ -114,6 +117,8 @@ impl LoopService {
                 shutdown: CancellationToken::new(),
                 coordinator: Mutex::new(Coordinator::new()),
                 correlations: Mutex::new(crate::notifications::CorrelationMap::new()),
+                notification_sources: OnceLock::new(),
+                dropped_notifications: AtomicU64::new(0),
                 tasks: TaskTracker::new(),
                 limits,
                 authority,
@@ -138,24 +143,36 @@ impl LoopService {
 }
 
 impl Inner {
+    pub(crate) fn register_notification_sources(
+        &self,
+        sources: Vec<Arc<dyn ToolNotificationSource>>,
+    ) {
+        let _ = self.notification_sources.set(sources);
+    }
+
     pub(crate) fn correlation_for(
         &self,
         conversation: ConversationId,
-    ) -> norte_core::CorrelationId {
+        agent: AgentId,
+    ) -> Result<norte_core::CorrelationId, LoopError> {
+        let sources = self.notification_sources.get().map(Vec::as_slice);
         self.correlations
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .correlation_for(conversation)
+            .correlation_for(conversation, agent, |cid| {
+                sources.is_some_and(|list| list.iter().any(|src| src.is_correlation_active(cid)))
+            })
+            .ok_or(LoopError::Capacity)
     }
 
     pub(crate) fn lookup_correlation(
         &self,
         correlation: norte_core::CorrelationId,
-    ) -> Option<ConversationId> {
+    ) -> Option<crate::notifications::CorrelationTarget> {
         self.correlations
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .conversation_for(correlation)
+            .target_for(correlation)
     }
 
     pub(crate) fn spawn_notification_task(

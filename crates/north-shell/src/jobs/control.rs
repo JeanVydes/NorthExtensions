@@ -2,12 +2,13 @@
 //! orderly shutdown for [`super::JobRegistry`].
 
 use super::JobRegistry;
-use super::table::{JobEntry, JobState};
+use super::table::{JobEntry, JobState, TerminalSnapshot};
 use crate::types::{
     CancelOutcome, DetachOutcome, JobAction, JobId, JobResponse, JobSummary, JobView, ShellError,
 };
-use norte_core::CorrelationId;
+use norte_core::{Cancellation, CorrelationId};
 use std::time::Duration;
+use tokio::sync::watch;
 
 fn visible(caller: Option<CorrelationId>, entry: &JobEntry) -> bool {
     match caller {
@@ -19,12 +20,13 @@ fn visible(caller: Option<CorrelationId>, entry: &JobEntry) -> bool {
 impl JobRegistry {
     /// Executes one typed job-control action (shared by `manage_jobs` and RAEP).
     ///
-    /// When `caller` is `Some(correlation)`, only jobs owned by that opaque
-    /// correlation ID are visible or mutable. Host-authenticated RAEP calls on
-    /// `ResourceRef::Server` pass `None`.
+    /// Cancelling `cancellation` aborts an in-flight `wait` without cancelling
+    /// the observed job. When `caller` is `Some(correlation)`, only jobs owned
+    /// by that opaque correlation ID are visible or mutable.
     pub(crate) async fn handle_action(
         &self,
         caller: Option<CorrelationId>,
+        cancellation: &Cancellation,
         action: JobAction,
     ) -> Result<JobResponse, ShellError> {
         match action {
@@ -35,7 +37,9 @@ impl JobRegistry {
                 let bound = timeout_ms
                     .map_or(self.config.limits.default_timeout, Duration::from_millis)
                     .min(self.config.limits.max_timeout);
-                Ok(JobResponse::Job(self.wait(caller, job_id, bound).await?))
+                Ok(JobResponse::Job(
+                    self.wait(caller, cancellation, job_id, bound).await?,
+                ))
             }
             JobAction::Detach { job_id } => Ok(JobResponse::Detach(self.detach(caller, job_id)?)),
             JobAction::Cancel { job_id } => Ok(JobResponse::Cancel(self.cancel(caller, job_id)?)),
@@ -55,6 +59,7 @@ impl JobRegistry {
             return Err(ShellError::BackgroundDisabled);
         }
         let mut table = self.lock_table()?;
+        table.evict(&self.config);
         let entry = table
             .entries
             .get_mut(&id)
@@ -84,14 +89,14 @@ impl JobRegistry {
     pub(super) fn cancel_if_attached(
         &self,
         id: JobId,
-        pid: Option<u32>,
-        observer: &tokio::sync::watch::Receiver<Option<norte_tools::ShellOutput>>,
+        observer: &watch::Receiver<Option<TerminalSnapshot>>,
     ) -> Result<Option<super::ShellToolResult>, ShellError> {
-        let table = self.lock_table()?;
+        let mut table = self.lock_table()?;
+        table.evict(&self.config);
         let Some(entry) = table.entries.get(&id) else {
-            let output = observer.borrow().clone().ok_or(ShellError::NotFound)?;
+            let snap = observer.borrow().clone().ok_or(ShellError::NotFound)?;
             return Ok(Some(super::ShellToolResult {
-                output: super::render::render_with_job(id, &output, pid)?,
+                output: super::render::render_with_job(id, &snap.output, snap.pid)?,
             }));
         };
         match &entry.state {
@@ -120,7 +125,8 @@ impl JobRegistry {
         caller: Option<CorrelationId>,
         id: JobId,
     ) -> Result<CancelOutcome, ShellError> {
-        let table = self.lock_table()?;
+        let mut table = self.lock_table()?;
+        table.evict(&self.config);
         let entry = table
             .entries
             .get(&id)
@@ -176,14 +182,17 @@ impl JobRegistry {
     }
 
     /// Waits up to `timeout` for a job to finish without detaching or cancelling it.
+    /// Cancelling `cancellation` returns [`ShellError::Cancelled`] immediately.
     pub(crate) async fn wait(
         &self,
         caller: Option<CorrelationId>,
+        cancellation: &Cancellation,
         id: JobId,
         timeout: Duration,
     ) -> Result<JobView, ShellError> {
-        let (mut done_rx, detached, pid) = {
-            let table = self.lock_table()?;
+        let mut done_rx = {
+            let mut table = self.lock_table()?;
+            table.evict(&self.config);
             let entry = table
                 .entries
                 .get(&id)
@@ -191,18 +200,20 @@ impl JobRegistry {
                 .ok_or(ShellError::NotFound)?;
             match &entry.state {
                 JobState::Finished { .. } => return Ok(entry.view()),
-                JobState::Running {
-                    detached_ever, pid, ..
-                } => (entry.done_tx.subscribe(), *detached_ever, *pid),
+                JobState::Running { .. } => entry.done_tx.subscribe(),
             }
         };
-        let output = tokio::time::timeout(timeout, done_rx.wait_for(Option::is_some))
-            .await
-            .map_err(|_| ShellError::TimedOut)?
-            .map_err(|_| ShellError::Internal)?
-            .clone()
-            .ok_or(ShellError::Internal)?;
-        Ok(JobView::finished(id, detached, pid, &output))
+        let snap = tokio::select! {
+            biased;
+            () = cancellation.cancelled() => return Err(ShellError::Cancelled),
+            res = tokio::time::timeout(timeout, done_rx.wait_for(Option::is_some)) => {
+                res.map_err(|_| ShellError::TimedOut)?
+                    .map_err(|_| ShellError::Internal)?
+                    .clone()
+                    .ok_or(ShellError::Internal)?
+            }
+        };
+        Ok(JobView::from_terminal(id, &snap))
     }
 
     /// Stops accepting new jobs, cancels all running jobs, drops subscribers, and awaits full drain.

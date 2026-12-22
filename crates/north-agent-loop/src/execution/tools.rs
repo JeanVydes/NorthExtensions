@@ -71,9 +71,10 @@ pub(super) async fn execute(
         .await?;
         return Ok(BatchOutcome::Stopped(RunTermination::ToolCallLimit));
     }
-    let correlation = service
-        .inner
-        .correlation_for(state.snapshot.conversation_id);
+    let correlation = service.inner.correlation_for(
+        state.snapshot.conversation_id,
+        resolved.definition().id.clone(),
+    )?;
     let base = ToolContext::new()
         .with_correlation(correlation)
         .with_cancellation(context.cancellation.clone());
