@@ -208,7 +208,7 @@ async fn composed_compaction_enforces_authority_compacts_via_raep_and_reconnects
     let prompts = [
         format!("turn-0 {pad_a}"),
         format!("turn-1 {pad_b}"),
-        "turn-2 trigger boundary".to_owned(),
+        format!("turn-2 {}", "boundary ".repeat(20)),
     ];
     let mut compacted_exec = None;
     for prompt in &prompts {

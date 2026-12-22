@@ -126,8 +126,7 @@ async fn h07_h08_h09_h10_h14_h15_prefix_boundaries_cache_key_and_retry_invarianc
         .prefix_digest
         .ok_or("missing digest 2")?;
     assert_ne!(d1.as_bytes(), &[0_u8; 32]);
-    // Note: cache_boundaries end grows as messages grow, while tools/model/instructions/key stay stable.
-    let _ = d2;
+    assert_eq!(d1, d2);
 
     h.stop().await
 }

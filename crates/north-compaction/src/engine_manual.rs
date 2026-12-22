@@ -71,7 +71,24 @@ impl CompactionEngine {
             candidate.covered_prefix_len,
         );
         let op_id = candidate.operation_id;
-        let maybe_writer = self.try_acquire_tracked(conversation).await?;
+        let maybe_writer = match self.try_acquire_tracked(conversation).await {
+            Ok(outcome) => outcome,
+            Err(err) => {
+                if let Some(ref usage) = candidate.compaction_usage {
+                    self.record_unaccounted_usage(conversation, usage);
+                }
+                let reason = match err {
+                    CompactionError::Cancelled | CompactionError::ShuttingDown => "cancelled",
+                    CompactionError::TimedOut => "timeout",
+                    _ => "manual_acquire_failed",
+                };
+                self.observer.record(CompactionEvent::CandidateInvalidated {
+                    conversation,
+                    reason,
+                });
+                return Err(err);
+            }
+        };
         let writer = match maybe_writer {
             AcquireOutcome::Acquired(writer) => writer,
             AcquireOutcome::Absent => {

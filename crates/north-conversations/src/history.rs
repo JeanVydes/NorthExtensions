@@ -75,6 +75,9 @@ pub struct ConversationSnapshot {
     pub commit_digest: Digest,
     /// Total committed records currently persisted in this segment.
     pub record_count: u64,
+    /// Number of messages committed in the segment's initial compaction
+    /// transition transaction (`0` for root or non-compaction segments).
+    pub transition_seed_messages: u64,
 }
 
 /// One bounded read through a snapshot.

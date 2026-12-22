@@ -45,6 +45,7 @@ pub struct ScriptedState {
     pub applied: Mutex<Vec<(ConversationId, OperationId, SegmentId)>>,
     pub rejected: Mutex<Vec<(ConversationId, OperationId, ContextManagerError)>>,
     pub unaccounted: Mutex<Option<norte_core::Usage>>,
+    pub rejected_usage: Mutex<Option<norte_core::Usage>>,
     pub loop_handle: Mutex<Option<Arc<dyn AgentLoop>>>,
     pub store: Mutex<Option<ErasedStore>>,
 }
@@ -92,6 +93,7 @@ impl Harness {
             applied: Mutex::new(Vec::new()),
             rejected: Mutex::new(Vec::new()),
             unaccounted: Mutex::new(None),
+            rejected_usage: Mutex::new(None),
             loop_handle: Mutex::new(None),
             store: Mutex::new(None),
         });

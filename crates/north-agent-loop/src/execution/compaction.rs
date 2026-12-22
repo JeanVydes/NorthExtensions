@@ -76,6 +76,7 @@ pub(super) async fn maybe_compact(
                 manager
                     .notify_rejected(conversation, operation_id, reason)
                     .await;
+                drain_unaccounted_usage(manager.as_ref(), conversation, state, context);
             }
             Err(error)
         }
@@ -108,13 +109,17 @@ fn build_request(
     let tools_bytes =
         serde_json::to_vec(&resolved.tools().registry().specs()).map_or(0, |bytes| bytes.len());
     // Derive observed usage directly from the latest committed assistant
-    // message on the active segment matching the current model so resumed
-    // conversations see prior usage and post-compaction segments never reuse
-    // stale pre-compaction usage.
+    // message freshly generated on the active segment (skipping messages
+    // seeded during a compaction transition) matching the current model so
+    // resumed conversations see prior usage while post-compaction segments
+    // never reuse stale pre-compaction usage from surviving suffix turns.
+    let min_observed_idx =
+        usize::try_from(state.snapshot.transition_seed_messages).unwrap_or(usize::MAX);
     let (last_usage, last_usage_message_count) = state
         .messages
         .iter()
         .enumerate()
+        .skip(min_observed_idx)
         .rev()
         .find_map(|(idx, msg)| {
             if msg.role != Role::Assistant {
@@ -217,6 +222,8 @@ async fn apply_transition(
         revision: receipt.revision,
         content_revision: receipt.content_revision,
     };
+    state.snapshot.transition_seed_messages =
+        u64::try_from(assembled.messages.len()).unwrap_or(u64::MAX);
     state.revision = receipt.content_revision;
     state.messages = assembled.messages;
     state.evidence = assembled.evidence;

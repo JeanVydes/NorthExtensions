@@ -41,6 +41,16 @@ fn snapshot_of(
         .last_commit
         .as_ref()
         .ok_or_else(|| missing_commit(scan))?;
+    let transition_seed_messages = if matches!(
+        scan.first_metadata.origin,
+        crate::SegmentOrigin::Compaction { .. }
+    ) {
+        scan.operations
+            .first()
+            .map_or(0, |first| first.sequence.get().saturating_sub(1))
+    } else {
+        0
+    };
     Ok(ConversationSnapshot {
         conversation_id: conversation,
         segment_id: scan.first_metadata.segment_id,
@@ -51,6 +61,7 @@ fn snapshot_of(
         through: last.sequence,
         commit_digest: last.digest,
         record_count: scan.record_count,
+        transition_seed_messages,
     })
 }
 

@@ -51,7 +51,7 @@ pub fn evaluate_budget(
     let (current_input_tokens, measurement) = if context_window.is_none() {
         (estimated, BudgetMeasurement::UnknownCapacity)
     } else if let Some(observed) = observed_with_delta(config, request) {
-        if observed >= estimated {
+        if request.last_usage_message_count.is_some() || observed >= estimated {
             (observed, BudgetMeasurement::Observed)
         } else {
             (estimated, BudgetMeasurement::ConservativeEstimate)

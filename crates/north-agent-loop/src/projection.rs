@@ -128,7 +128,8 @@ fn compute_cache_boundaries(
 }
 
 /// Prompt-free SHA-256 digest of the stable prefix envelope (model, tools,
-/// cache key, cache boundaries, and leading instructions) for observability.
+/// cache key, explicit-cache enablement, and leading instructions) for
+/// turn-invariant observability.
 pub(crate) fn stable_prefix_digest(request: &ModelRequest) -> Option<Digest> {
     let leading = request
         .messages
@@ -139,7 +140,7 @@ pub(crate) fn stable_prefix_digest(request: &ModelRequest) -> Option<Digest> {
         &request.model,
         &request.tools,
         &request.cache_key,
-        &request.cache_boundaries,
+        !request.cache_boundaries.is_empty(),
         request.messages.get(..leading).unwrap_or(&[]),
     );
     serde_json::to_vec(&envelope)

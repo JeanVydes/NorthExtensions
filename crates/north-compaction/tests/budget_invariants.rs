@@ -99,3 +99,50 @@ fn c9_r01_r02_max_input_reasoning_overlap_delta_and_nested_media_budget() -> R {
     );
     Ok(())
 }
+
+#[test]
+fn p2_1_authoritative_observed_usage_with_message_count_is_not_overridden_by_2x_estimate() -> R {
+    let caps = GenerationCapabilities::builder()
+        .max_context(10_000)
+        .max_output(1_000)
+        .build()?;
+    let binding = BindingDescriptor {
+        alias: BindingAlias::new("obs-test")?,
+        model: ModelRef::new(ProviderId::new("openai")?, ModelId::new("m1")?),
+        capabilities: caps,
+    };
+    let cfg = CompactionConfig::default();
+    let conv = ConversationId::generate();
+    // 20_000 bytes of ASCII text -> conservative_bytes_per_token=2 estimates >= 10_000 tokens
+    // (>= 100%!), while provider authoritatively reported 4_500 real tokens (~45%).
+    let msgs = vec![
+        Message::user("english code text ".repeat(600)),
+        Message::assistant("english reply text ".repeat(500)),
+    ];
+    let ids = vec![ItemId::generate(), ItemId::generate()];
+    let mut req = support::make_request(
+        conv,
+        SegmentId::root(conv),
+        binding,
+        msgs,
+        ids,
+        Some(support::usage(Some(4_500), Some(100))),
+    );
+    req.output_reserve = Some(500);
+    req.reasoning_reserve = Some(0);
+    req.last_usage_message_count = Some(2);
+
+    let snap = evaluate_budget(&cfg, &req);
+    assert_eq!(
+        snap.measurement,
+        north_agent_loop::BudgetMeasurement::Observed
+    );
+    // Observed input (4_500) + previous assistant output (100) = 4_600 (NOT 10_000+ naive estimate!).
+    assert_eq!(snap.current_input_tokens, 4_600);
+    assert!(
+        snap.utilization_bps.is_some_and(|bps| bps < 5_000),
+        "authoritative 45% usage must not be inflated to 100%: {:?}",
+        snap.utilization_bps
+    );
+    Ok(())
+}
