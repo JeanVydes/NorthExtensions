@@ -68,6 +68,7 @@ impl Coordinator {
             };
             if matches!(self.inputs.get(&oldest), Some(InputState::Committed { .. })) {
                 self.inputs.remove(&oldest);
+                self.history_epoch = self.history_epoch.wrapping_add(1);
             }
         }
     }

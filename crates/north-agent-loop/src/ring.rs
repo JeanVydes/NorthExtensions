@@ -1,11 +1,12 @@
 //! Event- and byte-bounded per-execution observation ring buffer and immutable
 //! terminal completion state.
 //!
-//! Observers never block execution. Both event count and aggregate retained
-//! bytes are strictly enforced; when either bound fills, oldest records are
-//! evicted and lagging cursors observe `gap = true`. Terminal results are
-//! immutable for their entire retention lifetime so every caller querying a
-//! retained execution receives the exact same outcome or error.
+//! Observers never block execution. Event count and retained event bytes
+//! (strings, IDs, usage extensions, and `ToolAccess`) bound the ring; lagging
+//! cursors see `gap = true`. One `ExecutionUsage` summary and one immutable
+//! terminal result are retained separately (bounded by `max_retained_executions`).
+
+mod bytes;
 
 use crate::error::LoopError;
 use crate::identity::{LoopExecutionId, ObservationCursor};
@@ -240,7 +241,7 @@ impl RingState {
         self.append(event, None);
     }
     fn append(&mut self, event: ObservationEvent, access: Option<north_tools::ToolAccess>) {
-        let bytes = event_bytes(&event);
+        let bytes = bytes::entry_bytes(std::mem::size_of::<RingEntry>(), &event, access.is_some());
         let cursor = ObservationCursor::new(self.next_seq);
         self.next_seq = self.next_seq.saturating_add(1);
         if bytes > self.max_bytes {
@@ -261,33 +262,5 @@ impl RingState {
             record: ObservationRecord { cursor, event },
             bytes,
         });
-    }
-}
-
-fn event_bytes(event: &ObservationEvent) -> usize {
-    const FIXED: usize = 64;
-    match event {
-        ObservationEvent::ProvisionalTextDelta { text, .. }
-        | ObservationEvent::ProvisionalReasoningDelta { text, .. } => {
-            FIXED.saturating_add(text.len())
-        }
-        ObservationEvent::ToolProgress { message, .. } => FIXED.saturating_add(message.len()),
-        ObservationEvent::ToolStarted { name, .. }
-        | ObservationEvent::ProvisionalToolCallStarted { name, .. } => {
-            FIXED.saturating_add(name.as_str().len())
-        }
-        ObservationEvent::InferenceStarted { execution, .. } => {
-            FIXED.saturating_add(execution.as_str().len())
-        }
-        ObservationEvent::Terminal { outcome } => {
-            128_usize.saturating_add(outcome.usage.attempts.len().saturating_mul(96))
-        }
-        ObservationEvent::PhaseChanged { .. }
-        | ObservationEvent::RetryScheduled { .. }
-        | ObservationEvent::RetryStarted { .. }
-        | ObservationEvent::MessageCommitted { .. }
-        | ObservationEvent::ToolSettled { .. }
-        | ObservationEvent::PendingInputConsumed { .. }
-        | ObservationEvent::UsageUpdated { .. } => FIXED,
     }
 }

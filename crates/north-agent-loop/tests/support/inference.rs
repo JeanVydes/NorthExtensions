@@ -56,6 +56,7 @@ pub enum Response {
     Delay(std::time::Duration, String),
     Error(InferenceError),
     ErrorWithUsage(InferenceError, Usage),
+    ErrorWithPartial(InferenceError, Accumulated),
     StreamEvents {
         events: Vec<StreamEvent>,
         result: Accumulated,

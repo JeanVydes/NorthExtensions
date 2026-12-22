@@ -1,6 +1,7 @@
 //! Public [`AgentLoop`] trait implementation on [`super::LoopService`].
 
 use super::{Inner, LoopService};
+use crate::coordinator::AdmittedReceipt;
 use crate::identity::{InputId, LoopExecutionId};
 use crate::observe::{ObservationPage, ObserveRequest};
 use crate::outcome::RunOutcome;
@@ -16,7 +17,7 @@ use tokio_util::sync::CancellationToken;
 #[async_trait::async_trait]
 impl AgentLoop for LoopService {
     async fn submit(&self, request: SubmitRequest) -> Result<SubmitReceipt, LoopError> {
-        self.admit_user(request, false).await
+        Ok(self.admit_user(request, false).await?.receipt)
     }
 
     async fn cancel(&self, target: CancelTarget) -> Result<CancelOutcome, LoopError> {
@@ -80,11 +81,12 @@ impl AgentLoop for LoopService {
         request: SubmitRequest,
         cancellation: CancellationToken,
     ) -> Result<RunOutcome, LoopError> {
-        let receipt = tokio::select! {
+        let admitted = tokio::select! {
             biased;
             ()=cancellation.cancelled()=>return Err(LoopError::Cancelled),
-            receipt=self.admit_user(request,true)=>receipt?,
+            admitted=self.admit_user(request,true)=>admitted?,
         };
+        let receipt = admitted.receipt;
         let owner = matches!(
             receipt.disposition,
             SubmitDisposition::Started { .. } | SubmitDisposition::Interrupting { .. }
@@ -113,15 +115,9 @@ impl AgentLoop for LoopService {
                 return Err(LoopError::Capacity);
             }
         };
-        let record = {
-            let coord = self
-                .inner
-                .coordinator
-                .lock()
-                .map_err(|_| LoopError::OutcomeUnknown)?;
-            coord.execution_record(execution)
-        }
-        .ok_or(LoopError::ExecutionNotFound)?;
+        // Use the record transferred atomically during admission so eviction
+        // between admission and waiting can never lose a caller's own outcome.
+        let record = admitted.record.ok_or(LoopError::ExecutionNotFound)?;
         if !owner {
             return tokio::select! {
                 result = record.wait() => result,
@@ -167,7 +163,7 @@ impl LoopService {
         &self,
         request: SubmitRequest,
         wait_for_execution: bool,
-    ) -> Result<SubmitReceipt, LoopError> {
+    ) -> Result<AdmittedReceipt, LoopError> {
         validate_user_message(&request.message)?;
         validate_policy(request.delivery, request.wake)?;
         self.inner

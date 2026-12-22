@@ -15,6 +15,13 @@ use north_agents::ResolvedAgent;
 use north_inference_api::{InferenceError, InferenceRequest, InferenceResult};
 use north_tools::ToolSnapshot;
 
+/// Recoverable partial assistant content captured when a stream ends due to
+/// cancellation or a terminal provider/transport error.
+pub(super) struct PartialAssistant {
+    pub(super) accumulated: Box<Accumulated>,
+    pub(super) finish: FinishReason,
+}
+
 /// Runs one supervised streaming inference step with bounded transient retries
 /// and full per-attempt usage & `ExecutionId` correlation.
 #[allow(
@@ -29,7 +36,7 @@ pub(super) async fn infer_step(
     messages: &[Message],
     evidence: &[north_conversations::MessageEvidence],
     usage: &mut ExecutionUsage,
-    partial: &mut Option<Box<Accumulated>>,
+    partial: &mut Option<PartialAssistant>,
 ) -> Result<(InferenceResult, usize), LoopError> {
     let mut retry_attempt: u32 = 0;
     let mut spent = 0_u32;
@@ -109,7 +116,10 @@ pub(super) async fn infer_step(
                     },
                 );
                 if is_cancelled || context.cancellation.is_cancelled() {
-                    *partial = failed.partial;
+                    *partial = failed.partial.map(|accumulated| PartialAssistant {
+                        accumulated,
+                        finish: FinishReason::Cancelled,
+                    });
                     return Err(context.stopped());
                 }
                 if let Some(next_retry) =
@@ -119,6 +129,10 @@ pub(super) async fn infer_step(
                     retry_attempt = next_retry;
                     continue;
                 }
+                *partial = failed.partial.map(|accumulated| PartialAssistant {
+                    accumulated,
+                    finish: FinishReason::Other("stream_error".into()),
+                });
                 return Err(LoopError::Inference(std::sync::Arc::new(failed.error)));
             }
         }
@@ -248,4 +262,34 @@ pub(crate) fn materialize(
         status,
     );
     Ok(Message::new(Role::Assistant, accumulated.parts).with_origin(origin))
+}
+
+/// Materializes recoverable partial content from a cancelled or terminally
+/// failed stream with explicit `MessageStatus::Interrupted` and the real
+/// termination reason, stripping continuity and unexecutable tool calls.
+pub(super) fn materialize_partial(
+    mut accumulated: Accumulated,
+    resolved: &ResolvedAgent,
+    finish: FinishReason,
+) -> Message {
+    accumulated.parts.retain_mut(|part| match part {
+        norte_core::Part::Text(text) => {
+            text.continuity = None;
+            !text.text.is_empty()
+        }
+        norte_core::Part::Reasoning(reasoning) => {
+            reasoning.continuity = None;
+            !reasoning.text.is_empty()
+        }
+        norte_core::Part::Media(_) => true,
+        _ => false,
+    });
+    let origin = MessageOrigin::new(
+        resolved.binding().model.clone(),
+        GenerationId::new(),
+        finish,
+        accumulated.usage,
+        MessageStatus::Interrupted,
+    );
+    Message::new(Role::Assistant, accumulated.parts).with_origin(origin)
 }

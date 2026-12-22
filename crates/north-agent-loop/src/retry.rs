@@ -2,8 +2,12 @@
 //!
 //! Only transient provider/transport failures are eligible for retry. Permanent
 //! quota, authentication, permission, request-shape, and content-filter errors
-//! fail immediately. Provider `transport_retries` count against the loop's
-//! retry budget so provider-level retries are never multiplied.
+//! fail immediately. Provider `transport_retries` reported on errors count
+//! against the loop's retry budget so retries are not multiplied across
+//! consecutive failures. The official North daemon disables SDK transport
+//! retries via `TransportPolicy::without_retries()`; custom `InferenceService`
+//! implementations are not pre-bounded by `InferenceRequest` and must not
+//! retry silently beyond the loop's policy.
 
 use crate::limits::LoopLimits;
 use crate::observe::RetryReason;

@@ -10,7 +10,7 @@ use crate::execution;
 use crate::identity::{InputId, LoopExecutionId};
 use crate::limits::{AuthorityPolicy, LoopLimits};
 use crate::outcome::ExecutionPhase;
-use crate::request::{DeliveryPolicy, RemovePendingOutcome, SubmitReceipt, WakePolicy};
+use crate::request::{DeliveryPolicy, RemovePendingOutcome, WakePolicy};
 use crate::ring::ExecutionRecord;
 use norte_core::Message;
 use north_agents::{AgentId, AgentRegistry};
