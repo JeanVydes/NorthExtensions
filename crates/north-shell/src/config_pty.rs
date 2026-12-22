@@ -88,7 +88,9 @@ pub(super) fn apply(
         pty.max_read_chunk_bytes =
             bounded_usize(bytes, MAX_READ_CHUNK_BYTES, "pty.max_read_chunk_bytes")?;
     }
-    if pty.max_read_chunk_bytes > max_output_bytes {
+    // C8.1-R07: only constrain PTY read chunk against capture cap when PTY is enabled,
+    // so traditional pipe configs with max_capture_bytes < 64 KiB remain valid.
+    if pty.enabled && pty.max_read_chunk_bytes > max_output_bytes {
         return Err(ExtensionError::message(
             "pty.max_read_chunk_bytes must not exceed output.max_capture_bytes",
         ));

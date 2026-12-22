@@ -251,7 +251,9 @@ pub enum JobResponse {
         /// Current absolute cursor offset.
         cursor: u64,
     },
-    /// Acknowledgement of an interactive PTY control operation.
+    /// Acknowledgement that an interactive PTY control operation was **accepted
+    /// into the bounded ordered queue** (not a guarantee that the OS write or
+    /// resize succeeded if the process exits before the writer drains it).
     Control {
         /// Target job ID.
         job_id: JobId,

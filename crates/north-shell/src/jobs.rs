@@ -15,7 +15,7 @@ use norte_core::{Cancellation, CorrelationId, ToolContext, ToolOutput};
 use norte_tools::{ShellHandle, ShellMode, ShellRequest, ShellStart, ShellTool};
 pub(crate) use notify::NotificationHandle;
 use notify::Subscriber;
-use render::{format_completion, render_detached_view, render_with_job};
+use render::{render_detached_view, render_with_job};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use table::{JobEntry, JobState, JobTable, TerminalSnapshot};
@@ -257,16 +257,7 @@ impl JobRegistry {
         self.tasks.spawn(async move {
             let _permit = permit;
             let output = Arc::new(handle.wait().await);
-            let (should_notify, correlation) = match registry.lock_table() {
-                Ok(mut table) => table.mark_finished(id, Arc::clone(&output), &registry.config),
-                Err(_) => (false, None),
-            };
-            if should_notify && let Some(correlation) = correlation {
-                registry.emit_completion(id, correlation, format_completion(id, &output));
-            }
-            if let Ok(mut table) = registry.lock_table() {
-                table.evict(&registry.config);
-            }
+            registry.finish_and_notify(id, &output);
         });
     }
 

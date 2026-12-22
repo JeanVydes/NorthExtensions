@@ -20,6 +20,27 @@ use std::str::FromStr;
 use std::time::Duration;
 use support::{R, write};
 
+pub(super) async fn wait_for_shell_note(
+    instance: &InstanceRoot,
+    conversation: &str,
+    needle: &str,
+) -> R<bool> {
+    let conv_dir = instance.extension_dir(&ExtensionId::new("north.conversations")?);
+    let shell_ext =
+        north_conversations::MessageProvenance::Extension(ExtensionId::new("north.shell")?);
+    for _ in 0..80 {
+        let entries = read_entries(&conv_dir, conversation)?;
+        if entries
+            .iter()
+            .any(|e| e.provenance == shell_ext && e.message.text().contains(needle))
+        {
+            return Ok(true);
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    Ok(false)
+}
+
 pub(super) fn read_entries(root: &Path, conversation: &str) -> R<Vec<MessageEntry>> {
     let store = JsonlStore::open(root, StorageConfig::default())?;
     let wait = Wait::new(Duration::from_secs(5));

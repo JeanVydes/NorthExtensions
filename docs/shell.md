@@ -120,9 +120,19 @@ pass through Norte SDK's `Redactor` before entering `Captured`, `CursorRing`,
 
 - Interactive PTY mode is Unix-only (`norte-tools::shell` returns explicit
   `ShellCode::Unsupported` on non-Unix targets).
-- Retained finished PTY jobs account for approximate virtual-screen and ring
-  bytes inside `max_retained_output_bytes`; eviction drops old entries when
-  bounds are exceeded.
+- Interactive PTY control operations (`write`, `send_key`, `interrupt`,
+  `resize`) acknowledge **acceptance into the bounded ordered queue** (`Control`),
+  not completion of the OS write/resize if the process exits before draining.
+- `ShellProjection::Raw` serializes bytes as a JSON array (up to 4x expansion),
+  so `norte-tools` caps raw reads at `max_bytes / 4` (0 when `max_bytes == 0`,
+  never advancing the cursor). `Screen` truncates on a UTF-8 boundary with
+  `truncated: true`. Finished PTY jobs freeze the visible grid and drop `vt100`
+  scrollback memory; `retained_bytes()` conservatively accounts for scrollback
+  while running.
+- On Linux, cancelling a PTY job sweeps all processes in the controlling POSIX
+  session (`SID == leader_pid`) before reaping the leader zombie, handling
+  interactive job-control process groups. Non-Linux Unix relies on
+  `GroupTerminator` + PTY master close (`SIGHUP`).
 - Standard POSIX PGID-reuse caveat applies after `wait()` (documented in
   `norte-tools`).
 - No durable survival across daemon restarts or crashes.

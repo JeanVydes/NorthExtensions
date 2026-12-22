@@ -2,10 +2,9 @@
 
 use super::shell_client::{
     JobResponseWire, ShellInput, call_shell_op, decode_response, exchange, install_shell_daemon,
-    read_entries,
+    wait_for_shell_note,
 };
 use super::{daemon, loop_client, loop_setup, support};
-use north_conversations::MessageProvenance;
 use north_extension_api::ExtensionId;
 use north_extension_host::{InstanceRoot, artifact, lockfile};
 use raep_client::Client;
@@ -34,21 +33,32 @@ pub(super) async fn run_witnesses(
     let consumer = instance.extension_dir(&ExtensionId::new("example.loop-consumer")?);
     let conversation = std::fs::read_to_string(consumer.join("conversation.txt"))?;
 
-    let mut client = loop_client::connect(address).await?;
-    let binding = verify_discovery_and_attach(&mut client).await?;
-    verify_foreground_and_queries(&mut client, &binding, address, &conversation).await?;
-    let bg = loop_client::invoke(&mut client, &binding, &conversation, "shell-bg-wake")
-        .await
-        .map_err(|e| format!("W02 bg failed: {e}"))?;
-    assert_eq!(bg.termination, "completed");
-    client.shutdown().await?;
+    let res = async {
+        let mut client = loop_client::connect(address).await?;
+        let binding = verify_discovery_and_attach(&mut client).await?;
+        verify_foreground_and_queries(&mut client, &binding, address, &conversation).await?;
+        let bg = loop_client::invoke(&mut client, &binding, &conversation, "shell-bg-wake")
+            .await
+            .map_err(|e| format!("W02 bg failed: {e}"))?;
+        assert_eq!(bg.termination, "completed");
+        client.shutdown().await?;
 
-    let mut client2 = loop_client::connect(address).await?;
-    let binding2 = loop_client::attach(&mut client2).await?;
-    verify_reconnect_and_wake(&mut client2, &binding2, instance, &conversation).await?;
-    verify_hot_detach_and_cancel(&mut client2, &binding2, &conversation).await?;
-    client2.shutdown().await?;
-    super::shell_pty::verify_pty_over_raep_and_reconnect(address, &conversation).await?;
+        let mut client2 = loop_client::connect(address).await?;
+        let binding2 = loop_client::attach(&mut client2).await?;
+        verify_reconnect_and_wake(&mut client2, &binding2, instance, &conversation).await?;
+        verify_hot_detach_and_cancel(&mut client2, &binding2, instance, &conversation).await?;
+        client2.shutdown().await?;
+        super::shell_pty::verify_pty_over_raep_and_reconnect(address, instance, &conversation).await
+    }
+    .await;
+    if let Err(err) = res {
+        let logs = process.drain_stderr();
+        let transcript = std::fs::read_to_string(dir.join("requests.jsonl")).unwrap_or_default();
+        return Err(format!(
+            "{err}\n--- daemon stderr ---\n{logs}\n--- requests.jsonl ---\n{transcript}"
+        )
+        .into());
+    }
     assert!(process.terminate()?.success());
     Ok(())
 }
@@ -89,7 +99,9 @@ async fn verify_foreground_and_queries(
     ));
 
     // W01: Foreground shell call settles with job_id and output.
-    let fg = loop_client::invoke(client, binding, conversation, "shell-fg").await?;
+    let fg = loop_client::invoke(client, binding, conversation, "shell-fg")
+        .await
+        .map_err(|e| format!("W01 fg failed: {e}"))?;
     assert_eq!(fg.termination, "completed");
     assert_eq!((fg.inferences, fg.tool_calls), (2, 1));
 
@@ -158,20 +170,7 @@ async fn verify_reconnect_and_wake(
         .job_id
         .clone();
 
-    let conv_dir = instance.extension_dir(&ExtensionId::new("north.conversations")?);
-    let shell_ext = MessageProvenance::Extension(ExtensionId::new("north.shell")?);
-    let mut woke = false;
-    for _ in 0..80 {
-        let entries = read_entries(&conv_dir, conversation)?;
-        if entries
-            .iter()
-            .any(|e| e.provenance == shell_ext && e.message.text().contains("bg-wake-ok"))
-        {
-            woke = true;
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    let woke = wait_for_shell_note(instance, conversation, "bg-wake-ok").await?;
     assert!(
         woke,
         "background shell completion did not wake idle conversation"
@@ -197,6 +196,7 @@ async fn verify_reconnect_and_wake(
 async fn verify_hot_detach_and_cancel(
     client: &mut Client<NetworkCarrier>,
     binding: &Attachment,
+    instance: &InstanceRoot,
     conversation: &str,
 ) -> R {
     for _ in 0..80 {
@@ -286,6 +286,13 @@ async fn verify_hot_detach_and_cancel(
     assert!(
         terminated,
         "cancelled shell job did not reach finished state"
+    );
+    // Wait for the hot-detached job's completion notification to commit before
+    // the next test invokes a fresh turn, eliminating the notification/invoke race.
+    let notified = wait_for_shell_note(instance, conversation, &long_id).await?;
+    assert!(
+        notified,
+        "hot-detached cancelled job did not deliver completion notification"
     );
     Ok(())
 }

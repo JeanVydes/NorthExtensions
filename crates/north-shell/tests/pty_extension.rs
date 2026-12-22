@@ -188,7 +188,7 @@ async fn pty_disabled_by_default_and_config_validation() -> R {
         "[pty]\ndefault_rows = 100\nmax_rows = 50\n",
         "[pty]\ndefault_cols = 100\nmax_cols = 50\n",
         "[pty]\nmax_write_bytes = 2048\nmax_pending_write_bytes = 1024\n",
-        "[output]\nmax_capture_bytes = 1024\nmax_model_bytes = 512\n[pty]\nmax_read_chunk_bytes = 2048\n",
+        "[output]\nmax_capture_bytes = 1024\nmax_model_bytes = 512\n[pty]\nenabled = true\nmax_read_chunk_bytes = 2048\n",
     ] {
         let dir = tempfile::tempdir()?;
         std::fs::write(dir.path().join("config.toml"), bad)?;
@@ -208,6 +208,20 @@ async fn pty_disabled_by_default_and_config_validation() -> R {
     .await;
     assert!(res.is_err(), "PTY must fail explicitly when disabled");
     harness.ext.shutdown().await?;
+    // C8.1-R07: traditional pipe config with max_capture_bytes < 64 KiB stays valid when PTY is off.
+    let mut small_pipe = init_shell(Some(
+        "[output]\nmax_capture_bytes = 1024\nmax_model_bytes = 512\n",
+    ))
+    .await?;
+    let out = call_tool(
+        &small_pipe,
+        "shell",
+        &ToolContext::new(),
+        serde_json::json!({ "script": "echo small-ok" }),
+    )
+    .await?;
+    assert!(!out.is_error);
+    small_pipe.ext.shutdown().await?;
     Ok(())
 }
 

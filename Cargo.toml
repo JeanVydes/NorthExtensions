@@ -16,13 +16,13 @@ rust-version = "1.94"
 publish = false
 
 [workspace.dependencies]
-norte-tools = { git = "https://github.com/JeanVydes/Norte", rev = "2a5fd51bd93f25e1d590855c2ccf69c6d3a2cd2e", version = "=0.1.0" }
-north-runtime = { git = "https://github.com/JeanVydes/North", rev = "9b16c4f64f2b076d1aec609552f6bec2e2dccffe", version = "=0.1.0" }
-north-extension-api = { git = "https://github.com/JeanVydes/North", rev = "9b16c4f64f2b076d1aec609552f6bec2e2dccffe", version = "=0.1.0" }
-north-inference-api = { git = "https://github.com/JeanVydes/North", rev = "9b16c4f64f2b076d1aec609552f6bec2e2dccffe", version = "=0.1.0" }
-north-operation-api = { git = "https://github.com/JeanVydes/North", rev = "9b16c4f64f2b076d1aec609552f6bec2e2dccffe", version = "=0.1.0" }
-north-selection = { git = "https://github.com/JeanVydes/North", rev = "9b16c4f64f2b076d1aec609552f6bec2e2dccffe", version = "=0.1.0" }
-norte-core = { git = "https://github.com/JeanVydes/Norte", rev = "2a5fd51bd93f25e1d590855c2ccf69c6d3a2cd2e", version = "=0.1.0", default-features = false }
+norte-tools = { git = "https://github.com/JeanVydes/Norte", rev = "043da3327e1d0b33d1f9f20c9eb5cd5b6df35d52", version = "=0.1.0" }
+north-runtime = { git = "https://github.com/JeanVydes/North", rev = "0d85a0150a45adff1f5a3a24dce2c1ea67499139", version = "=0.1.0" }
+north-extension-api = { git = "https://github.com/JeanVydes/North", rev = "0d85a0150a45adff1f5a3a24dce2c1ea67499139", version = "=0.1.0" }
+north-inference-api = { git = "https://github.com/JeanVydes/North", rev = "0d85a0150a45adff1f5a3a24dce2c1ea67499139", version = "=0.1.0" }
+north-operation-api = { git = "https://github.com/JeanVydes/North", rev = "0d85a0150a45adff1f5a3a24dce2c1ea67499139", version = "=0.1.0" }
+north-selection = { git = "https://github.com/JeanVydes/North", rev = "0d85a0150a45adff1f5a3a24dce2c1ea67499139", version = "=0.1.0" }
+norte-core = { git = "https://github.com/JeanVydes/Norte", rev = "043da3327e1d0b33d1f9f20c9eb5cd5b6df35d52", version = "=0.1.0", default-features = false }
 async-trait = "0.1"
 schemars = "1.1"
 semver = { version = "1", features = ["serde"] }
@@ -39,7 +39,7 @@ toml = "=1.1.8"
 tempfile = "3"
 
 [patch.crates-io]
-norte-types = { git = "https://github.com/JeanVydes/Norte", rev = "2a5fd51bd93f25e1d590855c2ccf69c6d3a2cd2e" }
+norte-types = { git = "https://github.com/JeanVydes/Norte", rev = "043da3327e1d0b33d1f9f20c9eb5cd5b6df35d52" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
