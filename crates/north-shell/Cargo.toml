@@ -23,7 +23,7 @@ toml.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "7c75acc7d46a418af6e9a15254fc298a937f8860", version = "=0.1.0" }
+north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "eee0da7f12ad3aa9c45fded9088c2ebe497e6bbb", version = "=0.1.0" }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
 

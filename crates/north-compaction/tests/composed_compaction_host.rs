@@ -245,10 +245,13 @@ async fn composed_compaction_enforces_authority_compacts_via_raep_and_reconnects
     assert_ne!(from_segment, to_segment);
     assert!(covered_prefix_len >= 1);
 
-    // C9-W29: disconnect client 1, reconnect fresh client 2, verify observation and continuity.
+    // C9-W29: disconnect client 1, reconnect client 2 by reattaching to
+    // the same session (loop controls are session-bound since block 3:
+    // a fresh session for the same principal is denied, as witnessed by
+    // composed loop_e2e), then verify observation and continuity.
     c1.shutdown().await?;
     let mut c2 = client::connect(addr).await?;
-    let b2 = client::attach(&mut c2).await?;
+    let b2 = client::reattach(&mut c2, &b1.session).await?;
     let obs2 = client::observe(&mut c2, &b2, &compacted_exec).await?;
     assert!(
         obs2.events.iter().any(|e| e.event == "context-compacted"),

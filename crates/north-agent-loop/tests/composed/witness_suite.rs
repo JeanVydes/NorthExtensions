@@ -1,7 +1,7 @@
 //! Real composed-daemon witnesses W02, W03, W04, W05, W08, W09, and W10.
 use super::loop_client::{
     MediaSourceInput, PartInput, attach, await_exec, cancel_exec, connect, connect_with_token,
-    observe, remove_pending, run_multimodal, submit,
+    observe, reattach, remove_pending, run_multimodal, submit,
 };
 use super::loop_e2e::entries;
 use super::support::R;
@@ -67,7 +67,7 @@ pub(super) async fn run_primary_witnesses(
     c1.shutdown().await?;
 
     let mut c2 = connect(address).await?;
-    let b2 = attach(&mut c2).await?;
+    let b2 = reattach(&mut c2, &b1.session).await?;
     let w02_done = await_exec(&mut c2, &b2, &w02_exec).await?;
     assert_eq!(w02_done.termination, "completed");
     let w02_page = observe(&mut c2, &b2, &w02_exec).await?;

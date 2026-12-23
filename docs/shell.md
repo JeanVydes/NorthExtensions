@@ -39,7 +39,7 @@ Requires:
     `register_read_only`) for `status`, `output`, `read`, and `list` without
     consuming supervisor admission slots.
   - `north.shell.jobs` `0.1.0` (`SideEffect::Mutating`, registered via
-    `register_supervised`, `Idempotency::RequestId`) for `wait_output`, `write`,
+    `register_retained` with 64 KiB / 60s retention, `Idempotency::RequestId`) for `wait_output`, `write`,
     `send_key`, `interrupt`, `resize`, `wait`, `detach`, and `cancel`.
 
 `north.shell` has no dependency on `north-agent-loop`, `north-conversations`,

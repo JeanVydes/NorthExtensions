@@ -4,6 +4,7 @@ use crate::error::LoopError;
 use crate::identity::{InputId, LoopExecutionId};
 use crate::request::{DeliveryPolicy, WakePolicy};
 use crate::ring::ExecutionRecord;
+use crate::service::OperationAuthority;
 use norte_core::Message;
 use north_agents::AgentId;
 use north_conversations::{ConversationId, ItemId, MessageProvenance, MessageRef, OperationId};
@@ -18,6 +19,21 @@ use tokio_util::sync::CancellationToken;
 pub(crate) struct InputFingerprint([u8; 32]);
 
 impl InputFingerprint {
+    pub(crate) fn bind(self, subject: &str, tenant: Option<&str>, session: &str) -> Self {
+        let mut hash = Sha256::new();
+        hash.update(b"north.agent-loop.operation-authority/v1\0");
+        hash.update(self.0);
+        feed(&mut hash, subject.as_bytes());
+        match tenant {
+            Some(tenant) => {
+                hash.update([1]);
+                feed(&mut hash, tenant.as_bytes());
+            }
+            None => hash.update([0]),
+        }
+        feed(&mut hash, session.as_bytes());
+        Self(hash.finalize().into())
+    }
     /// Computes a deterministic domain-separated digest over every semantic
     /// field of an admitted input so duplicate `InputId` reconciliation rejects
     /// conflicting content, provenance, agent, identity, or delivery/wake policy.
@@ -82,6 +98,7 @@ fn feed(hasher: &mut Sha256, bytes: &[u8]) {
 /// One validated input carried through admission, queuing, and commit.
 #[derive(Clone)]
 pub(crate) struct AdmittedInput {
+    pub(crate) authority: Option<OperationAuthority>,
     pub(crate) bytes: usize,
     pub(crate) conversation: ConversationId,
     pub(crate) agent: Option<AgentId>,

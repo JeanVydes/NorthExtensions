@@ -18,11 +18,11 @@ publish = false
 
 [workspace.dependencies]
 norte-tools = { git = "https://github.com/JeanVydes/Norte", rev = "20b032abee7b0e3379cb7bf15791fa6028b439b4", version = "=0.1.0" }
-north-runtime = { git = "https://github.com/JeanVydes/North", rev = "7c75acc7d46a418af6e9a15254fc298a937f8860", version = "=0.1.0" }
-north-extension-api = { git = "https://github.com/JeanVydes/North", rev = "7c75acc7d46a418af6e9a15254fc298a937f8860", version = "=0.1.0" }
-north-inference-api = { git = "https://github.com/JeanVydes/North", rev = "7c75acc7d46a418af6e9a15254fc298a937f8860", version = "=0.1.0" }
-north-operation-api = { git = "https://github.com/JeanVydes/North", rev = "7c75acc7d46a418af6e9a15254fc298a937f8860", version = "=0.1.0" }
-north-selection = { git = "https://github.com/JeanVydes/North", rev = "7c75acc7d46a418af6e9a15254fc298a937f8860", version = "=0.1.0" }
+north-runtime = { git = "https://github.com/JeanVydes/North", rev = "eee0da7f12ad3aa9c45fded9088c2ebe497e6bbb", version = "=0.1.0" }
+north-extension-api = { git = "https://github.com/JeanVydes/North", rev = "eee0da7f12ad3aa9c45fded9088c2ebe497e6bbb", version = "=0.1.0" }
+north-inference-api = { git = "https://github.com/JeanVydes/North", rev = "eee0da7f12ad3aa9c45fded9088c2ebe497e6bbb", version = "=0.1.0" }
+north-operation-api = { git = "https://github.com/JeanVydes/North", rev = "eee0da7f12ad3aa9c45fded9088c2ebe497e6bbb", version = "=0.1.0" }
+north-selection = { git = "https://github.com/JeanVydes/North", rev = "eee0da7f12ad3aa9c45fded9088c2ebe497e6bbb", version = "=0.1.0" }
 norte-core = { git = "https://github.com/JeanVydes/Norte", rev = "20b032abee7b0e3379cb7bf15791fa6028b439b4", version = "=0.1.0", default-features = false }
 async-trait = "0.1"
 schemars = "1.1"

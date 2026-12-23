@@ -207,6 +207,11 @@ async fn operation_source_enforces_exact_scope_and_resource() -> R {
         resource: ResourceRef::Server,
         operation: Some(id.clone()),
     }));
+    assert!(!allowed(ScopeCheck {
+        scope: Scope::Extension(id.name.clone()),
+        resource: ResourceRef::Server,
+        operation: Some(id.clone()),
+    }));
     assert!(allowed(ScopeCheck {
         scope: Scope::Extension(id.name.clone()),
         resource: session.clone(),

@@ -32,7 +32,7 @@ pub(super) async fn connect_with_token(
     Ok(Client::connect(endpoint.websocket().await?, offer, 16).await?)
 }
 
-async fn exchange(client: &mut Client<NetworkCarrier>, request: Request) -> R<Response> {
+pub(super) async fn exchange(client: &mut Client<NetworkCarrier>, request: Request) -> R<Response> {
     let id = client
         .send(Envelope::new(FrameId::generate(), 0, (), request))
         .await?;
@@ -69,6 +69,27 @@ pub(super) async fn attach(client: &mut Client<NetworkCarrier>) -> R<Attachment>
     match response {
         Response::Attached(binding) => Ok(binding),
         other => Err(format!("attachment rejected: {other:?}").into()),
+    }
+}
+
+/// Reattach to the same session after the previous transport disconnected.
+pub(super) async fn reattach(
+    client: &mut Client<NetworkCarrier>,
+    session: &raep_types::SessionId,
+) -> R<Attachment> {
+    let response = exchange(
+        client,
+        Request::Attach(AttachRequest {
+            target: SessionTarget::Existing(session.clone()),
+            access: AttachAccess::AcquireController,
+            invocation: InvocationId::generate(),
+            after: None,
+        }),
+    )
+    .await?;
+    match response {
+        Response::Attached(binding) => Ok(binding),
+        other => Err(format!("reattachment rejected: {other:?}").into()),
     }
 }
 
