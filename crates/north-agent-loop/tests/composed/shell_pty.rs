@@ -6,8 +6,8 @@ use super::shell_client::{
     JobResponseWire, ProjectionWire, PtySizeWire, ShellInput, TerminalPayload, call_shell_op,
     call_shell_op_with_id, decode_response,
 };
-use super::shell_wait::wait_for_shell_note;
 use super::shell_pty_ops::{read_until, write_pty};
+use super::shell_wait::wait_for_shell_note;
 use super::{loop_client, support};
 use north_extension_host::InstanceRoot;
 use raep_client::Client;
