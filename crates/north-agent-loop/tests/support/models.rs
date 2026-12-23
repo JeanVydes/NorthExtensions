@@ -59,6 +59,27 @@ impl Catalog {
         Ok(self)
     }
 
+    /// Installs one binding with custom capability metadata.
+    ///
+    /// # Errors
+    /// Returns a diagnostic when an identity is invalid.
+    pub fn add_with_capabilities(
+        &mut self,
+        alias: &str,
+        provider: &str,
+        model: &str,
+        capabilities: GenerationCapabilities,
+    ) -> R<&mut Self> {
+        let alias = BindingAlias::new(alias)?;
+        let descriptor = BindingDescriptor {
+            alias: alias.clone(),
+            model: ModelRef::new(ProviderId::new(provider)?, ModelId::new(model)?),
+            capabilities,
+        };
+        self.entries.insert(alias, descriptor);
+        Ok(self)
+    }
+
     /// Selects the default binding, which must already be installed.
     ///
     /// # Errors

@@ -10,7 +10,7 @@ use crate::history::{
     ConversationInfo, ConversationPage, ConversationQuery, ConversationSnapshot, MessageEntry,
     MessagePage, MessageRef, ReadRequest,
 };
-use crate::identity::{ConversationId, SegmentId};
+use crate::identity::{ConversationId, ItemId, SegmentId};
 use crate::mutation::{
     AppendMessages, CreateConversation, ForkConversation, RenameConversation, RevertConversation,
     TransitionConversation,
@@ -107,6 +107,57 @@ pub trait ConversationStore: Send + Sync {
         reference: MessageRef,
         wait: &Wait,
     ) -> Result<Option<MessageEntry>, StoreError>;
+
+    /// Finds the most recent published entry matching `item_id` anywhere in
+    /// `conversation`'s published segment chain, walking backwards from head.
+    ///
+    /// Absence is `Ok(None)`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Corrupt` when the published chain or containing segment is invalid.
+    fn find_item(
+        &self,
+        conversation: ConversationId,
+        item_id: ItemId,
+        wait: &Wait,
+    ) -> Result<Option<MessageEntry>, StoreError> {
+        let Some(head) = self.head(conversation, wait)? else {
+            return Ok(None);
+        };
+        let mut visited = std::collections::BTreeSet::new();
+        let mut current = Some(head.segment_id);
+        while let Some(segment_id) = current {
+            if !visited.insert(segment_id) {
+                return Err(StoreError::Corrupt(crate::ConversationIssue {
+                    conversation,
+                    segment: Some(segment_id),
+                    sequence: None,
+                    reason: crate::CorruptionReason::Cycle,
+                }));
+            }
+            if let Some(entry) = self.resolve(
+                MessageRef {
+                    conversation_id: conversation,
+                    segment_id,
+                    item_id,
+                },
+                wait,
+            )? {
+                return Ok(Some(entry));
+            }
+            let Some(info) = self.segment_info(conversation, segment_id, wait)? else {
+                return Ok(None);
+            };
+            current = info.metadata.previous;
+        }
+        Ok(None)
+    }
+
+    /// Returns the configured maximum records allowed per segment, if bounded.
+    fn max_segment_records(&self) -> Option<u64> {
+        None
+    }
 
     /// Acquires the logical writer of a conversation, waiting per `wait`.
     ///

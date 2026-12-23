@@ -1,6 +1,9 @@
 //! Owned conversational execution with linearized terminal boundary, steering
 //! consumption, bounded settlement, and fair permit handoff.
 
+mod compaction;
+mod compaction_validate;
+mod hard_bounds;
 mod history;
 mod inference;
 mod recovery;
@@ -18,7 +21,8 @@ use crate::persistence::Storage;
 use crate::service::{LoopService, RunContext};
 use norte_core::Message;
 use north_conversations::{
-    ContentRevision, ConversationSnapshot, ConversationWriter, MessageEvidence, MessageRef, Wait,
+    ContentRevision, ConversationSnapshot, ConversationWriter, ItemId, MessageEvidence,
+    MessageProvenance, MessageRef, Wait,
 };
 use std::sync::Arc;
 use tokio::sync::OwnedSemaphorePermit;
@@ -30,6 +34,8 @@ pub(crate) struct RunState {
     pub(crate) revision: ContentRevision,
     pub(crate) messages: Vec<Message>,
     pub(crate) evidence: Vec<MessageEvidence>,
+    pub(crate) item_ids: Vec<ItemId>,
+    pub(crate) provenances: Vec<MessageProvenance>,
     pub(crate) history_bytes: usize,
     pub(crate) last_assistant: Option<MessageRef>,
     pub(crate) inferences: u32,
@@ -95,15 +101,15 @@ pub(crate) async fn run_owned(
             return finalize_terminal(service, conversation, context, Ok(settled), permit);
         },
         Ok(Finished::Released(outcome)) => {
-            finalize_terminal(service, conversation, context, Ok(outcome), permit)
+            finalize_terminal(service, conversation, context, Ok(*outcome), permit)
         }
         Err(error) => finalize_terminal(service, conversation, context, Err(error), permit),
     }
 }
 
 enum Finished {
-    Clean(RunState, RunTermination),
-    Released(RunOutcome),
+    Clean(Box<RunState>, RunTermination),
+    Released(Box<RunOutcome>),
 }
 
 async fn release_writer(storage: &Storage, state: &mut RunState) {
@@ -177,11 +183,13 @@ async fn run_body(
     )
     .await
     {
-        Ok(RunTermination::Completed) => Ok(Finished::Clean(state, RunTermination::Completed)),
+        Ok(RunTermination::Completed) => {
+            Ok(Finished::Clean(Box::new(state), RunTermination::Completed))
+        }
         Ok(other) => {
             let outcome = settlement::settle(context, &state, other);
             release_writer(&storage, &mut state).await;
-            Ok(Finished::Released(outcome))
+            Ok(Finished::Released(Box::new(outcome)))
         }
         Err(error) => {
             release_writer(&storage, &mut state).await;

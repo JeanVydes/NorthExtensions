@@ -8,7 +8,7 @@
 use crate::LoopError;
 use north_conversations::{
     AppendMessages, CommitReceipt, ConversationId, ConversationSnapshot, ConversationStore,
-    ConversationWriter, MessagePage, ReadRequest, StoreError, Wait,
+    ConversationWriter, MessagePage, ReadRequest, StoreError, TransitionConversation, Wait,
 };
 use std::sync::Arc;
 use tokio::sync::OwnedSemaphorePermit;
@@ -108,6 +108,27 @@ impl Storage {
         let task = tokio::task::spawn_blocking(move || {
             let _capacity = capacity;
             let result = store.append(&mut writer, request, &wait);
+            (writer, result)
+        });
+        match task.await {
+            Ok((writer, result)) => (Some(writer), result.map_err(storage)),
+            Err(_) => (None, Err(LoopError::OutcomeUnknown)),
+        }
+    }
+
+    /// Atomically publishes a successor segment under the held writer,
+    /// returning the writer together with the result.
+    pub(crate) async fn transition(
+        &self,
+        mut writer: ConversationWriter,
+        request: TransitionConversation,
+        wait: Wait,
+    ) -> (Option<ConversationWriter>, Result<CommitReceipt, LoopError>) {
+        let store = Arc::clone(&self.store);
+        let capacity = Arc::clone(&self.capacity);
+        let task = tokio::task::spawn_blocking(move || {
+            let _capacity = capacity;
+            let result = store.transition(&mut writer, request, &wait);
             (writer, result)
         });
         match task.await {

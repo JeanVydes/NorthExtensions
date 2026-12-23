@@ -21,8 +21,20 @@ pub(super) fn project_outcome(outcome: &RunOutcome) -> WireOutcome {
         inferences: outcome.inferences,
         tool_calls: outcome.tool_calls,
         usage: usage(&outcome.usage.total),
+        compaction_usage: has_usage(&outcome.usage.compaction_total)
+            .then(|| usage(&outcome.usage.compaction_total)),
         attempts: attempts(&outcome.usage),
     }
+}
+fn has_usage(u: &norte_core::Usage) -> bool {
+    u.input_tokens.is_some()
+        || u.output_tokens.is_some()
+        || u.reasoning_tokens.is_some()
+        || u.cache_read_tokens.is_some()
+        || u.cache_write_tokens.is_some()
+        || u.audio_input_tokens.is_some()
+        || u.audio_output_tokens.is_some()
+        || !u.extension.is_empty()
 }
 fn reference(r: north_conversations::MessageRef) -> WireReference {
     WireReference {
@@ -176,6 +188,10 @@ pub(super) fn project_page(page: &ObservationPage) -> WireObservationPage {
     }
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "exhaustive projection of ObservationEvent variants"
+)]
 fn project_event(record: &ObservationRecord) -> WireObservation {
     use north_conversations::MessageProvenance;
     let event = match &record.event {
@@ -255,6 +271,19 @@ fn project_event(record: &ObservationRecord) -> WireObservation {
                 reference: self::reference(*reference),
             }
         }
+        ObservationEvent::ContextCompacted {
+            from_segment,
+            to_segment,
+            covered_messages,
+            strategy,
+            compaction_usage,
+        } => super::wire_event::project_compacted(
+            *from_segment,
+            *to_segment,
+            *covered_messages,
+            *strategy,
+            compaction_usage.as_ref(),
+        ),
         ObservationEvent::UsageUpdated { total } => WireEvent::UsageUpdated {
             total: usage(total),
         },

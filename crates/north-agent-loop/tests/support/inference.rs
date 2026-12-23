@@ -80,6 +80,9 @@ pub struct Recorded {
     pub params: GenerationParams,
     pub reasoning: ReasoningRequest,
     pub limits: norte_core::StreamLimits,
+    pub cache_boundaries: Vec<u32>,
+    pub cache_key: Option<norte_core::CacheKey>,
+    pub continuity: Vec<north_inference_api::MessageProof>,
 }
 
 /// Scripted inference service.
@@ -87,6 +90,7 @@ pub struct Scripted {
     responses: Mutex<VecDeque<Response>>,
     requests: Mutex<Vec<Recorded>>,
     executions: AtomicU64,
+    continuity_limits: north_inference_api::ContinuityLimits,
 }
 
 impl Scripted {
@@ -96,7 +100,14 @@ impl Scripted {
             responses: Mutex::new(responses.into()),
             requests: Mutex::new(Vec::new()),
             executions: AtomicU64::new(0),
+            continuity_limits: north_inference_api::ContinuityLimits::DEFAULT,
         }
+    }
+
+    #[must_use]
+    pub fn with_continuity_limits(mut self, limits: north_inference_api::ContinuityLimits) -> Self {
+        self.continuity_limits = limits;
+        self
     }
 
     pub fn requests(&self) -> R<Vec<Recorded>> {
@@ -120,6 +131,9 @@ impl Scripted {
             params: request.request.params.clone(),
             reasoning: request.request.reasoning,
             limits: request.request.limits,
+            cache_boundaries: request.request.cache_boundaries.clone(),
+            cache_key: request.request.cache_key.clone(),
+            continuity: request.continuity.clone(),
         });
         let ordinal = self.executions.fetch_add(1, Ordering::Relaxed);
         ExecutionId::new(format!("test-inference-{ordinal}"))
@@ -159,5 +173,9 @@ impl InferenceService for Scripted {
             return Ok(stream);
         }
         build_stream(execution, response)
+    }
+
+    fn continuity_limits(&self) -> north_inference_api::ContinuityLimits {
+        self.continuity_limits
     }
 }

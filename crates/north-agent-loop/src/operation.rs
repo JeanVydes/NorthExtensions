@@ -5,6 +5,7 @@ mod input;
 mod names;
 mod project;
 mod wire;
+mod wire_event;
 
 use crate::AgentLoop;
 use north_operation_api::{
