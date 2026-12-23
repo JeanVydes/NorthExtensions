@@ -40,25 +40,48 @@ pub(super) async fn wait_for_startup_turn(instance: &InstanceRoot) -> R {
     Err("startup consumer turn did not settle".into())
 }
 
+/// Waits until a shell completion note on `conversation` has been answered
+/// by a model reply AND its notification turn has terminally settled.
+///
+/// The model-reply condition alone is an intermediate commit: the turn's
+/// active execution is released later, during settlement/handoff, and an
+/// authorized submission in between is correctly rejected. Notification
+/// turns run with authority `None`, so RAEP-scoped queries cannot observe
+/// their settlement; the loop-consumer fixture publishes the settled
+/// `north.shell` note count (`note-settled.txt`) from its in-process view
+/// of the same coordinator slot. This wait requires the settled count to
+/// cover the note's ordinal among shell notes.
 pub(super) async fn wait_for_shell_note(
     instance: &InstanceRoot,
     conversation: &str,
     needle: &str,
 ) -> R<bool> {
     let conv_dir = instance.extension_dir(&ExtensionId::new("north.conversations")?);
+    let consumer = instance.extension_dir(&ExtensionId::new("example.loop-consumer")?);
+    let settled_marker = consumer.join("note-settled.txt");
     let shell_ext =
         north_conversations::MessageProvenance::Extension(ExtensionId::new("north.shell")?);
-    for _ in 0..80 {
+    for _ in 0..200 {
         let entries = read_entries(&conv_dir, conversation)?;
         if let Some(pos) = entries
             .iter()
             .position(|e| e.provenance == shell_ext && e.message.text().contains(needle))
-            && entries
+        {
+            let ordinal = entries[..=pos]
+                .iter()
+                .filter(|e| e.provenance == shell_ext)
+                .count();
+            let settled = std::fs::read_to_string(&settled_marker)
+                .ok()
+                .and_then(|text| text.trim().parse::<usize>().ok())
+                .unwrap_or(0);
+            let answered = entries
                 .iter()
                 .skip(pos.saturating_add(1))
-                .any(|e| e.provenance == north_conversations::MessageProvenance::Model)
-        {
-            return Ok(true);
+                .any(|e| e.provenance == north_conversations::MessageProvenance::Model);
+            if answered && settled >= ordinal {
+                return Ok(true);
+            }
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
@@ -76,7 +99,7 @@ pub(super) fn read_entries(root: &Path, conversation: &str) -> R<Vec<MessageEntr
             ReadRequest {
                 snapshot,
                 after: None,
-                limit: PageLimit::new(64)?,
+                limit: PageLimit::new(256)?,
             },
             &wait,
         )?

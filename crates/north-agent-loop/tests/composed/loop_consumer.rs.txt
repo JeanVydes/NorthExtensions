@@ -9,9 +9,9 @@ use north_agent_loop::{
 };
 use north_conversations::{
     ConversationId, ConversationName, ConversationsContract, CreateConversation, ItemId,
-    MessageEvidence, MessageProvenance, NewMessage, OperationId, Wait,
+    MessageEvidence, MessageProvenance, NewMessage, OperationId, PageLimit, ReadRequest, Wait,
 };
-use north_extension_api::{Extension, ExtensionContext, ExtensionError};
+use north_extension_api::{Extension, ExtensionContext, ExtensionError, ExtensionId};
 use norte_core::{CallId, Message, Part, Role, ToolCallPart, ToolName};
 use std::str::FromStr;
 use std::sync::Arc;
@@ -137,6 +137,42 @@ impl Extension for LoopConsumer {
                 .map_err(|_| ExtensionError::message("settled marker write failed"))?;
         }
 
+        // Causal settlement witness for shell notifications on this
+        // conversation. Notification turns are admitted with authority
+        // None, so RAEP-scoped active/await queries filter them out; this
+        // in-process view observes the same slot.active that
+        // Coordinator::check_authority linearizes on. The bounded poller
+        // publishes the settled north.shell note count after observing an
+        // active-to-idle transition with newly committed notes. Fixture
+        // only: the task lives and dies with the daemon runtime.
+        {
+            let service = Arc::clone(&service);
+            let store = Arc::clone(&conversations);
+            let root = root.clone();
+            tokio::spawn(async move {
+                // A short notification turn may start and settle between
+                // two polls, so completion is not inferred from an
+                // observed active-to-idle transition. Observing newly
+                // committed notes together with Ok(None) from active
+                // means every counted note's turn had already settled at
+                // that instant (slot.active was empty under the
+                // coordinator lock). Errors are never treated as idle.
+                let mut settled = shell_note_count(&store, conversation);
+                for _ in 0..3600 {
+                    let count = shell_note_count(&store, conversation);
+                    let idle = matches!(
+                        service.active_execution(conversation).await,
+                        Ok(None)
+                    );
+                    if idle && count > settled {
+                        let _ = std::fs::write(root.join("note-settled.txt"), count.to_string());
+                        settled = count;
+                    }
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            });
+        }
+
         // W06 / C7-R11: when armed by `run_ext_check.txt`, prove ExternalInput
         // fails on ungranted `conversation` and succeeds on granted `conversation_ext`.
         if root.join("run_ext_check.txt").is_file() {
@@ -188,6 +224,41 @@ impl Extension for LoopConsumer {
     async fn shutdown(&mut self) -> Result<(), ExtensionError> {
         Ok(())
     }
+}
+
+/// Counts committed `north.shell` extension notes on one conversation.
+fn shell_note_count(
+    store: &Arc<
+        dyn north_conversations::ConversationStore<
+            Writer = north_conversations::ConversationWriter,
+        >,
+    >,
+    conversation: ConversationId,
+) -> usize {
+    let Ok(shell) = ExtensionId::new("north.shell") else {
+        return 0;
+    };
+    let Ok(limit) = PageLimit::new(256) else {
+        return 0;
+    };
+    let wait = Wait::new(Duration::from_secs(5));
+    let Ok(Some(snapshot)) = store.head(conversation, &wait) else {
+        return 0;
+    };
+    let Ok(page) = store.read(
+        ReadRequest {
+            snapshot,
+            after: None,
+            limit,
+        },
+        &wait,
+    ) else {
+        return 0;
+    };
+    page.entries
+        .iter()
+        .filter(|entry| entry.provenance == MessageProvenance::Extension(shell.clone()))
+        .count()
 }
 
 /// Execution whose terminal settlement implies no active execution remains
