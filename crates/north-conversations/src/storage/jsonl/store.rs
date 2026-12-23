@@ -160,7 +160,28 @@ impl ConversationStore for JsonlStore {
         let Some(_guard) = self.read_guard(reference.conversation_id, wait)? else {
             return Ok(None);
         };
-        crate::storage::jsonl::history::execute_resolve(&self.layout, &self.config, reference)
+        crate::storage::jsonl::resolve::execute_resolve(&self.layout, &self.config, reference)
+    }
+
+    fn find_item(
+        &self,
+        conversation: ConversationId,
+        item_id: crate::ItemId,
+        wait: &Wait,
+    ) -> Result<Option<MessageEntry>, StoreError> {
+        let Some(_guard) = self.read_guard(conversation, wait)? else {
+            return Ok(None);
+        };
+        crate::storage::jsonl::resolve::execute_find_item(
+            &self.layout,
+            &self.config,
+            conversation,
+            item_id,
+        )
+    }
+
+    fn max_segment_records(&self) -> Option<u64> {
+        Some(self.config.max_segment_records.get())
     }
 
     fn acquire_writer(
@@ -269,6 +290,9 @@ impl ConversationStore for JsonlStore {
             conversation,
             wait,
         );
+        self.layout
+            .closed_cache()
+            .invalidate_conversation(conversation);
         drop(writer);
         result
     }

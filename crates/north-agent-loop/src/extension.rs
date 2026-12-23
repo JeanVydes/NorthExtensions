@@ -1,6 +1,7 @@
 //! The native Agent Loop extension lifecycle.
 
 use crate::config::load;
+use crate::context_manager::ContextManagerContract;
 use crate::contract::{AgentLoopContract, ExternalInputContract};
 use crate::external::{ScopedAgentLoop, ScopedExternalInput};
 use crate::service::{LoopService, Services};
@@ -44,6 +45,7 @@ impl Extension for AgentLoopExtension {
             models: context.require::<ModelCatalogContract>()?,
             inference: context.require::<InferenceContract>()?,
             providers: context.require_all_with_origin::<ToolProviderContract>()?,
+            context_manager: context.optional::<ContextManagerContract>()?,
         };
         let notification_sources = context.require_all_with_origin::<ToolNotificationContract>()?;
         let service = Arc::new(LoopService::new(services, config.limits, config.authority));

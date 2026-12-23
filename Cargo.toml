@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "crates/north-compaction",
     "crates/north-filesystem",
     "crates/north-shell",
     "crates/north-agent-loop",

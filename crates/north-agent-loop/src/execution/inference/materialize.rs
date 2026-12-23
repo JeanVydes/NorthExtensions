@@ -10,6 +10,7 @@ use north_agents::ResolvedAgent;
 pub(crate) fn materialize(
     accumulated: Accumulated,
     resolved: &ResolvedAgent,
+    request_digest: Option<norte_core::Digest>,
 ) -> Result<Message, LoopError> {
     let finish = accumulated
         .finish_reason
@@ -24,13 +25,16 @@ pub(crate) fn materialize(
         | FinishReason::Other(_) => MessageStatus::Complete,
         _ => return Err(LoopError::InvalidModelResponse),
     };
-    let origin = MessageOrigin::new(
+    let mut origin = MessageOrigin::new(
         resolved.binding().model.clone(),
         GenerationId::new(),
         finish,
         accumulated.usage,
         status,
     );
+    if let Some(digest) = request_digest {
+        origin = origin.with_digest(digest);
+    }
     Ok(Message::new(Role::Assistant, accumulated.parts).with_origin(origin))
 }
 

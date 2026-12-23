@@ -7,7 +7,7 @@ use super::{
 use crate::coordinator::{AdmittedInput, AdmittedReceipt};
 use crate::persistence::storage;
 use crate::{LoopError, ReconciliationState};
-use north_conversations::{MessageRef, Wait};
+use north_conversations::Wait;
 use std::sync::Arc;
 
 /// Maximum bounded re-checks when concurrent terminal-input evictions advance
@@ -47,17 +47,7 @@ impl Inner {
             let wait = Wait::new(self.limits.timeout);
             let task = self.tasks.spawn_blocking(move || {
                 let _permit = permit;
-                let Some(head) = store.head(conversation_id, &wait)? else {
-                    return Ok(None);
-                };
-                store.resolve(
-                    MessageRef {
-                        conversation_id,
-                        segment_id: head.segment_id,
-                        item_id,
-                    },
-                    &wait,
-                )
+                store.find_item(conversation_id, item_id, &wait)
             });
             (epoch, task)
         };

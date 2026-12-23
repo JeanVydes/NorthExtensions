@@ -138,6 +138,19 @@ pub enum ObservationEvent {
         /// Committed message reference.
         reference: MessageRef,
     },
+    /// A context compaction transition committed atomically.
+    ContextCompacted {
+        /// Predecessor segment replaced.
+        from_segment: north_conversations::SegmentId,
+        /// Newly committed successor segment.
+        to_segment: north_conversations::SegmentId,
+        /// Number of leading messages covered.
+        covered_messages: usize,
+        /// Strategy that produced the transition.
+        strategy: crate::ContextStrategyKind,
+        /// Separate compaction inference usage when reported.
+        compaction_usage: Option<Usage>,
+    },
     /// Cumulative observed usage across attempts updated.
     UsageUpdated {
         /// Aggregated observed usage so far.

@@ -4,21 +4,23 @@
 //! segment; prepared but unreachable files never become the head.
 
 use crate::config::StorageConfig;
+use crate::storage::jsonl::cache::FileStamp;
 use crate::storage::jsonl::filesystem::ensure_plain_dir;
 use crate::storage::jsonl::layout::Layout;
 use crate::storage::jsonl::recovery::scan::{CommitInfo, SegmentScan, scan_segment};
 use crate::{CommitKind, ConversationId, CorruptionReason, SegmentId, StoreError};
 use std::collections::HashSet;
+use std::sync::Arc;
 
 /// A fully validated published chain, root first, active last.
 pub(crate) struct Chain {
-    pub scans: Vec<SegmentScan>,
+    pub scans: Vec<Arc<SegmentScan>>,
 }
 
 impl Chain {
     /// The active (last) segment scan; chains always contain the root.
     pub(crate) fn active(&self) -> Option<&SegmentScan> {
-        self.scans.last()
+        self.scans.last().map(Arc::as_ref)
     }
 
     /// Ids of all published segments in chain order.
@@ -98,7 +100,7 @@ pub(crate) fn load_chain(
         .map_err(|_| corrupt(conversation, None, CorruptionReason::InvalidPath))?;
     check_unexpected_entries(layout, conversation, &dir)?;
 
-    let mut scans: Vec<SegmentScan> = Vec::new();
+    let mut scans: Vec<Arc<SegmentScan>> = Vec::new();
     let mut visited: HashSet<SegmentId> = HashSet::new();
     let mut current = SegmentId::root(conversation);
     let mut previous: Option<SegmentId> = None;
@@ -112,15 +114,46 @@ pub(crate) fn load_chain(
             ));
         }
         let path = layout.segment_file(conversation, current);
-        if !path.exists() {
-            let reason = if previous.is_none() {
-                CorruptionReason::MissingMetadata
-            } else {
-                CorruptionReason::MissingSuccessor
-            };
-            return Err(corrupt(conversation, Some(current), reason));
+        let meta = match std::fs::symlink_metadata(&path) {
+            Ok(meta) => meta,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                let reason = if previous.is_none() {
+                    CorruptionReason::MissingMetadata
+                } else {
+                    CorruptionReason::MissingSuccessor
+                };
+                return Err(corrupt(conversation, Some(current), reason));
+            }
+            Err(_) => {
+                return Err(corrupt(
+                    conversation,
+                    Some(current),
+                    CorruptionReason::InvalidPath,
+                ));
+            }
+        };
+        if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+            return Err(corrupt(
+                conversation,
+                Some(current),
+                CorruptionReason::InvalidPath,
+            ));
         }
-        let scan = scan_segment(&path, conversation, current, config)?;
+        let content_digest = crate::storage::jsonl::cache::file_digest(&path)?;
+        let stamp = FileStamp {
+            len: meta.len(),
+            modified: meta.modified().ok(),
+            content_digest,
+        };
+        let (scan, from_cache) =
+            if let Some(cached) = layout.closed_cache().get(conversation, current, stamp) {
+                (cached, true)
+            } else {
+                (
+                    Arc::new(scan_segment(&path, conversation, current, config)?),
+                    false,
+                )
+            };
         validate_link(
             conversation,
             current,
@@ -129,6 +162,11 @@ pub(crate) fn load_chain(
             &scans,
             &scan,
         )?;
+        if !from_cache && scan.effective_metadata.next.is_some() {
+            layout
+                .closed_cache()
+                .insert(conversation, current, stamp, Arc::clone(&scan));
+        }
         if root_created_at.is_none() {
             root_created_at = Some(scan.first_metadata.created_at);
         }
@@ -156,7 +194,7 @@ fn validate_link(
     current: SegmentId,
     previous: Option<SegmentId>,
     root_created_at: Option<jiff::Timestamp>,
-    scans: &[SegmentScan],
+    scans: &[Arc<SegmentScan>],
     scan: &SegmentScan,
 ) -> Result<(), StoreError> {
     let bad = |reason: CorruptionReason| corrupt(conversation, Some(current), reason);

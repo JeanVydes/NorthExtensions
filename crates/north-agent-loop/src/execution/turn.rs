@@ -2,6 +2,7 @@
 //! assistant commit with continuity settlement, and tool batch orchestration.
 
 use super::RunState;
+use super::compaction;
 use super::history;
 use super::inference;
 use super::settlement;
@@ -24,7 +25,8 @@ enum Decision {
 
 #[allow(
     clippy::too_many_arguments,
-    reason = "main turn loop orchestrates inference, assistant commit, tool batch, and steering"
+    clippy::too_many_lines,
+    reason = "main turn loop orchestrates inference, assistant commit, tool batch, steering, and optional compaction"
 )]
 pub(super) async fn drive_loop(
     service: &LoopService,
@@ -40,14 +42,18 @@ pub(super) async fn drive_loop(
     loop {
         context.check()?;
         commit_pending_steers(service, storage, state, wait, context).await?;
+        // Never start billable compaction when no main inference may follow.
         if state.inferences >= limits.max_inferences.get() {
             return Ok(RunTermination::InferenceLimit);
         }
+        compaction::maybe_compact(service, storage, resolved, state, seen, wait, context).await?;
         let mut partial = None;
+        let conversation_id = state.snapshot.conversation_id;
         let inference = inference::infer_step(
             service,
             || {
                 crate::projection::inference_request(
+                    conversation_id,
                     resolved,
                     &state.messages,
                     &state.evidence,
@@ -75,13 +81,18 @@ pub(super) async fn drive_loop(
             .await?;
         }
         let (result, attempt_idx) = inference?;
+        let attempt_digest = state
+            .usage
+            .attempts
+            .get(attempt_idx)
+            .and_then(|attempt| attempt.prefix_digest);
         let continuity = result.continuity;
         let accumulated = result.accumulated;
         state.inferences = state
             .inferences
             .checked_add(1)
             .ok_or(LoopError::RequestLimit)?;
-        let assistant = inference::materialize(accumulated, resolved)?;
+        let assistant = inference::materialize(accumulated, resolved, attempt_digest)?;
         let finish = assistant
             .origin
             .as_ref()

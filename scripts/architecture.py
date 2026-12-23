@@ -125,6 +125,40 @@ def production(info):
     ):
         if "north-shell" in normal_edges(by_name[owner]):
             raise SystemExit(f"{owner} must discover shell through contracts")
+    compaction_packages = sorted(name for name in by_name if name.startswith("north-compaction"))
+    if compaction_packages != ["north-compaction"]:
+        raise SystemExit(
+            "Exactly one Compaction package is allowed: " + ", ".join(compaction_packages)
+        )
+    compaction = by_name["north-compaction"]
+    compaction_normal = normal_edges(compaction)
+    compaction_forbidden = {
+        name
+        for name in compaction_normal
+        if name in {
+            "north-agents", "north-filesystem", "north-shell", "north-tools",
+            "north-runtime", "north-daemon", "north-extension-host", "icr",
+            "reqwest", "ureq", "curl",
+        }
+        or name.startswith(("north-store-", "raep-"))
+        or (name.split("-")[0] == "norte" and name not in NEUTRAL)
+    }
+    if compaction_forbidden:
+        raise SystemExit(
+            "north-compaction: forbidden production dependencies: "
+            + ", ".join(sorted(compaction_forbidden))
+        )
+    if not {
+        "north-agent-loop", "north-conversations", "north-extension-api",
+        "north-inference-api", "north-operation-api", "norte-core",
+    } <= set(compaction_normal):
+        raise SystemExit("north-compaction: missing public contract dependency")
+    for owner in (
+        "north-agent-loop", "north-agents", "north-conversations",
+        "north-tools", "north-filesystem", "north-shell",
+    ):
+        if "north-compaction" in normal_edges(by_name[owner]):
+            raise SystemExit(f"{owner} must discover compaction through contracts")
     loop = by_name["north-agent-loop"]
     loop_normal = normal_edges(loop)
     loop_forbidden = {
