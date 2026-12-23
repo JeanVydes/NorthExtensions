@@ -132,9 +132,12 @@ pub(crate) fn load_chain(
                 ));
             }
         };
+        let content_digest = crate::storage::jsonl::cache::file_digest(&path)
+            .map_err(|_| corrupt(conversation, Some(current), CorruptionReason::InvalidPath))?;
         let stamp = FileStamp {
             len: meta.len(),
             modified: meta.modified().ok(),
+            content_digest,
         };
         let (scan, from_cache) =
             if let Some(cached) = layout.closed_cache().get(conversation, current, stamp) {

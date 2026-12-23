@@ -99,6 +99,14 @@ pub struct CompactionStatus {
     pub retained_bytes: usize,
     /// Separate cumulative usage spent on compaction inference.
     pub compaction_usage: Usage,
+    /// Usage that could no longer be attributed to a specific conversation
+    /// because the bounded per-conversation `unaccounted_usage` map evicted
+    /// its entry (`C9-A07`). Already included in `compaction_usage`.
+    pub evicted_unaccounted_usage: Usage,
+    /// Live snapshot of usage currently pending drain by a subsequent loop
+    /// turn on any conversation (`C9-A07`). Already included in
+    /// `compaction_usage`.
+    pub pending_unaccounted_usage: Usage,
     /// Last effective budget snapshot observed.
     pub last_budget: Option<ContextBudgetSnapshot>,
     /// Bounded recent event history.
@@ -177,6 +185,16 @@ impl Observer {
         fold_usage(&mut guard.status.compaction_usage, usage);
     }
 
+    /// Records usage evicted from the bounded per-conversation unaccounted map
+    /// so it remains explicitly observable instead of silently dropped (`C9-A07`).
+    pub fn record_evicted_unaccounted(&self, usage: &Usage) {
+        let mut guard = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        fold_usage(&mut guard.status.evicted_unaccounted_usage, usage);
+    }
+
     /// Returns a cloned snapshot combining counters with live runtime gauges.
     #[must_use]
     pub fn snapshot(
@@ -184,6 +202,7 @@ impl Observer {
         active_preparations: usize,
         retained_candidates: usize,
         retained_bytes: usize,
+        pending_unaccounted_usage: Usage,
     ) -> CompactionStatus {
         let guard = self
             .inner
@@ -193,6 +212,7 @@ impl Observer {
         out.active_preparations = active_preparations;
         out.retained_candidates = retained_candidates;
         out.retained_bytes = retained_bytes;
+        out.pending_unaccounted_usage = pending_unaccounted_usage;
         out.recent_events = guard.events.iter().cloned().collect();
         out
     }

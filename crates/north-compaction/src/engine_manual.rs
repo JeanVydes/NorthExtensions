@@ -132,8 +132,11 @@ impl CompactionEngine {
                 if let Some(prev) = guard.ready.remove(&conversation) {
                     guard.ready_bytes = guard.ready_bytes.saturating_sub(prev.retained_bytes);
                     guard.ready_order.retain(|id| *id != conversation);
-                    if let Some(ref usage) = prev.compaction_usage {
-                        Self::record_unaccounted_usage_locked(&mut guard, conversation, usage);
+                    if let Some(ref usage) = prev.compaction_usage
+                        && let Some(evicted) =
+                            Self::record_unaccounted_usage_locked(&mut guard, conversation, usage)
+                    {
+                        self.observer.record_evicted_unaccounted(&evicted);
                     }
                 }
                 Self::cancel_conversation_locked(&mut guard, conversation);

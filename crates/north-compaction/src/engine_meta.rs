@@ -93,7 +93,7 @@ impl CompactionEngine {
         operation_id: OperationId,
         reason: &ContextManagerError,
     ) {
-        {
+        let evicted = {
             let mut guard = self
                 .state
                 .lock()
@@ -102,8 +102,13 @@ impl CompactionEngine {
             if let Some(meta) = guard.pending_meta.remove(&operation_id)
                 && let Some(usage) = meta.usage
             {
-                Self::record_unaccounted_usage_locked(&mut guard, conversation, &usage);
+                Self::record_unaccounted_usage_locked(&mut guard, conversation, &usage)
+            } else {
+                None
             }
+        };
+        if let Some(evicted) = evicted {
+            self.observer.record_evicted_unaccounted(&evicted);
         }
         self.observer.record(CompactionEvent::CandidateInvalidated {
             conversation,
@@ -119,26 +124,36 @@ impl CompactionEngine {
         guard: &mut EngineState,
         conversation: ConversationId,
         usage: &Usage,
-    ) {
+    ) -> Option<Usage> {
+        let mut evicted_total: Option<Usage> = None;
         if !guard.unaccounted_usage.contains_key(&conversation) {
             while guard.unaccounted_usage.len() >= MAX_META_ENTRIES {
                 let Some(oldest) = guard.unaccounted_order.pop_front() else {
                     break;
                 };
-                guard.unaccounted_usage.remove(&oldest);
+                if let Some(evicted) = guard.unaccounted_usage.remove(&oldest) {
+                    let acc = evicted_total.get_or_insert_with(Usage::default);
+                    fold_usage(acc, &evicted);
+                }
             }
             guard.unaccounted_order.push_back(conversation);
         }
         let acc = guard.unaccounted_usage.entry(conversation).or_default();
         fold_usage(acc, usage);
+        evicted_total
     }
 
     pub(crate) fn record_unaccounted_usage(&self, conversation: ConversationId, usage: &Usage) {
-        let mut guard = self
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        Self::record_unaccounted_usage_locked(&mut guard, conversation, usage);
+        let evicted = {
+            let mut guard = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            Self::record_unaccounted_usage_locked(&mut guard, conversation, usage)
+        };
+        if let Some(evicted) = evicted {
+            self.observer.record_evicted_unaccounted(&evicted);
+        }
     }
 
     /// Drains any compaction inference usage incurred for `conversation` from

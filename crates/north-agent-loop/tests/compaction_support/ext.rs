@@ -40,6 +40,9 @@ impl ContextManager for ScriptedManager {
         &self,
         request: ContextPrepareRequest,
     ) -> Result<Option<ContextTransition>, ContextManagerError> {
+        self.0
+            .prepare_calls
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let maybe = self.0.plan.lock().unwrap().take();
         match maybe {
             Some(f) => f(&request),
@@ -80,6 +83,7 @@ impl Extension for CompactionProviderExt {
             .unwrap_or_else(|| {
                 Arc::new(ScriptedState {
                     plan: Mutex::new(None),
+                    prepare_calls: std::sync::atomic::AtomicUsize::new(0),
                     applied: Mutex::new(Vec::new()),
                     rejected: Mutex::new(Vec::new()),
                     unaccounted: Mutex::new(None),

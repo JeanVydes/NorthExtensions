@@ -11,28 +11,37 @@ and continuity bounds across `Norte`, `North`, `north-conversations`,
   composition without mutating the base instructions or introducing a separate
   context registry crate.
 - **`north-agent-loop` (projection + neutral contract)**:
-  - Projects deterministic native `ModelRequest`s: keeps `CacheClass::Critical`
-    (plus privileged instruction and tool-paired messages) in committed order
-    ahead of trailing `CacheClass::Ephemeral` messages while remapping
-    `MessageProof.index`; emits `cache_boundaries` only when the binding
-    authorizes `CacheMechanism::Explicit` (honoring `max_cache_breakpoints`);
-    emits neutral `cache_key` (`north:conv:<id>`) only when the binding
-    declares `Feature::PromptCacheKey`; records a prompt-free SHA-256
-    `prefix_digest` per attempt on `InferenceAttemptRecord`.
+  - Projects deterministic native `ModelRequest`s while **preserving exact
+    committed message chronology** (`CacheClass::Ephemeral` never reorders
+    history; `cache_boundaries` stop strictly before the first ephemeral
+    message); emits `cache_boundaries` only when the binding authorizes
+    `CacheMechanism::Explicit` (honoring `max_cache_breakpoints`); emits neutral
+    `cache_key` (`north:conv:<id>`) only when the binding declares
+    `Feature::PromptCacheKey`; computes a turn-invariant, prompt-free SHA-256
+    `prefix_digest` over the request envelope (`binding`, `model`, `params`,
+    `reasoning`, `tools`, `cache_key`, explicit-cache enablement, and leading
+    instructions), records it in `InferenceAttemptRecord` and
+    `MessageOrigin.request_digest`, and invalidates stale observed `Usage`
+    whenever the envelope changes.
   - Defines `ContextManagerContract` (`north.agent-loop.context-manager`,
     `0.1.0`) outside the `native` feature, resolving it optionally
-    (`cardinality = "zero-or-one"`). Enforces hard input and `ContinuityLimits`
-    bounds, strips continuity recursively (including nested `Part::ToolResult`
-    parts) across compaction boundaries, atomically commits
-    `TransitionConversation`, and drains unaccounted compaction usage
-    (`take_unaccounted_usage`) into `ExecutionUsage::compaction_total` and
-    `ExecutionUsage::total`.
+    (`cardinality = "zero-or-one"`). Requires **every** privileged
+    `System`/`Developer` message in the covered prefix to survive in order and
+    synthetic replacements to carry `MessageProvenance::Extension(_)`; checks
+    `max_inferences` before invoking compaction; enforces estimative hard input
+    and `ContinuityLimits` bounds (including first-turn estimate, post-usage
+    delta, and `max_input`-only bindings) both without a manager and when a
+    manager returns `Ok(None)`; strips continuity recursively across compaction
+    boundaries; atomically commits `TransitionConversation`; and drains
+    unaccounted compaction usage into `ExecutionUsage::{compaction_total, total}`.
 - **`north-conversations`**: sole owner of canonical segment storage,
-  `ConversationSnapshot.record_count`, `max_segment_records()`, single-pass
-  `find_item(...)`, and a bounded (`4096`-entry) `ClosedSegmentCache` keyed by
-  `(SegmentId, len, modified)` that speeds up longitudinal multi-segment reads
+  `ConversationSnapshot.{record_count, transition_seed_messages}`,
+  `max_segment_records()`, single-pass `find_item(...)`, and a bounded
+  (`4096` segments / `32 MiB`) `ClosedSegmentCache` verified by
+  `(len, modified, sha256_content_digest)` that speeds up longitudinal reads
   and historical `ItemId` reconciliation past 64+ segments while validating every
-  chain link and clearing on delete or reopen.
+  chain link, detecting same-length/same-mtime tampering, and clearing on delete
+  or reopen.
 - **`north-compaction`**: single official extension implementing boundary,
   background seamless (`prepare_at = 0.70`, `apply_at = 0.90`, zero-thrashing
   reuse, live-suffix post-transition budget re-check), and manual compaction
@@ -115,7 +124,19 @@ incoherent resource limits, and zero timeouts/budgets are rejected.
   contributed RAEP operations in `[provides]` and an in-process service for
   every `[provides]` entry, so `north.compaction.{compact,status}` publish `()`
   markers alongside `OperationContract` contributions.
+- **Daemon wire coverage (`H37`)**: `Norte/norte/tests/wire_prefix_matrix`
+  verifies all 5 provider encoders (`openai.chat`, `openai.responses`,
+  `anthropic.messages`, `google.gemini`, `bedrock.converse`). The composed
+  `northd` daemon currently compiles `norte` with `features = ["openai"]` only,
+  so end-to-end daemon-RAEP-HTTP raw-byte capture (`H35`) covers `openai.chat`.
+- **Unaccounted usage eviction (`C9-A07`)**: `CompactionStatus` explicitly
+  exposes `compaction_usage`, `pending_unaccounted_usage`, and
+  `evicted_unaccounted_usage` so billable usage evicted past `MAX_META_ENTRIES`
+  or finishing after a conversation's final turn remains observable rather than
+  silently lost.
 - **Live billable provider cache-hit benchmark (`H28`)**: deterministic 5-wire
-  prefix verification and real composed-daemon HTTP wire capture run in CI
+  prefix verification and real composed-daemon raw-byte HTTP capture run in CI
   without billable API keys; executing `Norte/benchmarks/cache-hit` against
-  live provider endpoints requires explicit owner budget and authorization.
+  live provider endpoints requires explicit owner budget and authorization. No
+  real-world monetary cache savings are claimed until `H28` is authorized and
+  measured.

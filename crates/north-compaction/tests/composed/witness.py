@@ -1,4 +1,4 @@
-"""Local OpenAI chat SSE witness for composed compaction host tests."""
+"""Local OpenAI chat SSE witness capturing exact raw HTTP request bytes (H35)."""
 import json
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -36,10 +36,16 @@ class Handler(BaseHTTPRequestHandler):
         if not 0 < length <= 4_194_304:
             self.send_error(400)
             return
-        request = json.loads(self.rfile.read(length))
+        raw_bytes = self.rfile.read(length)
+        request = json.loads(raw_bytes)
         count += 1
+        # Persist the exact unmodified HTTP body bytes (hex) alongside path.
+        record = {
+            "path": self.path,
+            "raw_body_hex": raw_bytes.hex(),
+        }
         with open(log, "a", encoding="utf-8") as output:
-            output.write(json.dumps(request) + "\n")
+            output.write(json.dumps(record) + "\n")
         msgs = request.get("messages", [])
         if is_compaction_request(msgs):
             return send_sse(self, [

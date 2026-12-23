@@ -42,6 +42,7 @@ pub type ErasedStore = Arc<dyn ConversationStore<Writer = north_conversations::C
 
 pub struct ScriptedState {
     pub plan: Mutex<Option<PlanFn>>,
+    pub prepare_calls: std::sync::atomic::AtomicUsize,
     pub applied: Mutex<Vec<(ConversationId, OperationId, SegmentId)>>,
     pub rejected: Mutex<Vec<(ConversationId, OperationId, ContextManagerError)>>,
     pub unaccounted: Mutex<Option<norte_core::Usage>>,
@@ -75,6 +76,27 @@ impl Harness {
         continuity_limits: Option<north_inference_api::ContinuityLimits>,
         instructions: Option<north_agents::Instructions>,
     ) -> R<Self> {
+        Self::start_with_config(
+            responses,
+            with_tool,
+            plan,
+            catalog,
+            continuity_limits,
+            instructions,
+            "[authority]\ninteractive_extensions = [\"example.capture\"]\n",
+        )
+        .await
+    }
+
+    pub async fn start_with_config(
+        responses: Vec<inference::Response>,
+        with_tool: bool,
+        plan: Option<PlanFn>,
+        catalog: Option<models::Catalog>,
+        continuity_limits: Option<north_inference_api::ContinuityLimits>,
+        instructions: Option<north_agents::Instructions>,
+        loop_config: &str,
+    ) -> R<Self> {
         let temp = tempfile::tempdir()?;
         let cfg = temp.path().join("north.toml");
         std::fs::write(&cfg, "")?;
@@ -82,14 +104,12 @@ impl Harness {
         root.ensure_layout()?;
         let loop_dir = root.extension_dir(&ExtensionId::new("north.agent-loop")?);
         std::fs::create_dir_all(&loop_dir)?;
-        std::fs::write(
-            loop_dir.join("config.toml"),
-            "[authority]\ninteractive_extensions = [\"example.capture\"]\n",
-        )?;
+        std::fs::write(loop_dir.join("config.toml"), loop_config)?;
         let comp_dir = root.extension_dir(&ExtensionId::new("example.compaction")?);
         std::fs::create_dir_all(&comp_dir)?;
         let state = Arc::new(ScriptedState {
             plan: Mutex::new(plan),
+            prepare_calls: std::sync::atomic::AtomicUsize::new(0),
             applied: Mutex::new(Vec::new()),
             rejected: Mutex::new(Vec::new()),
             unaccounted: Mutex::new(None),

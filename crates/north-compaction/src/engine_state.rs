@@ -152,8 +152,11 @@ impl CompactionEngine {
         candidate: CompactionCandidate,
     ) -> bool {
         if candidate.retained_bytes > self.config.max_retained_bytes.get() {
-            if let Some(ref usage) = candidate.compaction_usage {
-                Self::record_unaccounted_usage_locked(guard, candidate.conversation, usage);
+            if let Some(ref usage) = candidate.compaction_usage
+                && let Some(evicted) =
+                    Self::record_unaccounted_usage_locked(guard, candidate.conversation, usage)
+            {
+                self.observer.record_evicted_unaccounted(&evicted);
             }
             self.observer.record(CompactionEvent::CandidateInvalidated {
                 conversation: candidate.conversation,
@@ -164,8 +167,11 @@ impl CompactionEngine {
         if let Some(prev) = guard.ready.remove(&candidate.conversation) {
             guard.ready_bytes = guard.ready_bytes.saturating_sub(prev.retained_bytes);
             guard.ready_order.retain(|id| *id != candidate.conversation);
-            if let Some(ref usage) = prev.compaction_usage {
-                Self::record_unaccounted_usage_locked(guard, prev.conversation, usage);
+            if let Some(ref usage) = prev.compaction_usage
+                && let Some(evicted) =
+                    Self::record_unaccounted_usage_locked(guard, prev.conversation, usage)
+            {
+                self.observer.record_evicted_unaccounted(&evicted);
             }
         }
         while !guard.ready.is_empty()
@@ -178,8 +184,11 @@ impl CompactionEngine {
             };
             if let Some(evicted) = guard.ready.remove(&oldest) {
                 guard.ready_bytes = guard.ready_bytes.saturating_sub(evicted.retained_bytes);
-                if let Some(ref usage) = evicted.compaction_usage {
-                    Self::record_unaccounted_usage_locked(guard, evicted.conversation, usage);
+                if let Some(ref usage) = evicted.compaction_usage
+                    && let Some(lost) =
+                        Self::record_unaccounted_usage_locked(guard, evicted.conversation, usage)
+                {
+                    self.observer.record_evicted_unaccounted(&lost);
                 }
             }
         }

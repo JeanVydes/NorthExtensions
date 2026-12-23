@@ -62,7 +62,7 @@ pub(super) async fn infer_step(
         let attempt_ordinal =
             u32::try_from(usage.attempts.len().saturating_add(1)).unwrap_or(u32::MAX);
         let request = build_request();
-        let prefix_digest = crate::projection::stable_prefix_digest(&request.request);
+        let prefix_digest = crate::projection::stable_prefix_digest(&request);
         // Keep the admission receipt alive. A cancelled owner still has to
         // cancel and settle the handle before releasing its writer and lease.
         let stream_result = service.inner.services.inference.infer_stream(request).await;

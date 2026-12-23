@@ -1,5 +1,9 @@
-//! Real HTTP wire-boundary prefix stability, request types, and post-restart
-//! verification (`H07`, `H08`, `H11`, `H12`, `H14`, `H18`, `H24`).
+//! Real HTTP wire-boundary raw-byte prefix stability and post-restart
+//! verification (`H07`, `H08`, `H11`, `H12`, `H14`, `H18`, `H24`, `H35`).
+#![expect(
+    clippy::disallowed_types,
+    reason = "H35 compares the complete raw JSON HTTP request envelope without dropping fields"
+)]
 
 use super::support::R;
 use north_conversations::{
@@ -13,55 +17,134 @@ use std::num::{NonZeroU64, NonZeroUsize};
 use std::time::Duration;
 
 #[derive(Debug, Deserialize)]
+struct CapturedRecord {
+    #[allow(dead_code, reason = "captured for HTTP route verification")]
+    path: String,
+    raw_body_hex: String,
+}
+
+fn decode_hex(hex: &str) -> R<Vec<u8>> {
+    let bytes = hex.as_bytes();
+    let (pairs, remainder) = bytes.as_chunks::<2>();
+    if !remainder.is_empty() {
+        return Err("odd hex length".into());
+    }
+    let mut out = Vec::with_capacity(pairs.len());
+    for pair in pairs {
+        let s = std::str::from_utf8(pair)?;
+        out.push(u8::from_str_radix(s, 16)?);
+    }
+    Ok(out)
+}
+
+#[derive(Debug)]
 pub(super) struct ProviderRequest {
-    #[serde(default)]
-    pub(super) model: String,
-    #[serde(default)]
-    pub(super) prompt_cache_key: Option<String>,
-    pub(super) messages: Vec<ProviderMessage>,
+    raw_body: Vec<u8>,
+    body: serde_json::Value,
 }
 
-#[derive(Debug, PartialEq, Eq, Deserialize)]
-pub(super) struct ProviderMessage {
-    pub(super) role: String,
-    #[serde(default)]
-    pub(super) content: Option<ProviderContent>,
-}
+impl ProviderRequest {
+    pub(super) fn from_log_line(line: &str) -> R<Self> {
+        let rec: CapturedRecord = serde_json::from_str(line)?;
+        let raw_body = decode_hex(&rec.raw_body_hex)?;
+        let body: serde_json::Value = serde_json::from_slice(&raw_body)?;
+        Ok(Self { raw_body, body })
+    }
 
-#[derive(Debug, PartialEq, Eq, Deserialize)]
-#[serde(untagged)]
-pub(super) enum ProviderContent {
-    Text(String),
-    Parts(Vec<ProviderContentPart>),
-}
+    fn model(&self) -> Option<&str> {
+        self.body.get("model").and_then(serde_json::Value::as_str)
+    }
 
-#[derive(Debug, PartialEq, Eq, Deserialize)]
-pub(super) struct ProviderContentPart {
-    #[serde(default)]
-    pub(super) text: Option<String>,
-}
+    fn prompt_cache_key(&self) -> Option<&str> {
+        self.body
+            .get("prompt_cache_key")
+            .and_then(serde_json::Value::as_str)
+    }
 
-impl ProviderMessage {
-    pub(super) fn contains_text(&self, needle: &str) -> bool {
-        match self.content.as_ref() {
-            Some(ProviderContent::Text(s)) => s.contains(needle),
-            Some(ProviderContent::Parts(parts)) => parts
-                .iter()
-                .any(|p| p.text.as_deref().is_some_and(|t| t.contains(needle))),
-            None => false,
+    fn tools(&self) -> Option<&serde_json::Value> {
+        self.body.get("tools")
+    }
+
+    fn messages(&self) -> R<&[serde_json::Value]> {
+        self.body
+            .get("messages")
+            .and_then(serde_json::Value::as_array)
+            .map(Vec::as_slice)
+            .ok_or_else(|| "missing messages array in raw HTTP body".into())
+    }
+
+    /// Extracts the raw transmitted UTF-8 slice for the leading `count`
+    /// elements of the `"messages":[...]` array directly from `self.raw_body`.
+    fn raw_messages_prefix(&self, count: usize) -> R<&[u8]> {
+        let marker = b"\"messages\":[";
+        let start = self
+            .raw_body
+            .windows(marker.len())
+            .position(|w| w == marker)
+            .ok_or("messages marker not found in raw HTTP body")?
+            .saturating_add(marker.len());
+        let slice = self.raw_body.get(start..).ok_or("messages start OOB")?;
+        let (mut depth, mut in_str, mut esc, mut seen) = (0_usize, false, false, 0_usize);
+        for (idx, &byte) in slice.iter().enumerate() {
+            if in_str {
+                if esc {
+                    esc = false;
+                } else if byte == b'\\' {
+                    esc = true;
+                } else if byte == b'"' {
+                    in_str = false;
+                }
+                continue;
+            }
+            match byte {
+                b'"' => in_str = true,
+                b'{' | b'[' => depth = depth.saturating_add(1),
+                b'}' | b']' => {
+                    if depth == 0 {
+                        return Err("unexpected end of messages array".into());
+                    }
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        seen = seen.saturating_add(1);
+                        if seen == count {
+                            return slice
+                                .get(..idx.saturating_add(1))
+                                .ok_or_else(|| "prefix slice OOB".into());
+                        }
+                    }
+                }
+                _ => {}
+            }
         }
+        Err("fewer messages than expected in raw HTTP body".into())
+    }
+}
+
+fn msg_contains_text(msg: &serde_json::Value, needle: &str) -> bool {
+    match msg.get("content") {
+        Some(serde_json::Value::String(s)) => s.contains(needle),
+        Some(serde_json::Value::Array(parts)) => parts.iter().any(|p| {
+            p.get("text")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|t| t.contains(needle))
+        }),
+        _ => false,
     }
 }
 
 fn is_compaction_req(req: &ProviderRequest) -> bool {
-    req.messages
-        .iter()
-        .any(|m| m.role == "system" && m.contains_text("<conversation_history>"))
+    req.messages().is_ok_and(|msgs| {
+        msgs.iter().any(|m| {
+            m.get("role").and_then(serde_json::Value::as_str) == Some("system")
+                && msg_contains_text(m, "<conversation_history>")
+        })
+    })
 }
 
-/// Verifies exact serialized HTTP JSON prefix stability, stable
-/// `prompt_cache_key`, reconnect invariance, real daemon restart invariance,
-/// and post-compaction prefix stability on requests captured by `witness.py`.
+/// Verifies exact raw HTTP body bytes, complete JSON envelope equality
+/// (`model`, `tools`, `prompt_cache_key`, every field of every message),
+/// reconnect invariance, real daemon restart invariance, and post-compaction
+/// prefix stability on requests captured verbatim by `witness.py` (`H35`).
 pub(super) fn verify_http_prefix_stability(
     reqs: &[ProviderRequest],
     conv_auth: ConversationId,
@@ -73,12 +156,8 @@ pub(super) fn verify_http_prefix_stability(
         !compaction_reqs.is_empty(),
         "expected at least one real compaction inference request"
     );
-    // Compaction requests must not impersonate the main conversation cache key.
     for creq in &compaction_reqs {
-        assert_ne!(
-            creq.prompt_cache_key.as_deref(),
-            Some(expected_key.as_str())
-        );
+        assert_ne!(creq.prompt_cache_key(), Some(expected_key.as_str()));
     }
 
     let main_reqs: Vec<&ProviderRequest> = reqs.iter().filter(|r| !is_compaction_req(r)).collect();
@@ -88,19 +167,17 @@ pub(super) fn verify_http_prefix_stability(
         main_reqs.len()
     );
 
-    // H14: every main HTTP POST sent by northd + norte-openai carries exact stable prompt_cache_key.
+    let ref_tools = main_reqs.first().ok_or("missing first req")?.tools();
     for req in &main_reqs {
-        assert_eq!(req.model, "fixture-chat");
+        assert_eq!(req.model(), Some("fixture-chat"));
+        assert_eq!(req.prompt_cache_key(), Some(expected_key.as_str()));
         assert_eq!(
-            req.prompt_cache_key.as_deref(),
-            Some(expected_key.as_str()),
-            "expected prompt_cache_key {expected_key:?} on main HTTP request"
+            req.tools(),
+            ref_tools,
+            "tools envelope drifted across turns"
         );
     }
 
-    // H07/H08/H11/H12/H18/H24: between any two consecutive main HTTP requests
-    // that have no intervening compaction request, the prior request's entire
-    // serialized messages array MUST be an exact prefix of the next request!
     let mut verified_prefix_transitions = 0_usize;
     let mut prev_main: Option<&ProviderRequest> = None;
     for req in reqs {
@@ -109,14 +186,16 @@ pub(super) fn verify_http_prefix_stability(
             continue;
         }
         if let Some(prev) = prev_main {
-            let prefix = req
-                .messages
-                .get(..prev.messages.len())
+            let prev_msgs = prev.messages()?;
+            let next_msgs = req.messages()?;
+            let prefix = next_msgs
+                .get(..prev_msgs.len())
                 .ok_or("missing prefix slice across non-compacted turns")?;
+            assert_eq!(prev_msgs, prefix, "HTTP JSON message prefix diverged");
             assert_eq!(
-                prev.messages.as_slice(),
-                prefix,
-                "HTTP wire prefix diverged between consecutive turns without compaction"
+                prev.raw_messages_prefix(prev_msgs.len())?,
+                req.raw_messages_prefix(prev_msgs.len())?,
+                "raw transmitted HTTP body bytes diverged across consecutive turns"
             );
             verified_prefix_transitions = verified_prefix_transitions.saturating_add(1);
         }
@@ -124,34 +203,26 @@ pub(super) fn verify_http_prefix_stability(
     }
     assert!(
         verified_prefix_transitions >= 2,
-        "expected >=2 verified same-segment append-only prefix steps (including reconnect and daemon restart), got {verified_prefix_transitions}"
+        "expected >=2 verified raw-byte prefix steps, got {verified_prefix_transitions}"
     );
 
-    // H12/H18/H24: specifically verify the last two requests (before & after real northd restart)
-    // preserved the exact post-compaction summary prefix byte-for-byte!
-    let before_restart = main_reqs
+    let before = main_reqs
         .get(main_reqs.len().saturating_sub(2))
         .ok_or("missing pre-restart request")?;
-    let after_restart = main_reqs.last().ok_or("missing post-restart request")?;
+    let after = main_reqs.last().ok_or("missing post-restart request")?;
+    let before_msgs = before.messages()?;
+    let after_msgs = after.messages()?;
     assert!(
-        after_restart
-            .messages
+        after_msgs
             .iter()
-            .any(|m| m.contains_text("Compact summary:")),
+            .any(|m| msg_contains_text(m, "Compact summary:")),
         "post-restart turn did not carry compacted summary"
     );
-    assert!(
-        after_restart.messages.len() > before_restart.messages.len(),
-        "post-restart turn should append to prior post-compaction segment"
-    );
-    let post_prefix = after_restart
-        .messages
-        .get(..before_restart.messages.len())
-        .ok_or("missing post-restart prefix")?;
+    assert!(after_msgs.len() > before_msgs.len());
     assert_eq!(
-        before_restart.messages.as_slice(),
-        post_prefix,
-        "HTTP prefix mutated across real northd restart"
+        before.raw_messages_prefix(before_msgs.len())?,
+        after.raw_messages_prefix(before_msgs.len())?,
+        "raw HTTP body bytes mutated across real northd restart"
     );
     Ok(())
 }

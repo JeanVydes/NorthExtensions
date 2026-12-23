@@ -51,7 +51,7 @@ impl Witness {
     pub(super) fn requests(&self) -> R<Vec<ProviderRequest>> {
         fs::read_to_string(&self.log)?
             .lines()
-            .map(|line| serde_json::from_str(line).map_err(Into::into))
+            .map(ProviderRequest::from_log_line)
             .collect()
     }
 }

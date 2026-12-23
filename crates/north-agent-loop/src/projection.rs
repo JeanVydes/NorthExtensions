@@ -4,13 +4,12 @@
 //! system message. They are never appended to the persistent conversation and
 //! never accumulate across iterations.
 //!
-//! - `CacheClass::Critical` messages (plus all privileged instruction and
-//!   tool-paired messages) stay in their exact committed order ahead of
-//!   standalone `CacheClass::Ephemeral` messages, with `MessageProof.index`
-//!   remapped to each message's post-partition position.
-//! - `cache_boundaries` are computed deterministically over the critical prefix
-//!   only when the binding authorizes `CacheMechanism::Explicit`, honoring
-//!   `max_cache_breakpoints`.
+//! - Committed message chronology is always preserved verbatim: marking a
+//!   message `CacheClass::Ephemeral` never reorders history or changes
+//!   conversational semantics (C9-A05).
+//! - `cache_boundaries` are computed deterministically over the leading
+//!   non-ephemeral prefix only when the binding authorizes
+//!   `CacheMechanism::Explicit`, honoring `max_cache_breakpoints`.
 //! - `cache_key` is derived deterministically from `ConversationId` only when
 //!   the binding declares `Feature::PromptCacheKey`.
 
@@ -21,7 +20,7 @@ use north_conversations::{ConversationId, MessageEvidence};
 use north_inference_api::{InferenceRequest, MessageProof};
 
 /// Builds one native inference request from the conversation identity, resolved
-/// agent, and committed-plus-current history.
+/// agent, and committed-plus-current history while preserving exact chronology.
 pub(crate) fn inference_request(
     conversation: ConversationId,
     resolved: &ResolvedAgent,
@@ -33,29 +32,30 @@ pub(crate) fn inference_request(
     let binding = resolved.binding();
     let capabilities = &binding.capabilities;
 
-    let mut critical: Vec<(&Message, Option<&MessageEvidence>)> = Vec::with_capacity(history.len());
-    let mut ephemeral: Vec<(&Message, Option<&MessageEvidence>)> = Vec::new();
-    for (idx, message) in history.iter().enumerate() {
-        let ev = evidence.get(idx);
-        let pinned_critical = !message.is_ephemeral()
-            || matches!(message.role, Role::System | Role::Developer)
-            || message.has_tool_calls()
-            || !message.tool_results().is_empty();
-        if pinned_critical {
-            critical.push((message, ev));
-        } else {
-            ephemeral.push((message, ev));
-        }
-    }
-
     let mut messages = Vec::with_capacity(history.len().saturating_add(1));
     let mut continuity = Vec::new();
     messages.push(Message::system(definition.instructions.as_str()));
 
-    for (message, ev) in critical.iter().chain(ephemeral.iter()) {
+    let mut critical_prefix_len = 1_usize;
+    let mut saw_ephemeral = false;
+    for (idx, message) in history.iter().enumerate() {
         let target_index = messages.len();
-        messages.push((*message).clone());
-        if let Some(proof) = ev.and_then(|entry| entry.continuity.as_ref()) {
+        messages.push(message.clone());
+        if !saw_ephemeral {
+            if message.is_ephemeral()
+                && !matches!(message.role, Role::System | Role::Developer)
+                && !message.has_tool_calls()
+                && message.tool_results().is_empty()
+            {
+                saw_ephemeral = true;
+            } else {
+                critical_prefix_len = critical_prefix_len.saturating_add(1);
+            }
+        }
+        if let Some(proof) = evidence
+            .get(idx)
+            .and_then(|entry| entry.continuity.as_ref())
+        {
             continuity.push(MessageProof {
                 index: target_index,
                 proof: proof.clone(),
@@ -63,7 +63,6 @@ pub(crate) fn inference_request(
         }
     }
 
-    let critical_len = 1_usize.saturating_add(critical.len());
     let mut request = ModelRequest::new(binding.model.clone(), messages);
     request.params = definition.generation.clone();
     request.reasoning = definition.reasoning;
@@ -76,7 +75,7 @@ pub(crate) fn inference_request(
     {
         request.cache_boundaries = compute_cache_boundaries(
             &request.messages,
-            critical_len,
+            critical_prefix_len,
             capabilities.max_cache_breakpoints(),
         );
     }
@@ -94,10 +93,10 @@ pub(crate) fn inference_request(
     }
 }
 
-/// Computes deterministic exclusive end indices over the critical prefix
-/// `[0..critical_len]`, placing at most `max_breakpoints` (default 2, capped
-/// at 4) markers at the leading instruction boundary and end of the critical
-/// prefix.
+/// Computes deterministic exclusive end indices over the stable non-ephemeral
+/// leading prefix `[0..critical_len]`, placing at most `max_breakpoints`
+/// (default 2, capped at 4) markers at the leading instruction boundary and end
+/// of the leading non-ephemeral prefix.
 fn compute_cache_boundaries(
     messages: &[Message],
     critical_len: usize,
@@ -127,21 +126,27 @@ fn compute_cache_boundaries(
     boundaries
 }
 
-/// Prompt-free SHA-256 digest of the stable prefix envelope (model, tools,
-/// cache key, explicit-cache enablement, and leading instructions) for
-/// turn-invariant observability.
-pub(crate) fn stable_prefix_digest(request: &ModelRequest) -> Option<Digest> {
-    let leading = request
+/// Prompt-free SHA-256 digest of the turn-invariant request envelope
+/// (binding alias, model, generation params, reasoning config, tools, cache
+/// key, explicit-cache enablement, and leading instructions). Used both for
+/// observability and to invalidate stale observed `Usage` when any envelope
+/// factor changes (C9-A06).
+pub(crate) fn stable_prefix_digest(req: &InferenceRequest) -> Option<Digest> {
+    let leading = req
+        .request
         .messages
         .iter()
         .take_while(|msg| matches!(msg.role, Role::System | Role::Developer))
         .count();
     let envelope = (
-        &request.model,
-        &request.tools,
-        &request.cache_key,
-        !request.cache_boundaries.is_empty(),
-        request.messages.get(..leading).unwrap_or(&[]),
+        &req.binding,
+        &req.request.model,
+        &req.request.params,
+        req.request.reasoning,
+        &req.request.tools,
+        &req.request.cache_key,
+        !req.request.cache_boundaries.is_empty(),
+        req.request.messages.get(..leading).unwrap_or(&[]),
     );
     serde_json::to_vec(&envelope)
         .ok()

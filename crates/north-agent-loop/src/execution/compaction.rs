@@ -37,23 +37,17 @@ pub(super) async fn maybe_compact(
     context: &RunContext,
 ) -> Result<(), LoopError> {
     let request = build_request(service, resolved, state, context);
-    let continuity_exceeded = request.continuity_token_count > request.max_continuity_tokens;
     let Some(manager) = service.inner.services.context_manager.as_ref() else {
         return enforce_hard_bounds_without_manager(&request);
     };
     let manager = Arc::clone(manager);
     let conversation = state.snapshot.conversation_id;
     drain_unaccounted_usage(manager.as_ref(), conversation, state, context);
-    let prepared = manager.prepare(request).await;
+    let prepared = manager.prepare(request.clone()).await;
     drain_unaccounted_usage(manager.as_ref(), conversation, state, context);
     let transition = match prepared {
         Ok(Some(transition)) => transition,
-        Ok(None) => {
-            if continuity_exceeded {
-                return Err(LoopError::HistoryLimit);
-            }
-            return Ok(());
-        }
+        Ok(None) => return enforce_hard_bounds_without_manager(&request),
         Err(error) => return Err(map_manager_error(&error)),
     };
     let operation_id = transition.operation_id;
@@ -109,9 +103,17 @@ fn build_request(
         serde_json::to_vec(&resolved.tools().registry().specs()).map_or(0, |bytes| bytes.len());
     // Derive observed usage directly from the latest committed assistant
     // message freshly generated on the active segment (skipping messages
-    // seeded during a compaction transition) matching the current model so
-    // resumed conversations see prior usage while post-compaction segments
-    // never reuse stale pre-compaction usage from surviving suffix turns.
+    // seeded during a compaction transition) matching both the current model
+    // and the current stable request envelope digest so changing instructions,
+    // tools, binding, or params invalidates stale observed usage (C9-A06).
+    let projected = crate::projection::inference_request(
+        state.snapshot.conversation_id,
+        resolved,
+        &state.messages,
+        &state.evidence,
+        &service.inner.limits,
+    );
+    let current_digest = crate::projection::stable_prefix_digest(&projected);
     let min_observed_idx =
         usize::try_from(state.snapshot.transition_seed_messages).unwrap_or(usize::MAX);
     let (last_usage, last_usage_message_count) = state
@@ -126,6 +128,11 @@ fn build_request(
             }
             let origin = msg.origin.as_ref()?;
             if origin.model != resolved.binding().model {
+                return None;
+            }
+            if let Some(recorded) = origin.request_digest
+                && Some(recorded) != current_digest
+            {
                 return None;
             }
             origin.usage.input_tokens?;

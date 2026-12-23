@@ -190,20 +190,23 @@ async fn h14_h15_cache_class_partition_remaps_continuity_and_respects_capability
         .await?;
 
     let req = &h.inference.requests()?[0];
-    // Order: [0: system, 1: critical assistant, 2: final user (critical), 3: ephemeral hint].
+    // C9-A05 / H39: exact committed chronology is preserved verbatim even when
+    // message 1 is CacheClass::Ephemeral!
+    // Order: [0: system, 1: ephemeral hint, 2: critical assistant, 3: final user].
     assert_eq!(req.messages.len(), 4);
     assert_eq!(req.messages[0].role, Role::System);
-    assert_eq!(req.messages[1].role, Role::Assistant);
-    assert_eq!(req.messages[2].role, Role::User);
-    assert!(req.messages[3].is_ephemeral());
-    // cache_boundaries cover ONLY critical prefix [0..3], NOT index 3 (ephemeral)!
-    assert_eq!(req.cache_boundaries, vec![1, 3]);
-    // MessageProof.index remapped: critical proof -> 1, ephemeral proof -> 3!
+    assert!(req.messages[1].is_ephemeral());
+    assert_eq!(req.messages[2].role, Role::Assistant);
+    assert_eq!(req.messages[3].role, Role::User);
+    // cache_boundaries stop at the leading non-ephemeral prefix [0..1] (never
+    // spanning across the ephemeral message at index 1).
+    assert_eq!(req.cache_boundaries, vec![1]);
+    // MessageProof indices match exact chronological positions (1 and 2).
     assert_eq!(req.continuity.len(), 2);
     assert_eq!(req.continuity[0].index, 1);
-    assert_eq!(req.continuity[0].proof, crit_proof);
-    assert_eq!(req.continuity[1].index, 3);
-    assert_eq!(req.continuity[1].proof, eph_proof);
+    assert_eq!(req.continuity[0].proof, eph_proof);
+    assert_eq!(req.continuity[1].index, 2);
+    assert_eq!(req.continuity[1].proof, crit_proof);
     h.stop().await?;
 
     // 2. Capabilities WITHOUT Explicit cache and WITHOUT PromptCacheKey -> BOTH omitted!

@@ -81,13 +81,18 @@ pub(super) async fn drive_loop(
             .await?;
         }
         let (result, attempt_idx) = inference?;
+        let attempt_digest = state
+            .usage
+            .attempts
+            .get(attempt_idx)
+            .and_then(|attempt| attempt.prefix_digest);
         let continuity = result.continuity;
         let accumulated = result.accumulated;
         state.inferences = state
             .inferences
             .checked_add(1)
             .ok_or(LoopError::RequestLimit)?;
-        let assistant = inference::materialize(accumulated, resolved)?;
+        let assistant = inference::materialize(accumulated, resolved, attempt_digest)?;
         let finish = assistant
             .origin
             .as_ref()

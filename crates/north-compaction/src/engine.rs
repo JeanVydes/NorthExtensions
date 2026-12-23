@@ -234,12 +234,24 @@ impl CompactionEngine {
     /// Returns a bounded prompt-free observability snapshot.
     #[must_use]
     pub fn status(&self) -> CompactionStatus {
-        let guard = self
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (active, ready, ready_bytes, pending_unaccounted) = {
+            let guard = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut pending = norte_core::Usage::default();
+            for usage in guard.unaccounted_usage.values() {
+                crate::observe::fold_usage(&mut pending, usage);
+            }
+            (
+                guard.in_flight.len(),
+                guard.ready.len(),
+                guard.ready_bytes,
+                pending,
+            )
+        };
         self.observer
-            .snapshot(guard.in_flight.len(), guard.ready.len(), guard.ready_bytes)
+            .snapshot(active, ready, ready_bytes, pending_unaccounted)
     }
 
     /// Stops new admissions, cancels all owned background preparations, and
