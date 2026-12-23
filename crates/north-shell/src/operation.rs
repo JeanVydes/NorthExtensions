@@ -120,7 +120,7 @@ impl SupervisedWork for ShellOperation {
                 () = cancellation.cancelled() => {
                     return Err(RuntimeError::Failed {
                         message: "operation cancelled".to_owned(),
-                        retryable: true,
+                        retryable: false,
                     });
                 }
                 res = self.registry.handle_action(None, input) => res.map_err(|err| map_error(&err))?,

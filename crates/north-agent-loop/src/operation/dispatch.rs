@@ -270,6 +270,9 @@ fn failure(error: LoopError) -> RuntimeError {
         LoopError::OutcomeUnknown => RuntimeError::OutcomeUnknown {
             message: "the agent loop outcome is unknown".to_owned(),
         },
+        LoopError::Unauthorized => RuntimeError::Denied {
+            reason: "unauthorized".to_owned(),
+        },
         other => RuntimeError::Failed {
             message: other.to_string(),
             retryable: false,
