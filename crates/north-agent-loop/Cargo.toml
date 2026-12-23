@@ -9,6 +9,7 @@ description = "Native agent loop extension composing agents, conversations, tool
 [features]
 default = ["native"]
 native = [
+    "dep:north-agent-loop-contract",
     "dep:north-operation-api",
     "dep:schemars",
     "dep:serde",
@@ -24,6 +25,7 @@ north-agents = { path = "../north-agents", default-features = false, version = "
 north-conversations = { path = "../north-conversations", default-features = false, version = "=0.1.0" }
 north-extension-api = { workspace = true }
 north-inference-api = { workspace = true }
+north-agent-loop-contract = { path = "../north-agent-loop-contract", version = "=0.1.0", optional = true }
 north-operation-api = { workspace = true, optional = true }
 north-tools = { path = "../north-tools", version = "=0.1.0" }
 norte-core = { workspace = true }

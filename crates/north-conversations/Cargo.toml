@@ -11,6 +11,9 @@ license = "MIT"
 default = ["jsonl"]
 jsonl = [
     "dep:async-trait",
+    "dep:north-conversations-contract",
+    "dep:north-operation-api",
+    "dep:schemars",
     "dep:serde_json",
     "dep:sha2",
     "dep:tokio",
@@ -22,7 +25,10 @@ async-trait = { workspace = true, optional = true }
 jiff = { workspace = true }
 north-extension-api = { workspace = true }
 north-inference-api = { workspace = true }
+north-conversations-contract = { path = "../north-conversations-contract", version = "=0.1.0", optional = true }
+north-operation-api = { workspace = true, optional = true }
 north-tools = { path = "../north-tools", version = "=0.1.0" }
+schemars = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"] }
 norte-core = { workspace = true }
 serde_json = { workspace = true, optional = true }

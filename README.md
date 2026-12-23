@@ -26,6 +26,10 @@ registry contract, and consumer-scoped resolution against each consumer's own
 authorized model catalog and tool snapshot. It performs no inference and
 executes no tool.
 
+Stable public client contracts for the official extension operations live in
+per-extension contract crates; see [contracts](docs/contracts.md). A reproducible
+official composition and start-up recipe is in [production](docs/production.md).
+
 See the [first live evidence and reproduction](docs/first-vertical.md).
 
 Tool providers remain independent extensions. The published `norte-tools`

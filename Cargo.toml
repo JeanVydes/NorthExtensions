@@ -1,11 +1,15 @@
 [workspace]
 members = [
     "crates/north-compaction",
+    "crates/north-compaction-contract",
     "crates/north-filesystem",
     "crates/north-shell",
+    "crates/north-shell-contract",
     "crates/north-agent-loop",
+    "crates/north-agent-loop-contract",
     "crates/north-agents",
     "crates/north-conversations",
+    "crates/north-conversations-contract",
     "crates/north-tools",
 ]
 resolver = "3"

@@ -16,6 +16,8 @@ pub mod history;
 pub mod identity;
 pub mod metadata;
 pub mod mutation;
+#[cfg(feature = "jsonl")]
+mod operation;
 pub mod provenance;
 pub mod record;
 pub mod service;

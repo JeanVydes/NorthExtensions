@@ -10,7 +10,6 @@
 mod map;
 
 use crate::jobs::JobRegistry;
-use crate::types_terminal::{JobControl, JobQuery, JobResponse};
 use map::{map_control, map_error, map_query};
 use norte_core::Cancellation;
 use north_extension_api::ServiceContract;
@@ -21,7 +20,10 @@ use north_operation_api::{
     ResourceRef, RuntimeError, RuntimeFuture, Scope, ScopeCheck, SideEffect, StandardScope,
     SupervisedWork,
 };
-use schemars::generate::SchemaSettings;
+use north_shell_contract::{
+    JOBS_NAME, JOBS_VERSION, JobControl, JobQuery, JobResponse, QUERY_NAME, QUERY_VERSION,
+    jobs_input_schema, output_schema, query_input_schema,
+};
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
@@ -31,8 +33,8 @@ pub(crate) struct ShellQueryContract;
 impl ServiceContract for ShellQueryContract {
     type Service = dyn ShellQueryService;
 
-    const ID: &'static str = "north.shell.query";
-    const VERSION: &'static str = "0.1.0";
+    const ID: &'static str = QUERY_NAME;
+    const VERSION: &'static str = QUERY_VERSION;
 }
 
 /// Read-only query service published alongside `north.shell.query`.
@@ -44,8 +46,8 @@ pub(crate) struct ShellJobsContract;
 impl ServiceContract for ShellJobsContract {
     type Service = dyn ShellJobsService;
 
-    const ID: &'static str = "north.shell.jobs";
-    const VERSION: &'static str = "0.1.0";
+    const ID: &'static str = JOBS_NAME;
+    const VERSION: &'static str = JOBS_VERSION;
 }
 
 /// Job-control service published alongside `north.shell.jobs`.
@@ -54,10 +56,10 @@ pub(crate) trait ShellJobsService: Send + Sync {}
 impl ShellQueryService for JobRegistry {}
 impl ShellJobsService for JobRegistry {}
 
-fn contract_id(name: &str) -> Result<OperationContractId, OperationError> {
+fn contract_id(name: &str, version: &str) -> Result<OperationContractId, OperationError> {
     Ok(OperationContractId {
         name: ExtensionName::new(name).map_err(|_| OperationError::Unavailable)?,
-        version: ContractVersion::new("0.1.0").map_err(|_| OperationError::Unavailable)?,
+        version: ContractVersion::new(version).map_err(|_| OperationError::Unavailable)?,
     })
 }
 
@@ -78,7 +80,7 @@ pub(crate) fn query_source(
 ) -> Result<Arc<dyn OperationSource>, OperationError> {
     Ok(Arc::new(QueryOperationSource {
         registry,
-        id: contract_id("north.shell.query")?,
+        id: contract_id(QUERY_NAME, QUERY_VERSION)?,
     }))
 }
 
@@ -87,7 +89,7 @@ pub(crate) fn jobs_source(
 ) -> Result<Arc<dyn OperationSource>, OperationError> {
     Ok(Arc::new(JobsOperationSource {
         registry,
-        id: contract_id("north.shell.jobs")?,
+        id: contract_id(JOBS_NAME, JOBS_VERSION)?,
     }))
 }
 
@@ -136,21 +138,12 @@ impl OperationSpec for ShellQueryOperation {
     type Output = JobResponse;
 
     fn descriptor(&self) -> OperationDescriptor {
-        let schema = SchemaSettings::draft2020_12();
         OperationDescriptor {
             id: self.id.clone(),
             title: "Query supervised shell jobs".to_owned(),
             description: None,
-            input_schema: schema
-                .clone()
-                .into_generator()
-                .into_root_schema_for::<JobQuery>()
-                .into(),
-            output_schema: schema
-                .for_serialize()
-                .into_generator()
-                .into_root_schema_for::<JobResponse>()
-                .into(),
+            input_schema: query_input_schema().into(),
+            output_schema: output_schema().into(),
             scope: Scope::Extension(self.id.name.clone()),
             resources: vec![ResourceKind::Session],
             requires: CapabilitySet::new(),
@@ -194,21 +187,12 @@ impl OperationSpec for ShellJobsOperation {
     type Output = JobResponse;
 
     fn descriptor(&self) -> OperationDescriptor {
-        let schema = SchemaSettings::draft2020_12();
         OperationDescriptor {
             id: self.id.clone(),
             title: "Control supervised shell jobs".to_owned(),
             description: None,
-            input_schema: schema
-                .clone()
-                .into_generator()
-                .into_root_schema_for::<JobControl>()
-                .into(),
-            output_schema: schema
-                .for_serialize()
-                .into_generator()
-                .into_root_schema_for::<JobResponse>()
-                .into(),
+            input_schema: jobs_input_schema().into(),
+            output_schema: output_schema().into(),
             scope: Scope::Extension(self.id.name.clone()),
             resources: vec![ResourceKind::Session],
             requires: CapabilitySet::new(),

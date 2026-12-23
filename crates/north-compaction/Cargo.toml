@@ -9,6 +9,7 @@ description = "Optional production context-budget and compaction extension over 
 [dependencies]
 async-trait = { workspace = true }
 north-agent-loop = { path = "../north-agent-loop", default-features = false, version = "=0.1.0" }
+north-compaction-contract = { path = "../north-compaction-contract", version = "=0.1.0" }
 north-conversations = { path = "../north-conversations", default-features = false, version = "=0.1.0" }
 north-extension-api = { workspace = true }
 north-inference-api = { workspace = true }

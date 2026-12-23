@@ -88,7 +88,10 @@ def production(info):
     # The Agent Loop: one package owning the loop contract and its native
     # execution. It consumes public contracts only and never the runtime,
     # daemon, extension host, stores, RAEP or a provider adapter directly.
-    loop_packages = sorted(name for name in by_name if name.startswith("north-agent-loop"))
+    loop_packages = sorted(
+        name for name in by_name
+        if name.startswith("north-agent-loop") and name != "north-agent-loop-contract"
+    )
     if loop_packages != ["north-agent-loop"]:
         raise SystemExit(
             "Exactly one Agent Loop package is allowed: " + ", ".join(loop_packages)
@@ -125,7 +128,45 @@ def production(info):
     ):
         if "north-shell" in normal_edges(by_name[owner]):
             raise SystemExit(f"{owner} must discover shell through contracts")
-    compaction_packages = sorted(name for name in by_name if name.startswith("north-compaction"))
+    # Public wire contracts are owned one-to-one by their extensions. They must
+    # stay dependency-light so consuming a remote contract never links a
+    # server implementation, store, tool provider or execution dependency.
+    contracts = {
+        "north-agent-loop-contract": {
+            "allowed": {"schemars", "serde"},
+            "owner": "north-agent-loop",
+        },
+        "north-compaction-contract": {
+            "allowed": {"schemars", "serde"},
+            "owner": "north-compaction",
+        },
+        "north-conversations-contract": {
+            "allowed": {"schemars", "serde"},
+            "owner": "north-conversations",
+        },
+        "north-shell-contract": {
+            "allowed": {"norte-tools", "schemars", "serde", "thiserror", "uuid"},
+            "owner": "north-shell",
+        },
+    }
+    for contract_name, spec in contracts.items():
+        package = by_name.get(contract_name)
+        if package is None:
+            raise SystemExit(f"missing public contract crate: {contract_name}")
+        contract_direct = set(normal_edges(package))
+        if contract_direct - spec["allowed"]:
+            raise SystemExit(
+                f"{contract_name}: unexpected production dependencies: "
+                + ", ".join(sorted(contract_direct - spec["allowed"]))
+            )
+        if contract_name not in normal_edges(by_name[spec["owner"]]):
+            raise SystemExit(
+                f"{spec['owner']}: must depend on its public contract crate {contract_name}"
+            )
+    compaction_packages = sorted(
+        name for name in by_name
+        if name.startswith("north-compaction") and name != "north-compaction-contract"
+    )
     if compaction_packages != ["north-compaction"]:
         raise SystemExit(
             "Exactly one Compaction package is allowed: " + ", ".join(compaction_packages)
@@ -199,7 +240,9 @@ def production(info):
     # not pull the runtime, daemon, extension host, stores, agent crates,
     # RAEP, ICR, or inference clients/transports into its production graph.
     conversation_packages = sorted(
-        name for name in by_name if name.startswith("north-conversations")
+        name for name in by_name
+        if name.startswith("north-conversations")
+        and name != "north-conversations-contract"
     )
     if conversation_packages != ["north-conversations"]:
         raise SystemExit(

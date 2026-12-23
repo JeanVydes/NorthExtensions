@@ -10,7 +10,7 @@
 use crate::engine::CompactionEngine;
 use crate::engine_manual::ManualOutcome;
 use crate::operation_wire::safe_wire_error;
-pub use crate::operation_wire::{
+pub use north_compaction_contract::{
     CompactWireInput, CompactWireOutput, StatusWireInput, StatusWireOutput,
 };
 use north_conversations::ConversationId;
@@ -25,10 +25,10 @@ use std::str::FromStr;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
-fn op_id(name: &str) -> Result<OperationContractId, OperationError> {
+fn op_id(name: &str, version: &str) -> Result<OperationContractId, OperationError> {
     Ok(OperationContractId {
         name: ExtensionName::new(name).map_err(|_| OperationError::Unavailable)?,
-        version: ContractVersion::new("0.1.0").map_err(|_| OperationError::Unavailable)?,
+        version: ContractVersion::new(version).map_err(|_| OperationError::Unavailable)?,
     })
 }
 
@@ -59,7 +59,10 @@ impl CompactionOperationSource {
         Ok(Arc::new(Self {
             engine,
             kind: OperationKind::Compact,
-            id: op_id("north.compaction.compact")?,
+            id: op_id(
+                north_compaction_contract::COMPACT_NAME,
+                north_compaction_contract::COMPACT_VERSION,
+            )?,
         }))
     }
 
@@ -73,7 +76,10 @@ impl CompactionOperationSource {
         Ok(Arc::new(Self {
             engine,
             kind: OperationKind::Status,
-            id: op_id("north.compaction.status")?,
+            id: op_id(
+                north_compaction_contract::STATUS_NAME,
+                north_compaction_contract::STATUS_VERSION,
+            )?,
         }))
     }
 }

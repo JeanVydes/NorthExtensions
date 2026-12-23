@@ -297,3 +297,43 @@ Agent Loop, Compaction, Multiagent and other extensions consume the same
 typed service: they decide when to compact or which messages remain operative
 and call `transition` with the replacement history they prepared. Conversations
 performs no summarization, model selection or agent decisions.
+
+## RAEP operations
+
+The native extension also contributes three session-scoped RAEP operations
+through `north.operations.contribute`:
+
+- `north.conversations.create` `0.1.0` (`Mutating`, `Idempotency::RequestId`):
+  input `{"name": "..."}`; output `{"conversation":"<id>","name":"..."}`. The
+  conversation and logical operation identities are derived deterministically
+  from the exact RAEP invocation, so an exact retry reuses the original stored
+  receipt or reports a conflict for different content. They are never derived
+  from the RAEP session identity.
+- `north.conversations.list` `0.1.0` (`ReadOnly`, `Idempotency::Natural`):
+  input `{"after"?: "<conversation-id>", "limit"?: N}`; output
+  `{"conversations":[{"conversation":"<id>","name":"...","unavailable":false}],"next"?: "<id>"}`.
+  `limit` defaults to 64 and is bounded to `1..=256`.
+- `north.conversations.read` `0.1.0` (`ReadOnly`, `Idempotency::Natural`):
+  input `{"conversation":"<id>","after"?: <sequence>,"limit"?: N}`; output one
+  bounded page of committed entries with `sequence`, `role`, `provenance`,
+  optional `extension`, `text`, `tool_calls` (`call_id`, `name`, `arguments`),
+  `tool_results` (`call_id`, `is_error`, `text`), `truncated`, and `next` when
+  more remain. Reads use one consistent snapshot, are non-destructive and may
+  run concurrently. Only text parts and tool call/result projections are
+  returned; reasoning, media bytes and continuity material are not exposed.
+
+Bytes and quantities are bounded: `limit` is `1..=256` (default 64), each
+projected field is capped at 64 KiB, and one read page is capped at 256 KiB of
+encoded cost. A shortened field sets `truncated: true`; when the page budget
+stops the page, `next` resumes after the last returned entry.
+Unknown conversations fail with `NotFound`; unreadable listings are isolated
+with `unavailable: true`; storage failures map to typed RAEP errors without
+leaking paths or payloads.
+
+Authority is the host's single authenticated owner and session scope.
+Conversation identity is independent of RAEP `SessionId` and `AttachmentId`:
+any authorized session of the host owner can create, list or read the same
+persisted conversations. There is no per-conversation ACL and no new
+conversation/history system. The stable wire DTOs and exact operation names
+live in `north-conversations-contract`; the extension registers those exact
+types so RAEP derives the schemas from the same contractual source.
