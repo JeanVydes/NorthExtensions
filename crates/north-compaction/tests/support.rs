@@ -18,7 +18,9 @@ use north_extension_host::{
     ManifestDigest, Registration, RunningExtensions, initialize_all, manifest,
 };
 use north_inference_api::{BindingDescriptor, ModelCatalog, ModelSelection, SelectionError};
-use north_operation_api::{OperationContract, OperationContributor, OperationError, OperationSource};
+use north_operation_api::{
+    OperationContract, OperationContributor, OperationError, OperationSource,
+};
 use north_selection::BindingAlias;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
