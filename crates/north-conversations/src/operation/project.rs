@@ -22,6 +22,13 @@ impl Budget {
         self.remaining
     }
 
+    /// Appends as much of `value` as fits and reports whether it was shortened.
+    fn append(&mut self, target: &mut String, value: &str) -> bool {
+        let (piece, truncated) = self.field(value);
+        target.push_str(&piece);
+        truncated
+    }
+
     /// Charges one bounded field using its JSON-serialized UTF-8 cost,
     /// truncating on a character boundary when needed.
     fn field(&mut self, value: &str) -> (String, bool) {
@@ -46,13 +53,18 @@ impl Budget {
 /// Projects one stored native message without exposing continuity material.
 pub(super) fn project_entry(entry: &MessageEntry, budget: &mut Budget) -> EntryWire {
     let mut truncated = false;
-    let text = entry.message.text();
-    let (text, cut) = budget.field(&text);
-    truncated |= cut;
+    let mut text = String::new();
     let mut tool_calls = Vec::new();
     let mut tool_results = Vec::new();
     for part in &entry.message.parts {
+        if budget.remaining() == 0 {
+            truncated = true;
+            break;
+        }
         match part {
+            Part::Text(item) => {
+                truncated |= budget.append(&mut text, &item.text);
+            }
             Part::ToolCall(call) => {
                 let arguments = serde_json::to_string(&call.arguments).unwrap_or_default();
                 let (arguments, cut) = budget.field(&arguments);
@@ -67,11 +79,13 @@ pub(super) fn project_entry(entry: &MessageEntry, budget: &mut Budget) -> EntryW
                 let mut body = String::new();
                 for item in &result.parts {
                     if let Part::Text(item) = item {
-                        body.push_str(&item.text);
+                        let cut = budget.append(&mut body, &item.text);
+                        truncated |= cut;
+                        if cut && budget.remaining() == 0 {
+                            break;
+                        }
                     }
                 }
-                let (body, cut) = budget.field(&body);
-                truncated |= cut;
                 tool_results.push(ToolResultWire {
                     call_id: result.call_id.to_string(),
                     is_error: result.is_error,
