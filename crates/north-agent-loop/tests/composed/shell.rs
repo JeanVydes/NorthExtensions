@@ -32,7 +32,7 @@ pub(super) async fn run_witnesses(
     let address = process.ready_address()?;
     let consumer = instance.extension_dir(&ExtensionId::new("example.loop-consumer")?);
     let conversation = std::fs::read_to_string(consumer.join("conversation.txt"))?;
-    wait_for_startup_turn(instance, &conversation).await?;
+    wait_for_startup_turn(instance).await?;
 
     let res = async {
         let mut client = loop_client::connect(address).await?;

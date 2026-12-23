@@ -20,14 +20,19 @@ use std::str::FromStr;
 use std::time::Duration;
 use support::{R, write};
 
-pub(super) async fn wait_for_startup_turn(instance: &InstanceRoot, conversation: &str) -> R {
-    let conv_dir = instance.extension_dir(&ExtensionId::new("north.conversations")?);
-    for _ in 0..80 {
-        let entries = read_entries(&conv_dir, conversation)?;
-        if entries
-            .iter()
-            .any(|e| e.provenance == north_conversations::MessageProvenance::Model)
-        {
+/// Waits until the startup consumer's admitted turn has terminally settled.
+///
+/// The consumer writes `startup-settled.txt` only after `await_execution`
+/// returns for its startup submission, which happens after the coordinator
+/// clears the conversation's active execution. Observing a committed model
+/// message alone is not sufficient: the active execution is released later,
+/// during settlement/handoff, and authorized submissions are correctly
+/// rejected with `Unauthorized` until then.
+pub(super) async fn wait_for_startup_turn(instance: &InstanceRoot) -> R {
+    let consumer = instance.extension_dir(&ExtensionId::new("example.loop-consumer")?);
+    let marker = consumer.join("startup-settled.txt");
+    for _ in 0..200 {
+        if marker.is_file() {
             return Ok(());
         }
         tokio::time::sleep(Duration::from_millis(50)).await;

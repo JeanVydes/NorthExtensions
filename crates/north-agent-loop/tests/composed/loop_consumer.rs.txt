@@ -5,7 +5,7 @@
 use async_trait::async_trait;
 use north_agent_loop::{
     AgentLoopContract, DeliveryPolicy, ExternalInputContract, ExternalInputRequest, InputId,
-    LoopError, SubmitRequest, WakePolicy,
+    LoopError, LoopExecutionId, ReconciliationState, SubmitDisposition, SubmitRequest, WakePolicy,
 };
 use north_conversations::{
     ConversationId, ConversationName, ConversationsContract, CreateConversation, ItemId,
@@ -118,13 +118,24 @@ impl Extension for LoopConsumer {
             delivery: DeliveryPolicy::Submit,
             wake: WakePolicy::WakeIfIdle,
         };
-        let marker = match service.submit(request).await {
-            Err(LoopError::Unauthorized) => "loop=unauthorized\n",
-            Err(_) => "loop=other-err\n",
-            Ok(_) => "loop=unexpected\n",
+        let (marker, execution, admitted) = match service.submit(request).await {
+            Err(LoopError::Unauthorized) => ("loop=unauthorized\n", None, false),
+            Err(_) => ("loop=other-err\n", None, false),
+            Ok(receipt) => (
+                "loop=unexpected\n",
+                execution_of(&receipt.disposition),
+                true,
+            ),
         };
         std::fs::write(root.join("marker.txt"), marker)
             .map_err(|_| ExtensionError::message("marker write failed"))?;
+        if admitted {
+            if let Some(execution) = execution {
+                let _ = service.await_execution(execution).await;
+            }
+            std::fs::write(root.join("startup-settled.txt"), "settled\n")
+                .map_err(|_| ExtensionError::message("settled marker write failed"))?;
+        }
 
         // W06 / C7-R11: when armed by `run_ext_check.txt`, prove ExternalInput
         // fails on ungranted `conversation` and succeeds on granted `conversation_ext`.
@@ -176,6 +187,24 @@ impl Extension for LoopConsumer {
 
     async fn shutdown(&mut self) -> Result<(), ExtensionError> {
         Ok(())
+    }
+}
+
+/// Execution whose terminal settlement implies no active execution remains
+/// on the startup conversation, when the disposition names one.
+fn execution_of(disposition: &SubmitDisposition) -> Option<LoopExecutionId> {
+    match disposition {
+        SubmitDisposition::Started { execution } => Some(*execution),
+        SubmitDisposition::Steered { active } => Some(*active),
+        SubmitDisposition::Queued { active } => *active,
+        SubmitDisposition::Interrupting { replacement, .. } => Some(*replacement),
+        SubmitDisposition::Duplicate(state) => match state {
+            ReconciliationState::Active { execution, .. } => Some(*execution),
+            ReconciliationState::Failed { execution, .. } => Some(*execution),
+            ReconciliationState::Pending { active } => *active,
+            _ => None,
+        },
+        _ => None,
     }
 }
 
