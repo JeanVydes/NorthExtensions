@@ -1,64 +1,21 @@
-//! Bounded job storage with retention eviction by count, age, and bytes.
+//! Bounded job storage with retention eviction by count, age, and bytes,
+//! single-copy `Arc<ShellOutput>`, and O(1) active correlation tracking.
 
 use crate::config::ShellConfig;
-use crate::types::{JobId, JobPhase, JobSummary, JobView};
+use crate::types::JobId;
 use norte_core::{Cancellation, CorrelationId};
-use norte_tools::{ShellCode, ShellOutput, ShellSnapshot, ShellSnapshotReader};
+use norte_tools::{ShellOutput, ShellSnapshotReader};
 use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::watch;
 
-impl JobView {
-    pub(crate) fn running(
-        id: JobId,
-        attached: bool,
-        detached: bool,
-        pid: Option<u32>,
-        snap: ShellSnapshot,
-    ) -> Self {
-        Self {
-            job_id: id,
-            phase: if attached {
-                JobPhase::RunningAttached
-            } else {
-                JobPhase::RunningDetached
-            },
-            pid,
-            detached,
-            code: (!attached).then_some(ShellCode::Detached),
-            exit_code: None,
-            signal: None,
-            duration_ms: snap.duration_ms,
-            bytes_read: snap.bytes_read,
-            truncated: snap.truncated,
-            reason: None,
-            stdout: snap.stdout,
-            stderr: snap.stderr,
-        }
-    }
-
-    pub(crate) fn finished(
-        id: JobId,
-        detached: bool,
-        pid: Option<u32>,
-        output: &ShellOutput,
-    ) -> Self {
-        Self {
-            job_id: id,
-            phase: JobPhase::Finished,
-            pid,
-            detached,
-            code: Some(output.code),
-            exit_code: output.exit_code,
-            signal: output.signal,
-            duration_ms: output.duration_ms,
-            bytes_read: output.bytes_read,
-            truncated: output.truncated,
-            reason: output.reason.clone(),
-            stdout: output.stdout.clone(),
-            stderr: output.stderr.clone(),
-        }
-    }
+/// Canonical terminal result broadcast to attached callers and waiters.
+#[derive(Clone)]
+pub(super) struct TerminalSnapshot {
+    pub(super) output: Arc<ShellOutput>,
+    pub(super) detached: bool,
+    pub(super) pid: Option<u32>,
 }
 
 pub(super) enum JobState {
@@ -66,12 +23,12 @@ pub(super) enum JobState {
         attached: bool,
         detached_ever: bool,
         pid: Option<u32>,
-        reader: ShellSnapshotReader,
+        reader: Box<ShellSnapshotReader>,
         cancel: Cancellation,
         detach_tx: watch::Sender<bool>,
     },
     Finished {
-        output: ShellOutput,
+        output: Arc<ShellOutput>,
         detached_ever: bool,
         pid: Option<u32>,
         finished_at: Instant,
@@ -82,73 +39,8 @@ pub(super) enum JobState {
 pub(super) struct JobEntry {
     pub(super) id: JobId,
     pub(super) correlation: Option<CorrelationId>,
-    pub(super) done_tx: watch::Sender<Option<ShellOutput>>,
+    pub(super) done_tx: watch::Sender<Option<TerminalSnapshot>>,
     pub(super) state: JobState,
-}
-
-impl JobEntry {
-    pub(super) fn view(&self) -> JobView {
-        match &self.state {
-            JobState::Running {
-                attached,
-                detached_ever,
-                pid,
-                reader,
-                ..
-            } => JobView::running(self.id, *attached, *detached_ever, *pid, reader.snapshot()),
-            JobState::Finished {
-                output,
-                detached_ever,
-                pid,
-                ..
-            } => JobView::finished(self.id, *detached_ever, *pid, output),
-        }
-    }
-
-    pub(super) fn summary(&self) -> JobSummary {
-        match &self.state {
-            JobState::Running {
-                attached,
-                detached_ever,
-                pid,
-                reader,
-                ..
-            } => {
-                let snap = reader.snapshot();
-                JobSummary {
-                    job_id: self.id,
-                    phase: if *attached {
-                        crate::types::JobPhase::RunningAttached
-                    } else {
-                        crate::types::JobPhase::RunningDetached
-                    },
-                    pid: *pid,
-                    detached: *detached_ever,
-                    code: (!*attached).then_some(norte_tools::ShellCode::Detached),
-                    exit_code: None,
-                    duration_ms: snap.duration_ms,
-                    bytes_read: snap.bytes_read,
-                    truncated: snap.truncated,
-                }
-            }
-            JobState::Finished {
-                output,
-                detached_ever,
-                pid,
-                ..
-            } => JobSummary {
-                job_id: self.id,
-                phase: crate::types::JobPhase::Finished,
-                pid: *pid,
-                detached: *detached_ever,
-                code: Some(output.code),
-                exit_code: output.exit_code,
-                duration_ms: output.duration_ms,
-                bytes_read: output.bytes_read,
-                truncated: output.truncated,
-            },
-        }
-    }
 }
 
 pub(super) struct JobTable {
@@ -157,6 +49,7 @@ pub(super) struct JobTable {
     pub(super) order: VecDeque<JobId>,
     pub(super) finished_order: VecDeque<JobId>,
     pub(super) retained_bytes: usize,
+    active_correlations: HashMap<CorrelationId, usize>,
 }
 
 fn output_bytes(output: &ShellOutput) -> usize {
@@ -181,11 +74,26 @@ impl JobTable {
             order: VecDeque::new(),
             finished_order: VecDeque::new(),
             retained_bytes: 0,
+            active_correlations: HashMap::new(),
         }
+    }
+
+    pub(super) fn is_correlation_active(&self, correlation: CorrelationId) -> bool {
+        self.active_correlations.contains_key(&correlation)
+    }
+
+    pub(super) fn retained_output(&self, id: JobId) -> Option<(CorrelationId, Arc<ShellOutput>)> {
+        let entry = self.entries.get(&id)?;
+        let correlation = entry.correlation?;
+        let JobState::Finished { output, .. } = &entry.state else {
+            return None;
+        };
+        Some((correlation, Arc::clone(output)))
     }
 
     pub(super) fn insert_running(&mut self, entry: JobEntry) {
         let id = entry.id;
+        self.increment_correlation(entry.correlation);
         self.entries.insert(id, entry);
         self.order.push_front(id);
     }
@@ -194,11 +102,17 @@ impl JobTable {
         &mut self,
         id: JobId,
         correlation: Option<CorrelationId>,
-        output: ShellOutput,
+        output: Arc<ShellOutput>,
         config: &ShellConfig,
     ) {
         let bytes = output_bytes(&output);
-        let (done_tx, _) = watch::channel(Some(output.clone()));
+        let snap = TerminalSnapshot {
+            output: Arc::clone(&output),
+            detached: false,
+            pid: None,
+        };
+        let (done_tx, _) = watch::channel(Some(snap));
+        self.increment_correlation(correlation);
         self.entries.insert(
             id,
             JobEntry {
@@ -223,7 +137,7 @@ impl JobTable {
     pub(super) fn mark_finished(
         &mut self,
         id: JobId,
-        output: ShellOutput,
+        output: Arc<ShellOutput>,
         config: &ShellConfig,
     ) -> (bool, Option<CorrelationId>) {
         let mut notify_target = (false, None);
@@ -235,8 +149,13 @@ impl JobTable {
                 } => (*detached_ever, *pid),
                 JobState::Finished { .. } => return notify_target,
             };
-            // Deliver terminal output directly to active waiters before eviction can run.
-            let _ = entry.done_tx.send(Some(output.clone()));
+            let snap = TerminalSnapshot {
+                output: Arc::clone(&output),
+                detached: detached_ever,
+                pid,
+            };
+            // Deliver canonical terminal snapshot before eviction can run.
+            let _ = entry.done_tx.send(Some(snap));
             entry.state = JobState::Finished {
                 output,
                 detached_ever,
@@ -251,7 +170,8 @@ impl JobTable {
                 entry.correlation,
             );
         }
-        self.evict(config);
+        // Eviction runs in JobRegistry::spawn_worker AFTER emit_completion queues
+        // any pending notification, preserving correlation liveness across the boundary.
         notify_target
     }
 
@@ -272,15 +192,35 @@ impl JobTable {
                 break;
             }
             let _ = self.finished_order.pop_front();
-            if let Some(removed) = self.entries.remove(&oldest)
-                && let JobState::Finished { retained_bytes, .. } = removed.state
-            {
-                self.retained_bytes = self.retained_bytes.saturating_sub(retained_bytes);
-                evicted = true;
+            if let Some(removed) = self.entries.remove(&oldest) {
+                self.decrement_correlation(removed.correlation);
+                if let JobState::Finished { retained_bytes, .. } = removed.state {
+                    self.retained_bytes = self.retained_bytes.saturating_sub(retained_bytes);
+                    evicted = true;
+                }
             }
         }
         if evicted {
             self.order.retain(|id| self.entries.contains_key(id));
+        }
+    }
+
+    fn increment_correlation(&mut self, correlation: Option<CorrelationId>) {
+        if let Some(cid) = correlation {
+            let count = self.active_correlations.entry(cid).or_insert(0);
+            *count = count.saturating_add(1);
+        }
+    }
+
+    fn decrement_correlation(&mut self, correlation: Option<CorrelationId>) {
+        let Some(cid) = correlation else {
+            return;
+        };
+        if let Some(count) = self.active_correlations.get_mut(&cid) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                self.active_correlations.remove(&cid);
+            }
         }
     }
 }

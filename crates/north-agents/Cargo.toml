@@ -32,7 +32,7 @@ toml = { workspace = true, optional = true }
 
 [dev-dependencies]
 async-trait = { workspace = true }
-north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "d600709bff65a4af7e44c79303a97df1a047e426", version = "=0.1.0" }
+north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "726e03f403e4542f2396bfd6d0e04fdcc102591f", version = "=0.1.0" }
 north-inference-api = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }

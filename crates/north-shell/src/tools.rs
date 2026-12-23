@@ -53,7 +53,7 @@ impl FnExecutor<JobAction, ToolOutput> for ManageJobsExec {
     ) -> SdkResult<ToolOutput> {
         let response = self
             .registry
-            .handle_action(context.correlation, action)
+            .handle_action(context.correlation, &context.cancellation(), action)
             .await
             .map_err(|err| norte_core::Error::InvalidInput(err.to_string()))?;
         #[expect(

@@ -16,23 +16,57 @@ Provides:
     via `ToolContext::detach` or `manage_jobs`/`north.shell.jobs` (`detach`).
   - `manage_jobs` — typed control actions (`status`, `output`, `wait`,
     `detach`, `cancel`, `list`) scoped to the caller's opaque
-    `norte_core::CorrelationId` when supplied.
+    `norte_core::CorrelationId` when supplied. Cancelling an in-flight `wait`
+    stops only the waiter and never cancels the observed job.
 - `north.tools.notifications` `0.1.0` — publishes one completion notification
   per job that was started detached or hot-detached, correlated via the opaque
   `norte_core::CorrelationId` supplied on `ToolContext`. The Agent Loop
-  discovers providers via `require_all_with_origin` and enforces
-  `[authority]` (`external_inputs`) before admitting notifications with
+  discovers providers via `require_all_with_origin`, preserves the originating
+  `AgentId` (re-authorized on execution), and enforces `[authority]`
+  (`external_inputs`) before admitting notifications with
   `MessageProvenance::Extension("north.shell")`, `DeliveryPolicy::Steer`, and
   `WakePolicy::WakeIfIdle`.
 
 Requires:
-- `north.operations.contribute` `0.1.0` (host-provided) to expose the remote
-  RAEP operation `north.shell.jobs` `0.1.0` (`status`, `output`, `wait`,
-  `detach`, `cancel`, `list`) on `ResourceRef::Server` for the single-principal
-  daemon host.
+- `north.operations.contribute` `0.1.0` (host-provided) to expose two RAEP
+  operations on `ResourceRef::Session` for the single-principal daemon host
+  (RAEP `5c42b87a` binds all `Request::Invoke` operations to a session
+  attachment):
+  - `north.shell.query` `0.1.0` (`SideEffect::ReadOnly`, registered via
+    `register_read_only`) for `status`, `output`, and `list` without consuming
+    supervisor admission slots.
+  - `north.shell.jobs` `0.1.0` (`SideEffect::Mutating`, registered via
+    `register_supervised`) for `wait`, `detach`, and `cancel`.
 
 `north.shell` has no dependency on `north-agent-loop`, `north-conversations`,
 or `north-filesystem`, avoiding extension initialization cycles.
+
+## Supervision Boundary
+
+`north-runtime::Supervisor` owns admission, lifecycle, and settlement of RAEP
+operations (`north.shell.jobs`), while `north-shell::JobRegistry` owns the
+physical `ShellHandle`s and helper tasks started by the local `shell` tool.
+`north-shell` does not import `Supervisor`, fabricate RAEP invocations for tool
+calls, or leak shell semantics into North core. Both boundaries drain
+deterministically on `Extension::shutdown()` in reverse dependency order.
+
+## Notification Delivery Semantics
+
+Notifications use bounded in-memory queues with retry reconciliation against
+retained terminal `JobState::Finished` records:
+
+- On subscriber `Full` backpressure, the job ID is retained in a bounded
+  per-subscriber pending list (capped by `max_retained_results`) and retried
+  by a supervised pump using the same stable `JobId`-derived deduplication ID.
+- The Agent Loop retries transient admission backpressure (`Capacity` /
+  `PendingQueueFull`) up to a bounded attempt count with backoff, re-checking
+  `[authority]` on each attempt.
+- If a job is evicted before delivery, a pending list overflows, or consumer
+  retries are exhausted, delivery is counted explicitly in `dropped_count()`
+  rather than dropped silently.
+- Active or retained correlations reported by `is_correlation_active()` are
+  skipped during correlation-map LRU eviction.
+- Delivery is **not** durable across daemon restarts or crashes.
 
 ## Configuration
 
@@ -67,5 +101,26 @@ notify_on_completion = true
 - No PTY or interactive terminal emulation; stdin is provided upfront via
   `ShellRequest`.
 - No durable survival across daemon restarts or crashes.
+- `north.shell.query` uses `register_read_only` and consumes zero
+  `north-runtime::Supervisor` / `Memory::admit()` execution slots; however,
+  `RAEP` `5c42b87a` still retains one `OperationReceipt` per `Request::Invoke`
+  (regardless of `SideEffect::ReadOnly`), bounded by `north-daemon`'s
+  `receipts_per_session = 128` (`wire.rs:48`). Polling past 128 calls requires
+  opening a new session attachment.
+- **Upstream `RAEP` `5c42b87a` scope limitation (C8-R16):** `raep-server`'s
+  `dispatch_bound` rejects `Request::Invoke` targeting `ResourceRef::Server`,
+  so `north.shell.query` and `north.shell.jobs` are currently bound to
+  `ResourceRef::Session` while controlling daemon-owned jobs across sessions
+  in the single-principal host. Multi-client deployments require resolving
+  server-scoped `Request::Invoke` in `RAEP` before granting independent
+  principals access to `north.shell.*`.
+- **Upstream `North` manifest validation limitation (C8-R19):**
+  `north-daemon/src/service/operations.rs:176-184` requires contributed
+  operations to appear in `[provides]`, while
+  `north-extension-host/src/registry_lifecycle.rs:135-146` requires every
+  `[provides]` entry to publish an in-process service. Consequently
+  `north-shell` currently publishes empty `ShellQueryContract` /
+  `ShellJobsContract` markers until `North` separates operation declarations
+  from in-process service contracts.
 - On `Extension::shutdown()`, all active jobs (foreground and detached) are
   cancelled, their process groups terminated, and all helper tasks drained.

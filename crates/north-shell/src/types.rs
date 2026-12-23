@@ -71,6 +71,9 @@ pub enum ShellError {
     /// Wait timed out while the job is still running.
     #[error("timed out waiting for shell job")]
     TimedOut,
+    /// Caller cancelled an in-flight wait without cancelling the job.
+    #[error("shell job wait cancelled")]
+    Cancelled,
     /// Internal synchronization failure.
     #[error("shell job registry unavailable")]
     Internal,
@@ -230,7 +233,54 @@ pub enum JobAction {
     },
 }
 
-/// Response returned by `north.shell.jobs` and `manage_jobs`.
+/// Read-only query payload for `north.shell.query` `0.1.0`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum JobQuery {
+    /// Returns full status and output for one job.
+    Status {
+        /// Target job ID.
+        job_id: JobId,
+    },
+    /// Returns bounded redacted stdout/stderr captured for one job.
+    Output {
+        /// Target job ID.
+        job_id: JobId,
+    },
+    /// Lists lightweight metadata for active and retained jobs up to `limit`.
+    List {
+        /// Optional upper bound on returned entries.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<usize>,
+    },
+}
+
+/// Mutating/waiting control payload for `north.shell.jobs` `0.1.0`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum JobControl {
+    /// Waits up to `timeout_ms` for one job to reach terminal state.
+    Wait {
+        /// Target job ID.
+        job_id: JobId,
+        /// Optional bounded wait duration in milliseconds.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeout_ms: Option<u64>,
+    },
+    /// Detaches an attached foreground job so its originating tool call returns
+    /// immediately while the process keeps running under `north-shell`.
+    Detach {
+        /// Target job ID.
+        job_id: JobId,
+    },
+    /// Signals idempotent termination of one job's process group.
+    Cancel {
+        /// Target job ID.
+        job_id: JobId,
+    },
+}
+
+/// Response returned by `north.shell.jobs`, `north.shell.query`, and `manage_jobs`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum JobResponse {
