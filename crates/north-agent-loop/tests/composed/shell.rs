@@ -2,8 +2,8 @@
 
 use super::shell_client::{
     JobResponseWire, ShellInput, call_shell_op, decode_response, exchange, install_shell_daemon,
-    wait_for_shell_note, wait_for_startup_turn,
 };
+use super::shell_wait::{wait_for_shell_note, wait_for_startup_turn};
 use super::{daemon, loop_client, loop_setup, support};
 use north_extension_api::ExtensionId;
 use north_extension_host::{InstanceRoot, artifact, lockfile};
