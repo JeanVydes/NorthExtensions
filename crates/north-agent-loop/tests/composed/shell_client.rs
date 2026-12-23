@@ -67,8 +67,9 @@ pub(super) async fn wait_for_shell_note(
             .iter()
             .position(|e| e.provenance == shell_ext && e.message.text().contains(needle))
         {
-            let ordinal = entries[..=pos]
+            let ordinal = entries
                 .iter()
+                .take(pos.saturating_add(1))
                 .filter(|e| e.provenance == shell_ext)
                 .count();
             let settled = std::fs::read_to_string(&settled_marker)
