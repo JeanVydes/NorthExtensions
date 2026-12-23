@@ -64,8 +64,12 @@ pub(super) fn validate_and_assemble(
     };
 
     let mut last_policy_idx: Option<usize> = None;
+    let mut preserved_policies = 0_usize;
     for item in &transition.replacement {
         validate_replacement_item(state, split, item, &mut last_policy_idx).map_err(invalid)?;
+        if matches!(item.message.role, Role::System | Role::Developer) {
+            preserved_policies = preserved_policies.saturating_add(1);
+        }
         if !used_ids.insert(item.id) {
             return Err(invalid("duplicate ItemId in replacement"));
         }
@@ -78,6 +82,8 @@ pub(super) fn validate_and_assemble(
         out.item_ids.push(item.id);
         out.provenances.push(item.provenance.clone());
     }
+
+    require_all_policies(prefix, preserved_policies).map_err(invalid)?;
 
     for index in split..state.messages.len() {
         let Some(id) = state.item_ids.get(index).copied() else {
@@ -119,6 +125,21 @@ pub(super) fn validate_and_assemble(
     }
 
     Ok(out)
+}
+
+/// Every privileged instruction in the covered prefix must survive, each
+/// matched once and in original order (enforced per item), so a manager can
+/// never silently drop System/Developer policy (C9-A01).
+fn require_all_policies(prefix: &[Message], preserved: usize) -> Result<(), &'static str> {
+    let expected = prefix
+        .iter()
+        .filter(|message| matches!(message.role, Role::System | Role::Developer))
+        .count();
+    if preserved == expected {
+        Ok(())
+    } else {
+        Err("replacement omits privileged instructions")
+    }
 }
 
 fn validate_prefix_closed(prefix: &[Message]) -> Result<(), &'static str> {
@@ -177,8 +198,8 @@ fn validate_replacement_item(
         *last_policy_idx = Some(idx);
         return Ok(());
     }
-    if matches!(item.provenance, MessageProvenance::User) {
-        return Err("synthetic replacement cannot spoof user provenance");
+    if !matches!(item.provenance, MessageProvenance::Extension(_)) {
+        return Err("synthetic replacement must carry extension provenance");
     }
     if item.message.parts.iter().any(|part| {
         matches!(
@@ -206,41 +227,4 @@ pub(super) fn count_continuity_tokens(messages: &[Message]) -> usize {
         });
     }
     total
-}
-
-/// Enforces hard model context and host continuity bounds even when no
-/// [`crate::context_manager::ContextManager`] is installed.
-pub(super) fn enforce_hard_bounds_without_manager(
-    request: &crate::context_manager::ContextPrepareRequest,
-) -> Result<(), LoopError> {
-    if request.continuity_token_count > request.max_continuity_tokens {
-        return Err(LoopError::HistoryLimit);
-    }
-    let caps = &request.binding.capabilities;
-    let Some(window) = caps.max_context() else {
-        return Ok(());
-    };
-    let reserved_output = request.output_reserve.unwrap_or(0);
-    let output_includes_reasoning = caps
-        .features()
-        .contains(&norte_core::Feature::OutputIncludesReasoning);
-    let reserved_reasoning = if output_includes_reasoning {
-        0
-    } else {
-        request.reasoning_reserve.unwrap_or(0)
-    };
-    let mut effective = window
-        .saturating_sub(reserved_output)
-        .saturating_sub(reserved_reasoning);
-    if let Some(max_input) = caps.max_input() {
-        effective = effective.min(max_input);
-    }
-    if let Some(observed) = request.last_usage.as_ref().and_then(|u| {
-        u.input_tokens
-            .map(|i| i.saturating_add(u.output_tokens.unwrap_or(0)))
-    }) && observed > effective
-    {
-        return Err(LoopError::HistoryLimit);
-    }
-    Ok(())
 }

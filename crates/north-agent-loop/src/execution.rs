@@ -3,6 +3,7 @@
 
 mod compaction;
 mod compaction_validate;
+mod hard_bounds;
 mod history;
 mod inference;
 mod recovery;

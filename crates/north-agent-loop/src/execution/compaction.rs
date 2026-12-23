@@ -4,9 +4,8 @@
 //! this execution owns the `ConversationWriter`. No lock or writer is passed
 //! to the [`ContextManager`].
 
-use super::compaction_validate::{
-    count_continuity_tokens, enforce_hard_bounds_without_manager, validate_and_assemble,
-};
+use super::compaction_validate::{count_continuity_tokens, validate_and_assemble};
+use super::hard_bounds::enforce_hard_bounds_without_manager;
 use super::{RunState, recovery};
 use crate::LoopError;
 use crate::context_manager::{ContextManagerError, ContextPrepareRequest, ContextTransition};

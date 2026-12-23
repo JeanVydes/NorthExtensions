@@ -42,10 +42,11 @@ pub(super) async fn drive_loop(
     loop {
         context.check()?;
         commit_pending_steers(service, storage, state, wait, context).await?;
-        compaction::maybe_compact(service, storage, resolved, state, seen, wait, context).await?;
+        // Never start billable compaction when no main inference may follow.
         if state.inferences >= limits.max_inferences.get() {
             return Ok(RunTermination::InferenceLimit);
         }
+        compaction::maybe_compact(service, storage, resolved, state, seen, wait, context).await?;
         let mut partial = None;
         let conversation_id = state.snapshot.conversation_id;
         let inference = inference::infer_step(
