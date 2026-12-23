@@ -17,10 +17,42 @@ struct List {
     limit: usize,
 }
 
+#[derive(Serialize)]
+struct CancelMissing {
+    action: &'static str,
+    job_id: uuid::Uuid,
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum ShellResult {
     List { jobs: Vec<serde::de::IgnoredAny> },
+}
+
+async fn cancel_retained(
+    client: &mut Client<NetworkCarrier>,
+    binding: &Attachment,
+    invocation: InvocationId,
+    job_id: uuid::Uuid,
+) -> R<raep_types::ErrorCode> {
+    let wire = Invocation {
+        attachment: &binding.attachment,
+        id: invocation,
+        contract: OperationContractId {
+            name: ExtensionName::new("north.shell.jobs")?,
+            version: ContractVersion::new("0.1.0")?,
+        },
+        resource: ResourceRef::Session(binding.session.clone()),
+        input: CancelMissing {
+            action: "cancel",
+            job_id,
+        },
+    };
+    let request: InvokeRequest = serde_json::from_slice(&serde_json::to_vec(&wire)?)?;
+    match exchange(client, Request::Invoke(request)).await? {
+        Response::Rejected(error) => Ok(error.code),
+        other => Err(format!("expected retained shell rejection, got: {other:?}").into()),
+    }
 }
 
 async fn list(
@@ -52,14 +84,23 @@ async fn list(
 }
 
 pub(super) async fn exercise(address: SocketAddr) -> R {
-    let invocation = InvocationId::generate();
+    let query_id = InvocationId::generate();
+    let job_op_id = InvocationId::generate();
+    let missing_job = uuid::Uuid::now_v7();
     let mut first = connect(address).await?;
     let binding = attach(&mut first).await?;
-    assert_eq!(list(&mut first, &binding, invocation.clone()).await?, 0);
+    assert_eq!(list(&mut first, &binding, query_id.clone()).await?, 0);
+    let first_code = cancel_retained(&mut first, &binding, job_op_id.clone(), missing_job).await?;
+    assert_eq!(
+        first_code,
+        raep_types::ErrorCode::Standard(raep_types::StandardErrorCode::NotFound)
+    );
     first.shutdown().await?;
     let mut second = connect(address).await?;
     let other = super::loop_client::reattach(&mut second, &binding.session).await?;
-    assert_eq!(list(&mut second, &other, invocation).await?, 0);
+    assert_eq!(list(&mut second, &other, query_id).await?, 0);
+    let replay_code = cancel_retained(&mut second, &other, job_op_id, missing_job).await?;
+    assert_eq!(replay_code, first_code);
     second.shutdown().await?;
     Ok(())
 }

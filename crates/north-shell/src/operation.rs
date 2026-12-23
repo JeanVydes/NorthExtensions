@@ -4,7 +4,7 @@
 //!   `register_read_only`) for `status`, `output`, and `list` without consuming
 //!   supervisor admissions.
 //! - `north.shell.jobs` `0.1.0` (`SideEffect::Mutating`, registered via
-//!   `register_supervised`) for `wait`, `detach`, and `cancel`.
+//!   `register_retained`, 64 KiB / 60s) for `wait`, `detach`, and `cancel`.
 
 #[path = "operation_map.rs"]
 mod map;
