@@ -169,4 +169,9 @@ impl AgentLoop for ScopedAgentLoop {
         self.authorize()?;
         self.service.run(request, cancellation).await
     }
+
+    fn dropped_notifications(&self) -> Result<crate::NotificationDropStats, LoopError> {
+        self.authorize()?;
+        self.service.dropped_notifications()
+    }
 }

@@ -192,7 +192,7 @@ async fn operation_source_enforces_exact_scope_and_resource() -> R {
     let mut harness = init_shell(None).await?;
     let id = OperationContractId {
         name: ExtensionName::new("north.shell.jobs")?,
-        version: ContractVersion::new("0.2.0")?,
+        version: ContractVersion::new("0.1.0")?,
     };
     let other_id = OperationContractId {
         name: ExtensionName::new("north.other")?,
@@ -200,32 +200,53 @@ async fn operation_source_enforces_exact_scope_and_resource() -> R {
     };
     let session = ResourceRef::Session("sess-1".parse()?);
 
-    assert!(harness.operation.authorize(&ScopeCheck {
+    let allowed = |check: ScopeCheck| harness.operations.iter().any(|src| src.authorize(&check));
+    assert_eq!(harness.operations.len(), 2);
+    assert!(allowed(ScopeCheck {
         scope: Scope::Standard(StandardScope::Discover),
         resource: ResourceRef::Server,
         operation: Some(id.clone()),
     }));
-    assert!(harness.operation.authorize(&ScopeCheck {
+    assert!(!allowed(ScopeCheck {
         scope: Scope::Extension(id.name.clone()),
         resource: ResourceRef::Server,
         operation: Some(id.clone()),
     }));
-    assert!(!harness.operation.authorize(&ScopeCheck {
-        scope: Scope::Extension(other_id.name.clone()),
-        resource: ResourceRef::Server,
-        operation: Some(id.clone()),
-    }));
-    assert!(!harness.operation.authorize(&ScopeCheck {
-        scope: Scope::Extension(id.name.clone()),
-        resource: ResourceRef::Server,
-        operation: Some(id.clone()),
-    }));
-    assert!(harness.operation.authorize(&ScopeCheck {
+    assert!(allowed(ScopeCheck {
         scope: Scope::Extension(id.name.clone()),
         resource: session.clone(),
-        operation: Some(id),
+        operation: Some(id.clone()),
     }));
-    assert!(!harness.operation.authorize(&ScopeCheck {
+    assert!(!allowed(ScopeCheck {
+        scope: Scope::Extension(other_id.name.clone()),
+        resource: session.clone(),
+        operation: Some(id.clone()),
+    }));
+    assert!(!allowed(ScopeCheck {
+        scope: Scope::Extension(id.name.clone()),
+        resource: ResourceRef::Server,
+        operation: Some(id.clone()),
+    }));
+    let query_id = OperationContractId {
+        name: ExtensionName::new("north.shell.query")?,
+        version: ContractVersion::new("0.1.0")?,
+    };
+    assert!(allowed(ScopeCheck {
+        scope: Scope::Standard(StandardScope::Discover),
+        resource: ResourceRef::Server,
+        operation: Some(query_id.clone()),
+    }));
+    assert!(allowed(ScopeCheck {
+        scope: Scope::Extension(query_id.name.clone()),
+        resource: session.clone(),
+        operation: Some(query_id.clone()),
+    }));
+    assert!(!allowed(ScopeCheck {
+        scope: Scope::Extension(id.name.clone()),
+        resource: session.clone(),
+        operation: Some(query_id),
+    }));
+    assert!(!allowed(ScopeCheck {
         scope: Scope::Extension(other_id.name),
         resource: session,
         operation: Some(OperationContractId {

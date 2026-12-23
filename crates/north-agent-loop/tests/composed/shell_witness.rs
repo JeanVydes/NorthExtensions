@@ -32,8 +32,8 @@ async fn list(
         attachment: &binding.attachment,
         id: invocation,
         contract: OperationContractId {
-            name: ExtensionName::new("north.shell.jobs")?,
-            version: ContractVersion::new("0.2.0")?,
+            name: ExtensionName::new("north.shell.query")?,
+            version: ContractVersion::new("0.1.0")?,
         },
         resource: ResourceRef::Session(binding.session.clone()),
         input: List {

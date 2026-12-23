@@ -6,9 +6,9 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 NEUTRAL = {"norte-core", "norte-types", "norte-macros", "norte-tools"}
-NORTE_REV = "175ba2829e80d9e5587c13a2b928813b0dbafe13"
-NORTH_REV = "814195e54e607b495aef24e3e96eefe1ab56d2cf"
-RAEP_REV = "df5f280cb6110bddd03c35919c92c8a531fac6ae"
+NORTE_REV = "20b032abee7b0e3379cb7bf15791fa6028b439b4"
+NORTH_REV = "eee0da7f12ad3aa9c45fded9088c2ebe497e6bbb"
+RAEP_REV = "a7222fecc44e057b3ec0d9f87e596013597cedd4"
 
 
 def metadata(directory, mode=()):

@@ -43,6 +43,12 @@ pub(super) fn spawn(artifact: &Path, config: &Path) -> R<Daemon> {
 }
 
 impl Daemon {
+    #[allow(dead_code, reason = "used by composed_shell_host diagnostics")]
+    pub(super) fn drain_stderr(&self) -> String {
+        let lines: Vec<String> = self.lines.try_iter().collect();
+        lines.join("\n")
+    }
+
     pub(super) fn wait_ready(&mut self) -> R {
         self.ready_address().map(|_| ())
     }

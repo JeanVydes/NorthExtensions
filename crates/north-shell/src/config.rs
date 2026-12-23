@@ -1,6 +1,9 @@
 //! Strict typed configuration for `north-shell`, mapping execution and output
 //! bounds directly into [`norte_tools::ShellLimits`] with explicit ceilings.
 
+#[path = "config_pty.rs"]
+mod pty;
+
 use norte_tools::ShellLimits;
 use north_extension_api::ExtensionError;
 use serde::Deserialize;
@@ -54,6 +57,8 @@ struct RawConfig {
     output: RawOutput,
     #[serde(default)]
     jobs: RawJobs,
+    #[serde(default)]
+    pty: pty::RawPty,
 }
 
 #[derive(Default, Deserialize)]
@@ -183,6 +188,7 @@ fn build(raw: &RawConfig) -> Result<ShellConfig, ExtensionError> {
             "max_model_bytes must not exceed max_capture_bytes",
         ));
     }
+    limits.pty = pty::apply(&raw.pty, limits.max_output_bytes, bounded_usize)?;
     let max_retained_output_bytes = bounded_usize(
         raw.jobs
             .max_retained_output_bytes
