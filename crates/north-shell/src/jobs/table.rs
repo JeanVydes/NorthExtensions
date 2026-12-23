@@ -2,9 +2,9 @@
 //! single-copy `Arc<ShellOutput>`, and O(1) active correlation tracking.
 
 use crate::config::ShellConfig;
-use crate::types::JobId;
 use norte_core::{Cancellation, CorrelationId};
 use norte_tools::{ShellMode, ShellOutput, ShellSnapshotReader, TerminalControl, TerminalReader};
+use north_shell_contract::JobId;
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::Instant;

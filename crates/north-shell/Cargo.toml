@@ -10,6 +10,7 @@ description = "Supervised native shell job extension for North"
 async-trait.workspace = true
 north-extension-api.workspace = true
 north-operation-api.workspace = true
+north-shell-contract = { path = "../north-shell-contract", version = "=0.1.0" }
 north-tools = { path = "../north-tools", version = "=0.1.0" }
 norte-core.workspace = true
 norte-tools.workspace = true

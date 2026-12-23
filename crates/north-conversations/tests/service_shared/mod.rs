@@ -5,13 +5,18 @@
 )]
 
 use north_conversations::{ConversationStore, ConversationWriter, ConversationsContract};
+use north_extension_api::ServiceContract;
 use north_extension_api::{
     CompositionAccess, CompositionError, Extension, ExtensionContext, ExtensionDirectory,
     ResolveMode, ResolvedService, ScopedServiceFactory, ServiceId, ServiceOrigin,
 };
+use north_operation_api::{
+    OperationContract, OperationContributor, OperationError, OperationSource,
+};
 use std::any::{Any, TypeId};
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -19,9 +24,26 @@ pub type Check<T = ()> = Result<T, Box<dyn std::error::Error>>;
 pub type Erased = Arc<dyn Any + Send + Sync>;
 pub type Service = Arc<dyn ConversationStore<Writer = ConversationWriter>>;
 
-#[derive(Default)]
 pub struct Bridge {
     published: BTreeMap<ServiceId, Vec<Erased>>,
+}
+
+struct AcceptOperations;
+impl OperationContributor for AcceptOperations {
+    fn contribute(&self, _source: Arc<dyn OperationSource>) -> Result<(), OperationError> {
+        Ok(())
+    }
+}
+
+impl Default for Bridge {
+    fn default() -> Self {
+        let mut published: BTreeMap<ServiceId, Vec<Erased>> = BTreeMap::new();
+        let service: Arc<dyn OperationContributor> = Arc::new(AcceptOperations);
+        if let Ok(id) = ServiceId::from_str(OperationContract::ID) {
+            published.insert(id, vec![Arc::new(service)]);
+        }
+        Self { published }
+    }
 }
 
 impl CompositionAccess for Bridge {

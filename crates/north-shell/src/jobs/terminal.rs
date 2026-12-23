@@ -1,12 +1,15 @@
 //! Interactive PTY read, wait, write, key, interrupt, and resize operations
 //! over existing [`super::JobRegistry`] entries and per-correlation isolation.
 
+use super::super::bridge::{key_to_sdk, projection_to_wire, pty_size_to_sdk, view_to_sdk};
 use super::JobRegistry;
 use super::control::visible;
 use super::table::JobState;
-use crate::types::{JobId, ShellError};
 use norte_core::{Cancellation, CorrelationId};
-use norte_tools::{PtySize, ShellControlKey, ShellProjection, TerminalControlError, TerminalView};
+use norte_tools::TerminalControlError;
+use north_shell_contract::{
+    JobId, PtySize, ShellControlKey, ShellError, ShellProjection, TerminalView,
+};
 use std::time::Duration;
 
 fn map_control_error(error: &TerminalControlError) -> ShellError {
@@ -44,7 +47,11 @@ impl JobRegistry {
                 }
             }
         };
-        Ok(reader.read(cursor, max_bytes, view))
+        Ok(projection_to_wire(reader.read(
+            cursor,
+            max_bytes,
+            view_to_sdk(view),
+        )))
     }
 
     /// Waits up to `timeout` (or `cancellation`) for bytes past `cursor` or EOF.
@@ -99,7 +106,9 @@ impl JobRegistry {
         key: ShellControlKey,
     ) -> Result<(), ShellError> {
         let control = self.active_control(caller, id)?;
-        control.send_key(key).map_err(|e| map_control_error(&e))
+        control
+            .send_key(key_to_sdk(key))
+            .map_err(|e| map_control_error(&e))
     }
 
     /// Sends `Ctrl+C` without cancelling the job handle.
@@ -120,7 +129,9 @@ impl JobRegistry {
         size: PtySize,
     ) -> Result<(), ShellError> {
         let control = self.active_control(caller, id)?;
-        control.resize(size).map_err(|e| map_control_error(&e))
+        control
+            .resize(pty_size_to_sdk(size))
+            .map_err(|e| map_control_error(&e))
     }
 
     fn active_control(

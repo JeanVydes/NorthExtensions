@@ -11,3 +11,16 @@ extension_api = "0.1.0"
 
 [provides."north.conversations.store"]
 version = "0.2.0"
+
+[provides."north.conversations.create"]
+version = "0.1.0"
+
+[provides."north.conversations.list"]
+version = "0.1.0"
+
+[provides."north.conversations.read"]
+version = "0.1.0"
+
+[requires."north.operations.contribute"]
+version = "0.1.0"
+cardinality = "exactly-one"

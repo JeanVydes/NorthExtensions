@@ -347,6 +347,12 @@ ownership contract, not an implicit guarantee of this loop.
 
 ## The RAEP operation
 
+The stable wire contract (`WireCommand`, `WireResponse`, `WireEvent`, exact
+name and version) is owned by `north-agent-loop-contract`, a dependency-light
+crate with no server implementation, store, tool provider or runtime
+dependency. The extension uses those exact types so RAEP derives the schemas
+from the same contractual source. See [contracts](contracts.md).
+
 The loop contributes its own `north.agent-loop.execute` RAEP operation through
 the generic host capability `north.operations.contribute`. The host owns the
 operation registry, derives the runtime execution identity, performs behavior

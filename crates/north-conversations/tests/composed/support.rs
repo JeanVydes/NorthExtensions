@@ -240,6 +240,12 @@ fn options() -> R<SyncOptions> {
     let mut options = SyncOptions::new(RepositoryUrl::new("https://github.com/JeanVydes/North")?);
     options.north_revision = Some(GitRevision::from_str(NORTH_REV)?);
     options.profile = BuildProfile::Dev;
+    // The real daemon provides the operation contribution capability.
+    options
+        .reserved_services
+        .insert(north_extension_host::HostServiceDeclaration::new::<
+            north_operation_api::OperationContract,
+        >()?);
     Ok(options)
 }
 

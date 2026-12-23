@@ -5,11 +5,11 @@ use super::input::decode_user_message;
 use super::project::{
     project_cancel, project_outcome, project_page, project_receipt, project_remove,
 };
-use super::wire::{WireCommand, WireDelivery, WireInputPart, WireResponse, WireWake};
 use crate::{
     AgentLoop, CancelTarget, DeliveryPolicy, InputId, LoopError, LoopExecutionId,
     ObservationCursor, ObserveRequest, SubmitRequest, WakePolicy,
 };
+use north_agent_loop_contract::{WireCommand, WireDelivery, WireInputPart, WireResponse, WireWake};
 use north_agents::AgentId;
 use north_conversations::{ConversationId, ItemId, OperationId};
 use north_operation_api::{InvocationView, RuntimeError};
@@ -105,7 +105,7 @@ async fn dispatch_control(
                 InputId::from_str(&input_id).map_err(|_| RuntimeError::InvalidIdentifier)?;
             let outcome = service.remove_pending(conv, input).await.map_err(failure)?;
             Ok(WireResponse::RemovePending {
-                status: project_remove(outcome),
+                status: project_remove(outcome).to_owned(),
             })
         }
         WireCommand::Observe {
@@ -228,5 +228,25 @@ fn failure(error: LoopError) -> RuntimeError {
             message: other.to_string(),
             retryable: false,
         },
+    }
+}
+
+impl From<WireDelivery> for DeliveryPolicy {
+    fn from(value: WireDelivery) -> Self {
+        match value {
+            WireDelivery::Submit => Self::Submit,
+            WireDelivery::Steer => Self::Steer,
+            WireDelivery::Enqueue => Self::Enqueue,
+            WireDelivery::Interrupt => Self::Interrupt,
+        }
+    }
+}
+
+impl From<WireWake> for WakePolicy {
+    fn from(value: WireWake) -> Self {
+        match value {
+            WireWake::None => Self::None,
+            WireWake::WakeIfIdle => Self::WakeIfIdle,
+        }
     }
 }
