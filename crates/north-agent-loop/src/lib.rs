@@ -69,8 +69,8 @@ pub use observe::{
     ToolSettlementKind,
 };
 pub use outcome::{
-    AttemptStatus, ExecutionPhase, ExecutionUsage, InferenceAttemptRecord, RunOutcome,
-    RunTermination,
+    AttemptStatus, ExecutionPhase, ExecutionUsage, InferenceAttemptRecord, NotificationDropStats,
+    RunOutcome, RunTermination,
 };
 pub use request::{
     CancelOutcome, CancelTarget, DeliveryPolicy, ExternalInputRequest, ReconciliationState,
@@ -160,6 +160,13 @@ pub trait AgentLoop: Send + Sync {
         request: SubmitRequest,
         cancellation: CancellationToken,
     ) -> Result<RunOutcome, LoopError>;
+
+    /// Returns exact counts of dropped tool notifications separated between
+    /// producer-side and consumer-side boundaries.
+    ///
+    /// # Errors
+    /// Returns [`LoopError::Unauthorized`] if the caller is not authorized.
+    fn dropped_notifications(&self) -> Result<NotificationDropStats, LoopError>;
 }
 
 /// Consumer-scoped handle for authenticated extension-originated inputs.

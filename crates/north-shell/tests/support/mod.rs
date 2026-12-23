@@ -23,18 +23,18 @@ use std::sync::{Arc, Mutex};
 
 pub type R<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-pub struct CaptureOps(Mutex<Option<Arc<dyn OperationSource>>>);
+pub struct CaptureOps(Mutex<Vec<Arc<dyn OperationSource>>>);
 
 impl CaptureOps {
-    pub fn source(&self) -> Option<Arc<dyn OperationSource>> {
-        self.0.lock().ok().and_then(|g| g.clone())
+    pub fn sources(&self) -> Vec<Arc<dyn OperationSource>> {
+        self.0.lock().map(|g| g.clone()).unwrap_or_default()
     }
 }
 
 impl OperationContributor for CaptureOps {
     fn contribute(&self, source: Arc<dyn OperationSource>) -> Result<(), OperationError> {
         if let Ok(mut slot) = self.0.lock() {
-            *slot = Some(source);
+            slot.push(source);
         }
         Ok(())
     }
@@ -102,12 +102,12 @@ pub struct Harness {
     pub ext: Box<dyn Extension>,
     pub provider: Arc<dyn ToolProvider>,
     pub notifications: Arc<dyn ToolNotificationSource>,
-    pub operation: Arc<dyn OperationSource>,
+    pub operations: Vec<Arc<dyn OperationSource>>,
     _dir: tempfile::TempDir,
 }
 
 pub fn empty_ops() -> Arc<CaptureOps> {
-    Arc::new(CaptureOps(Mutex::new(None)))
+    Arc::new(CaptureOps(Mutex::new(Vec::new())))
 }
 
 pub async fn init_shell(config: Option<&str>) -> R<Harness> {
@@ -133,12 +133,12 @@ pub async fn init_shell(config: Option<&str>) -> R<Harness> {
         .get(&ServiceId::from_str(ToolNotificationContract::ID)?)
         .and_then(|v| v.downcast_ref::<Arc<dyn ToolNotificationSource>>().cloned())
         .ok_or("missing ToolNotificationSource")?;
-    let operation = ops.source().ok_or("missing OperationSource")?;
+    let operations = ops.sources();
     Ok(Harness {
         ext,
         provider,
         notifications,
-        operation,
+        operations,
         _dir: dir,
     })
 }

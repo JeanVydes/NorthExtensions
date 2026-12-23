@@ -134,6 +134,7 @@ pub(crate) enum SteerBoundary {
 pub(super) struct ActiveSlot {
     pub(super) id: LoopExecutionId,
     pub(super) initial_input: InputId,
+    pub(super) agent: Option<AgentId>,
     pub(super) cancel: CancellationToken,
     pub(super) finishing: bool,
 }

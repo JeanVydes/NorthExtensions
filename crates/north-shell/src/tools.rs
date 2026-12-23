@@ -3,7 +3,7 @@
 //! cancel, list) under the `shell` group.
 
 use crate::jobs::JobRegistry;
-use crate::types::JobAction;
+use crate::types_terminal::JobAction;
 use norte_core::{
     AnyFunction, FnExecutor, Result as SdkResult, ToolContext, ToolDeclaration, ToolOutput,
 };
@@ -53,7 +53,7 @@ impl FnExecutor<JobAction, ToolOutput> for ManageJobsExec {
     ) -> SdkResult<ToolOutput> {
         let response = self
             .registry
-            .handle_action(context.correlation, action)
+            .handle_action(context.correlation, &context.cancellation(), action)
             .await
             .map_err(|err| norte_core::Error::InvalidInput(err.to_string()))?;
         #[expect(
@@ -89,7 +89,7 @@ impl ShellProvider {
         );
         let manage = ToolDeclaration::<JobAction>::new(
             "manage_jobs",
-            "Inspect, read output, wait for, hot-detach, cancel, or list supervised shell jobs.",
+            "Inspect, read terminal output, wait for output or exit, write/send keys/interrupt/resize PTY jobs, hot-detach, cancel, or list supervised shell jobs.",
             Arc::new(ManageJobsExec { registry }),
         );
         Ok(Self {

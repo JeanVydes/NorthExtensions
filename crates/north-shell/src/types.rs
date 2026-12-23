@@ -7,7 +7,7 @@
     reason = "Schemars generates the wire schema for typed boundary DTOs"
 )]
 
-use norte_tools::ShellCode;
+use norte_tools::{ShellCode, ShellMode};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -65,12 +65,33 @@ pub enum ShellError {
     /// Background/detached execution is disabled by extension configuration.
     #[error("background shell jobs are disabled")]
     BackgroundDisabled,
+    /// Interactive PTY execution is disabled by extension configuration.
+    #[error("interactive PTY mode is disabled")]
+    PtyDisabled,
+    /// Interactive terminal operation targeted a pipe-mode job.
+    #[error("interactive terminal control is unavailable for pipe-mode jobs")]
+    NotPty,
+    /// Write payload exceeded `pty.max_write_bytes`.
+    #[error("write payload exceeds configured maximum ({limit} bytes)")]
+    WriteTooLarge {
+        /// Configured single-write ceiling.
+        limit: usize,
+    },
+    /// Pending PTY write queue is full.
+    #[error("pending PTY write queue is full")]
+    Backpressure,
+    /// PTY input channel has already closed or finished.
+    #[error("PTY input channel is closed")]
+    Closed,
     /// Extension is shutting down and rejects new processes.
     #[error("shell extension is shutting down")]
     ShuttingDown,
     /// Wait timed out while the job is still running.
     #[error("timed out waiting for shell job")]
     TimedOut,
+    /// Caller cancelled an in-flight wait without cancelling the job.
+    #[error("shell job wait cancelled")]
+    Cancelled,
     /// Internal synchronization failure.
     #[error("shell job registry unavailable")]
     Internal,
@@ -95,6 +116,9 @@ pub struct JobSummary {
     pub job_id: JobId,
     /// Current lifecycle phase.
     pub phase: JobPhase,
+    /// Process I/O backend (`pipes` or `pty`).
+    #[serde(default)]
+    pub mode: ShellMode,
     /// Operating-system PID while available.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pid: Option<u32>,
@@ -122,6 +146,9 @@ pub struct JobView {
     pub job_id: JobId,
     /// Current lifecycle phase.
     pub phase: JobPhase,
+    /// Process I/O backend (`pipes` or `pty`).
+    #[serde(default)]
+    pub mode: ShellMode,
     /// Operating-system PID while available.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pid: Option<u32>,
@@ -186,63 +213,5 @@ pub enum CancelOutcome {
     AlreadyFinished {
         /// Job identifier.
         job_id: JobId,
-    },
-}
-
-/// Control request accepted by both `manage_jobs` and RAEP `north.shell.jobs`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
-pub enum JobAction {
-    /// Returns full status and output for one job.
-    Status {
-        /// Target job ID.
-        job_id: JobId,
-    },
-    /// Returns bounded redacted stdout/stderr captured for one job.
-    Output {
-        /// Target job ID.
-        job_id: JobId,
-    },
-    /// Waits up to `timeout_ms` for one job to reach terminal state.
-    Wait {
-        /// Target job ID.
-        job_id: JobId,
-        /// Optional bounded wait duration in milliseconds.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        timeout_ms: Option<u64>,
-    },
-    /// Detaches an attached foreground job so its originating tool call returns
-    /// immediately while the process keeps running under `north-shell`.
-    Detach {
-        /// Target job ID.
-        job_id: JobId,
-    },
-    /// Signals idempotent termination of one job's process group.
-    Cancel {
-        /// Target job ID.
-        job_id: JobId,
-    },
-    /// Lists lightweight metadata for active and retained jobs up to `limit`.
-    List {
-        /// Optional upper bound on returned entries.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        limit: Option<usize>,
-    },
-}
-
-/// Response returned by `north.shell.jobs` and `manage_jobs`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum JobResponse {
-    /// Single job view (status, output, or wait completion).
-    Job(JobView),
-    /// Outcome of a detach request.
-    Detach(DetachOutcome),
-    /// Outcome of a cancel request.
-    Cancel(CancelOutcome),
-    /// Bounded metadata list of active and retained jobs.
-    List {
-        /// Active and retained job summaries in newest-first order.
-        jobs: Vec<JobSummary>,
     },
 }

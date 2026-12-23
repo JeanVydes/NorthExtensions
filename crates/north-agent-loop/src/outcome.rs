@@ -5,6 +5,17 @@ use norte_core::Usage;
 use north_conversations::{ContentRevision, ConversationId, MessageRef};
 use north_inference_api::ExecutionId;
 
+/// Counts of dropped correlated tool notifications separated by boundary.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NotificationDropStats {
+    /// Notifications dropped by the Agent Loop consumer after permanent
+    /// rejection, unknown/evicted correlation, or exhausted retries.
+    pub consumer: u64,
+    /// Notifications dropped by registered `ToolNotificationSource` providers
+    /// before reaching the Agent Loop.
+    pub provider: u64,
+}
+
 /// Explicit lifecycle phase of one admitted Agent Loop execution.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]

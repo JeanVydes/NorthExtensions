@@ -8,6 +8,7 @@
 
 use norte_core::{CorrelationId, Message};
 use north_extension_api::ServiceContract;
+use std::sync::Arc;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
@@ -29,11 +30,44 @@ pub struct ToolNotification {
     pub message: Message,
 }
 
+/// Per-subscriber acknowledgment handle tying notification channel transit to
+/// correlation lifetime. Dropping the handle releases any unacknowledged
+/// in-transit pins for that subscriber.
+pub trait NotificationAck: Send + Sync {
+    /// Confirms that the consumer has popped and resolved `id` for
+    /// `correlation`, allowing the provider to release its in-transit pin.
+    fn acknowledge(&self, id: Uuid, correlation: CorrelationId);
+}
+
 /// Source of asynchronous notifications published by a tool provider.
 pub trait ToolNotificationSource: Send + Sync {
     /// Registers a bounded receiver for future notifications emitted by this
     /// provider. A slow or dropped receiver must never block worker execution.
     fn subscribe(&self) -> mpsc::Receiver<ToolNotification>;
+
+    /// Registers a bounded receiver paired with a per-subscriber
+    /// [`NotificationAck`] handle so correlations stay pinned while accepted
+    /// notifications remain in transit inside the channel buffer.
+    fn subscribe_tracked(
+        &self,
+    ) -> (
+        mpsc::Receiver<ToolNotification>,
+        Option<Arc<dyn NotificationAck>>,
+    ) {
+        (self.subscribe(), None)
+    }
+
+    /// Returns whether `correlation` still has active, retained, queued, or
+    /// unacknowledged in-transit work that may deliver notifications later.
+    fn is_correlation_active(&self, _correlation: CorrelationId) -> bool {
+        false
+    }
+
+    /// Returns the number of notifications dropped after backpressure or
+    /// retention eviction prevented delivery to a subscriber.
+    fn dropped_count(&self) -> u64 {
+        0
+    }
 }
 
 /// Service contract published by tool providers emitting asynchronous updates.
