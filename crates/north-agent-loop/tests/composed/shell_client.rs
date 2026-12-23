@@ -20,6 +20,21 @@ use std::str::FromStr;
 use std::time::Duration;
 use support::{R, write};
 
+pub(super) async fn wait_for_startup_turn(instance: &InstanceRoot, conversation: &str) -> R {
+    let conv_dir = instance.extension_dir(&ExtensionId::new("north.conversations")?);
+    for _ in 0..80 {
+        let entries = read_entries(&conv_dir, conversation)?;
+        if entries
+            .iter()
+            .any(|e| e.provenance == north_conversations::MessageProvenance::Model)
+        {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    Err("startup consumer turn did not settle".into())
+}
+
 pub(super) async fn wait_for_shell_note(
     instance: &InstanceRoot,
     conversation: &str,
@@ -30,9 +45,13 @@ pub(super) async fn wait_for_shell_note(
         north_conversations::MessageProvenance::Extension(ExtensionId::new("north.shell")?);
     for _ in 0..80 {
         let entries = read_entries(&conv_dir, conversation)?;
-        if entries
+        if let Some(pos) = entries
             .iter()
-            .any(|e| e.provenance == shell_ext && e.message.text().contains(needle))
+            .position(|e| e.provenance == shell_ext && e.message.text().contains(needle))
+            && entries
+                .iter()
+                .skip(pos.saturating_add(1))
+                .any(|e| e.provenance == north_conversations::MessageProvenance::Model)
         {
             return Ok(true);
         }

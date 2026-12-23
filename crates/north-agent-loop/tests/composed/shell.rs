@@ -2,7 +2,7 @@
 
 use super::shell_client::{
     JobResponseWire, ShellInput, call_shell_op, decode_response, exchange, install_shell_daemon,
-    wait_for_shell_note,
+    wait_for_shell_note, wait_for_startup_turn,
 };
 use super::{daemon, loop_client, loop_setup, support};
 use north_extension_api::ExtensionId;
@@ -32,6 +32,7 @@ pub(super) async fn run_witnesses(
     let address = process.ready_address()?;
     let consumer = instance.extension_dir(&ExtensionId::new("example.loop-consumer")?);
     let conversation = std::fs::read_to_string(consumer.join("conversation.txt"))?;
+    wait_for_startup_turn(instance, &conversation).await?;
 
     let res = async {
         let mut client = loop_client::connect(address).await?;
