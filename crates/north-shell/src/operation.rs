@@ -1,4 +1,4 @@
-//! Generic RAEP operation (`north.shell.jobs` `0.1.0`) for inspecting,
+//! Generic RAEP operation (`north.shell.jobs` `0.2.0`) for inspecting,
 //! waiting on, hot-detaching, cancelling, and listing shell jobs owned by the
 //! single-principal daemon host.
 
@@ -18,7 +18,7 @@ use tokio_util::sync::CancellationToken;
 fn operation_id() -> Result<OperationContractId, OperationError> {
     Ok(OperationContractId {
         name: ExtensionName::new("north.shell.jobs").map_err(|_| OperationError::Unavailable)?,
-        version: ContractVersion::new("0.1.0").map_err(|_| OperationError::Unavailable)?,
+        version: ContractVersion::new("0.2.0").map_err(|_| OperationError::Unavailable)?,
     })
 }
 
@@ -57,16 +57,13 @@ impl OperationSource for ShellOperationSource {
 
     fn authorize(&self, check: &ScopeCheck) -> bool {
         check.operation.as_ref() == Some(&self.id)
-            && matches!(
-                (&check.scope, &check.resource),
-                (
-                    Scope::Standard(StandardScope::Discover) | Scope::Extension(_),
-                    ResourceRef::Server
-                )
-            )
             && match &check.scope {
-                Scope::Extension(name) => name == &self.id.name,
-                Scope::Standard(StandardScope::Discover) => true,
+                Scope::Extension(name) => {
+                    name == &self.id.name && matches!(check.resource, ResourceRef::Session(_))
+                }
+                Scope::Standard(StandardScope::Discover) => {
+                    matches!(check.resource, ResourceRef::Server)
+                }
                 Scope::Standard(_) => false,
             }
     }
@@ -98,7 +95,7 @@ impl OperationSpec for ShellOperation {
                 .into_root_schema_for::<JobResponse>()
                 .into(),
             scope: Scope::Extension(self.id.name.clone()),
-            resources: vec![ResourceKind::Server],
+            resources: vec![ResourceKind::Session],
             requires: CapabilitySet::new(),
             side_effect: SideEffect::Mutating,
             mode: InvocationMode::Immediate,
@@ -115,7 +112,7 @@ impl SupervisedWork for ShellOperation {
         input: JobAction,
     ) -> RuntimeFuture<'_, InvocationOutcome<JobResponse>> {
         Box::pin(async move {
-            if !matches!(invocation.resource(), ResourceRef::Server) {
+            if !matches!(invocation.resource(), ResourceRef::Session(_)) {
                 return Err(RuntimeError::NotFound);
             }
             let response = tokio::select! {

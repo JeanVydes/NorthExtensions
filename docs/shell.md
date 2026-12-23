@@ -27,7 +27,7 @@ Provides:
 
 Requires:
 - `north.operations.contribute` `0.1.0` (host-provided) to expose the remote
-  RAEP operation `north.shell.jobs` `0.1.0` (`status`, `output`, `wait`,
+  RAEP operation `north.shell.jobs` `0.2.0` (`status`, `output`, `wait`,
   `detach`, `cancel`, `list`) on `ResourceRef::Server` for the single-principal
   daemon host.
 

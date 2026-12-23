@@ -192,7 +192,7 @@ async fn operation_source_enforces_exact_scope_and_resource() -> R {
     let mut harness = init_shell(None).await?;
     let id = OperationContractId {
         name: ExtensionName::new("north.shell.jobs")?,
-        version: ContractVersion::new("0.1.0")?,
+        version: ContractVersion::new("0.2.0")?,
     };
     let other_id = OperationContractId {
         name: ExtensionName::new("north.other")?,
@@ -216,6 +216,11 @@ async fn operation_source_enforces_exact_scope_and_resource() -> R {
         operation: Some(id.clone()),
     }));
     assert!(!harness.operation.authorize(&ScopeCheck {
+        scope: Scope::Extension(id.name.clone()),
+        resource: ResourceRef::Server,
+        operation: Some(id.clone()),
+    }));
+    assert!(harness.operation.authorize(&ScopeCheck {
         scope: Scope::Extension(id.name.clone()),
         resource: session.clone(),
         operation: Some(id),

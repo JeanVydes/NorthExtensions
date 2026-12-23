@@ -33,9 +33,9 @@ async fn list(
         id: invocation,
         contract: OperationContractId {
             name: ExtensionName::new("north.shell.jobs")?,
-            version: ContractVersion::new("0.1.0")?,
+            version: ContractVersion::new("0.2.0")?,
         },
-        resource: ResourceRef::Server,
+        resource: ResourceRef::Session(binding.session.clone()),
         input: List {
             action: "list",
             limit: 1,
@@ -58,7 +58,7 @@ pub(super) async fn exercise(address: SocketAddr) -> R {
     assert_eq!(list(&mut first, &binding, invocation.clone()).await?, 0);
     first.shutdown().await?;
     let mut second = connect(address).await?;
-    let other = attach(&mut second).await?;
+    let other = super::loop_client::reattach(&mut second, &binding.session).await?;
     assert_eq!(list(&mut second, &other, invocation).await?, 0);
     second.shutdown().await?;
     Ok(())
