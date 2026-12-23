@@ -33,12 +33,16 @@ pub(crate) struct FileStamp {
 
 /// Computes a SHA-256 digest over the exact on-disk segment bytes using a
 /// bounded read buffer (no JSONL parsing or full-file buffering).
-pub(crate) fn file_digest(path: &Path) -> std::io::Result<[u8; 32]> {
-    let mut file = std::fs::File::open(path)?;
+///
+/// Rejects symlinks and non-regular files (such as FIFOs) before opening.
+pub(crate) fn file_digest(path: &Path) -> Result<[u8; 32], crate::StoreError> {
+    let mut file = crate::storage::jsonl::filesystem::open_read(path)?;
     let mut hasher = Sha256::new();
     let mut buf = vec![0_u8; DIGEST_BUF_BYTES].into_boxed_slice();
     loop {
-        let n = file.read(&mut buf)?;
+        let n = file.read(&mut buf).map_err(|error| {
+            crate::storage::jsonl::filesystem::backend(crate::StorageOperation::Read, error)
+        })?;
         if n == 0 {
             break;
         }

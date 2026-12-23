@@ -114,7 +114,7 @@ pub(crate) fn load_chain(
             ));
         }
         let path = layout.segment_file(conversation, current);
-        let meta = match std::fs::metadata(&path) {
+        let meta = match std::fs::symlink_metadata(&path) {
             Ok(meta) => meta,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                 let reason = if previous.is_none() {
@@ -132,8 +132,14 @@ pub(crate) fn load_chain(
                 ));
             }
         };
-        let content_digest = crate::storage::jsonl::cache::file_digest(&path)
-            .map_err(|_| corrupt(conversation, Some(current), CorruptionReason::InvalidPath))?;
+        if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+            return Err(corrupt(
+                conversation,
+                Some(current),
+                CorruptionReason::InvalidPath,
+            ));
+        }
+        let content_digest = crate::storage::jsonl::cache::file_digest(&path)?;
         let stamp = FileStamp {
             len: meta.len(),
             modified: meta.modified().ok(),
