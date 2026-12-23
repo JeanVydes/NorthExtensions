@@ -1,6 +1,6 @@
 //! Public [`AgentLoop`] trait implementation on [`super::LoopService`].
 
-use super::{Inner, LoopService};
+use super::{Inner, LoopService, OperationAuthority};
 use crate::coordinator::AdmittedReceipt;
 use crate::identity::{InputId, LoopExecutionId};
 use crate::observe::{ObservationPage, ObserveRequest};
@@ -17,7 +17,7 @@ use tokio_util::sync::CancellationToken;
 #[async_trait::async_trait]
 impl AgentLoop for LoopService {
     async fn submit(&self, request: SubmitRequest) -> Result<SubmitReceipt, LoopError> {
-        Ok(self.admit_user(request, false).await?.receipt)
+        Ok(self.admit_user(request, false, None).await?.receipt)
     }
 
     async fn cancel(&self, target: CancelTarget) -> Result<CancelOutcome, LoopError> {
@@ -81,10 +81,37 @@ impl AgentLoop for LoopService {
         request: SubmitRequest,
         cancellation: CancellationToken,
     ) -> Result<RunOutcome, LoopError> {
+        self.run_authorized(request, cancellation, None).await
+    }
+}
+
+struct CancelOnDrop {
+    inner: Arc<Inner>,
+    execution: LoopExecutionId,
+    armed: bool,
+}
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        if self.armed
+            && let Ok(mut coord) = self.inner.coordinator.lock()
+        {
+            let _ = coord.cancel(CancelTarget::Execution(self.execution));
+        }
+    }
+}
+
+impl LoopService {
+    pub(crate) async fn run_authorized(
+        &self,
+        request: SubmitRequest,
+        cancellation: CancellationToken,
+        authority: Option<OperationAuthority>,
+    ) -> Result<RunOutcome, LoopError> {
         let admitted = tokio::select! {
             biased;
             ()=cancellation.cancelled()=>return Err(LoopError::Cancelled),
-            admitted=self.admit_user(request,true)=>admitted?,
+            admitted=self.admit_user(request,true, authority)=>admitted?,
         };
         let receipt = admitted.receipt;
         let owner = matches!(
@@ -142,27 +169,12 @@ impl AgentLoop for LoopService {
     }
 }
 
-struct CancelOnDrop {
-    inner: Arc<Inner>,
-    execution: LoopExecutionId,
-    armed: bool,
-}
-
-impl Drop for CancelOnDrop {
-    fn drop(&mut self) {
-        if self.armed
-            && let Ok(mut coord) = self.inner.coordinator.lock()
-        {
-            let _ = coord.cancel(CancelTarget::Execution(self.execution));
-        }
-    }
-}
-
 impl LoopService {
-    async fn admit_user(
+    pub(super) async fn admit_user(
         &self,
         request: SubmitRequest,
         wait_for_execution: bool,
+        authority: Option<OperationAuthority>,
     ) -> Result<AdmittedReceipt, LoopError> {
         validate_user_message(&request.message)?;
         validate_policy(request.delivery, request.wake)?;
@@ -178,6 +190,7 @@ impl LoopService {
                 request.delivery,
                 request.wake,
                 wait_for_execution,
+                authority,
             )
             .await
     }

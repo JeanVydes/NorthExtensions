@@ -1,7 +1,7 @@
 name: Verify extension workspace
 on:
   push:
-    branches: [main]
+    branches: [main, feat/block3-consumer]
   pull_request:
 permissions:
   contents: read

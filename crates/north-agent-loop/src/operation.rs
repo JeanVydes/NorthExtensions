@@ -6,7 +6,7 @@ mod names;
 mod project;
 mod wire;
 
-use crate::AgentLoop;
+use crate::service::LoopService;
 use north_operation_api::{
     CapabilitySet, ContractVersion, ExtensionName, Idempotency, InvocationMode, InvocationOutcome,
     InvocationView, OperationContractId, OperationDescriptor, OperationError, OperationRegistrar,
@@ -28,14 +28,14 @@ fn operation_id() -> Result<OperationContractId, OperationError> {
 
 /// The loop operation as seen by the host registration capability.
 pub(crate) struct AgentOperationSource {
-    service: Arc<dyn AgentLoop>,
+    service: Arc<LoopService>,
     id: OperationContractId,
 }
 
 impl AgentOperationSource {
     /// Builds a source over one installed loop.
     pub(crate) fn source(
-        service: Arc<dyn AgentLoop>,
+        service: Arc<LoopService>,
     ) -> Result<Arc<dyn OperationSource>, OperationError> {
         Ok(Arc::new(Self {
             service,
@@ -63,7 +63,7 @@ impl OperationSource for AgentOperationSource {
 }
 
 struct AgentOperation {
-    service: Arc<dyn AgentLoop>,
+    service: Arc<LoopService>,
     id: OperationContractId,
 }
 

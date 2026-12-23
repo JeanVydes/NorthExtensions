@@ -117,6 +117,7 @@ async fn deliver(inner: &Arc<Inner>, provider: &ExtensionId, notification: ToolN
             DeliveryPolicy::Steer,
             WakePolicy::WakeIfIdle,
             false,
+            None,
         )
         .await;
 }

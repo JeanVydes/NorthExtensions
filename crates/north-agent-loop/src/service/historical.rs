@@ -2,7 +2,7 @@
 //! fingerprints can prove the full request policy and original execution.
 use super::{
     AgentId, ConversationId, DeliveryPolicy, Inner, InputFingerprint, InputId, ItemId, Message,
-    MessageProvenance, OperationId, WakePolicy,
+    MessageProvenance, OperationAuthority, OperationId, WakePolicy,
 };
 use crate::coordinator::{AdmittedInput, AdmittedReceipt};
 use crate::persistence::storage;
@@ -97,6 +97,7 @@ impl Inner {
         delivery: DeliveryPolicy,
         wake: WakePolicy,
         wait_for_execution: bool,
+        authority: Option<OperationAuthority>,
     ) -> Result<AdmittedReceipt, LoopError> {
         let (fingerprint, bytes) = InputFingerprint::compute(
             conversation,
@@ -108,7 +109,11 @@ impl Inner {
             delivery,
             wake,
         )?;
+        let fingerprint = authority
+            .as_ref()
+            .map_or(fingerprint, |scope| scope.bind(fingerprint));
         let admitted = AdmittedInput {
+            authority,
             bytes,
             conversation,
             agent,

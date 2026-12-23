@@ -229,6 +229,7 @@ impl Coordinator {
             let record = Arc::new(ExecutionRecord::new(
                 id,
                 conv,
+                input.authority.clone(),
                 limits.max_observations_per_execution.get(),
                 limits.max_observation_bytes.get(),
             ));

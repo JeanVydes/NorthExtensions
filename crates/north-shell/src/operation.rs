@@ -7,10 +7,11 @@ use crate::types::{JobAction, JobResponse, ShellError};
 use north_operation_api::{
     CapabilitySet, ContractVersion, ExtensionName, Idempotency, InvocationMode, InvocationOutcome,
     InvocationView, OperationContractId, OperationDescriptor, OperationError, OperationRegistrar,
-    OperationSource, OperationSpec, ResourceKind, ResourceRef, RuntimeError, RuntimeFuture, Scope,
-    ScopeCheck, SideEffect, StandardScope, SupervisedWork,
+    OperationSource, OperationSpec, ResourceKind, ResourceRef, RetentionSpec, RuntimeError,
+    RuntimeFuture, Scope, ScopeCheck, SideEffect, StandardScope, SupervisedWork,
 };
 use schemars::generate::SchemaSettings;
+use std::num::{NonZeroU64, NonZeroUsize};
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
@@ -41,10 +42,17 @@ impl ShellOperationSource {
 
 impl OperationSource for ShellOperationSource {
     fn register(&self, registrar: &mut OperationRegistrar<'_>) -> Result<(), OperationError> {
-        registrar.register_supervised(ShellOperation {
-            registry: Arc::clone(&self.registry),
-            id: self.id.clone(),
-        })
+        let policy = RetentionSpec {
+            max_bytes: NonZeroUsize::new(64 * 1024).ok_or(OperationError::Unavailable)?,
+            ttl_millis: NonZeroU64::new(60_000).ok_or(OperationError::Unavailable)?,
+        };
+        registrar.register_retained(
+            ShellOperation {
+                registry: Arc::clone(&self.registry),
+                id: self.id.clone(),
+            },
+            policy,
+        )
     }
 
     fn authorize(&self, check: &ScopeCheck) -> bool {

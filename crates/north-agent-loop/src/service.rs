@@ -2,7 +2,10 @@
 //! coordinator wiring.
 
 mod api;
+mod authority;
+mod authorized;
 mod historical;
+pub(crate) use authority::OperationAuthority;
 
 use crate::LoopError;
 use crate::coordinator::{Coordinator, Dispatch, InputFingerprint};

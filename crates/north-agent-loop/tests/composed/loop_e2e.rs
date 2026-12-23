@@ -129,6 +129,7 @@ async fn composed_loop_executes_through_raep_and_reopens_after_process_restart()
     )?);
     let mut client = connect(address).await?;
     let binding = attach(&mut client).await?;
+    super::shell_witness::exercise(address).await?;
     let outcome = invoke(&mut client, &binding, &conversation, "find needle").await?;
     assert_eq!(outcome.termination, "completed");
     assert_eq!(outcome.inferences, 2);
@@ -148,6 +149,16 @@ async fn composed_loop_executes_through_raep_and_reopens_after_process_restart()
     let mut second_client = connect(address).await?;
     let other = attach(&mut second_client).await?;
     assert_ne!(binding.session, other.session);
+    assert!(
+        super::loop_client::await_exec(&mut second_client, &other, &outcome.execution)
+            .await
+            .is_err()
+    );
+    assert!(
+        super::loop_client::observe(&mut second_client, &other, &outcome.execution)
+            .await
+            .is_err()
+    );
     assert_eq!(
         invoke(&mut second_client, &other, &conversation, "another turn")
             .await?
