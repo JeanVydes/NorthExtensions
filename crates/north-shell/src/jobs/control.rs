@@ -3,14 +3,13 @@
 
 use super::JobRegistry;
 use super::table::{JobEntry, JobState, TerminalSnapshot};
-use crate::types::{
-    CancelOutcome, DetachOutcome, JobAction, JobId, JobResponse, JobSummary, JobView, ShellError,
-};
+use crate::types::{CancelOutcome, DetachOutcome, JobId, JobSummary, JobView, ShellError};
+use crate::types_terminal::{JobAction, JobResponse};
 use norte_core::{Cancellation, CorrelationId};
 use std::time::Duration;
 use tokio::sync::watch;
 
-fn visible(caller: Option<CorrelationId>, entry: &JobEntry) -> bool {
+pub(super) fn visible(caller: Option<CorrelationId>, entry: &JobEntry) -> bool {
     match caller {
         None => true,
         Some(cid) => entry.correlation == Some(cid),
@@ -32,6 +31,48 @@ impl JobRegistry {
         match action {
             JobAction::Status { job_id } | JobAction::Output { job_id } => {
                 Ok(JobResponse::Job(self.status(caller, job_id)?))
+            }
+            JobAction::Read {
+                job_id,
+                cursor,
+                max_bytes,
+                view,
+            } => Ok(JobResponse::Projection {
+                job_id,
+                projection: self.read_projection(caller, job_id, cursor, max_bytes, view)?,
+            }),
+            JobAction::WaitOutput {
+                job_id,
+                cursor,
+                timeout_ms,
+            } => {
+                let bound = timeout_ms
+                    .map_or(self.config.limits.default_timeout, Duration::from_millis)
+                    .min(self.config.limits.max_timeout);
+                let (ready, current) = self
+                    .wait_output(caller, cancellation, job_id, cursor, bound)
+                    .await?;
+                Ok(JobResponse::WaitOutput {
+                    job_id,
+                    ready,
+                    cursor: current,
+                })
+            }
+            JobAction::Write { job_id, payload } => {
+                self.write_input(caller, job_id, payload.into_bytes())?;
+                Ok(JobResponse::Control { job_id })
+            }
+            JobAction::SendKey { job_id, key } => {
+                self.send_key(caller, job_id, key)?;
+                Ok(JobResponse::Control { job_id })
+            }
+            JobAction::Interrupt { job_id } => {
+                self.interrupt(caller, job_id)?;
+                Ok(JobResponse::Control { job_id })
+            }
+            JobAction::Resize { job_id, size } => {
+                self.resize(caller, job_id, size)?;
+                Ok(JobResponse::Control { job_id })
             }
             JobAction::Wait { job_id, timeout_ms } => {
                 let bound = timeout_ms

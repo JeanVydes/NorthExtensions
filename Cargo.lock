@@ -33,6 +33,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
+name = "arrayvec"
+version = "0.7.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
+
+[[package]]
 name = "async-trait"
 version = "0.1.92"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -879,7 +885,7 @@ dependencies = [
 [[package]]
 name = "norte-core"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/Norte?rev=dd55a7f404245aabf77a97fff413901199df1f0c#dd55a7f404245aabf77a97fff413901199df1f0c"
+source = "git+https://github.com/JeanVydes/Norte?rev=d07aac51511ce450c0d7abdbf8aa45c79eb0aabf#d07aac51511ce450c0d7abdbf8aa45c79eb0aabf"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -903,7 +909,7 @@ dependencies = [
 [[package]]
 name = "norte-http"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/Norte?rev=dd55a7f404245aabf77a97fff413901199df1f0c#dd55a7f404245aabf77a97fff413901199df1f0c"
+source = "git+https://github.com/JeanVydes/Norte?rev=d07aac51511ce450c0d7abdbf8aa45c79eb0aabf#d07aac51511ce450c0d7abdbf8aa45c79eb0aabf"
 dependencies = [
  "async-trait",
  "bytes",
@@ -932,7 +938,7 @@ dependencies = [
 [[package]]
 name = "norte-macros"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/Norte?rev=dd55a7f404245aabf77a97fff413901199df1f0c#dd55a7f404245aabf77a97fff413901199df1f0c"
+source = "git+https://github.com/JeanVydes/Norte?rev=d07aac51511ce450c0d7abdbf8aa45c79eb0aabf#d07aac51511ce450c0d7abdbf8aa45c79eb0aabf"
 dependencies = [
  "quote",
  "syn 2.0.119",
@@ -941,7 +947,7 @@ dependencies = [
 [[package]]
 name = "norte-tools"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/Norte?rev=dd55a7f404245aabf77a97fff413901199df1f0c#dd55a7f404245aabf77a97fff413901199df1f0c"
+source = "git+https://github.com/JeanVydes/Norte?rev=d07aac51511ce450c0d7abdbf8aa45c79eb0aabf#d07aac51511ce450c0d7abdbf8aa45c79eb0aabf"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -949,6 +955,7 @@ dependencies = [
  "nix",
  "norte-core",
  "norte-http",
+ "pty-process",
  "regex",
  "rustix",
  "schemars",
@@ -958,12 +965,13 @@ dependencies = [
  "tokio-tungstenite 0.26.2",
  "tracing",
  "url",
+ "vt100",
 ]
 
 [[package]]
 name = "norte-types"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/Norte?rev=dd55a7f404245aabf77a97fff413901199df1f0c#dd55a7f404245aabf77a97fff413901199df1f0c"
+source = "git+https://github.com/JeanVydes/Norte?rev=d07aac51511ce450c0d7abdbf8aa45c79eb0aabf#d07aac51511ce450c0d7abdbf8aa45c79eb0aabf"
 dependencies = [
  "bytes",
  "futures-core",
@@ -1053,7 +1061,7 @@ dependencies = [
 [[package]]
 name = "north-extension-api"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/North?rev=726e03f403e4542f2396bfd6d0e04fdcc102591f#726e03f403e4542f2396bfd6d0e04fdcc102591f"
+source = "git+https://github.com/JeanVydes/North?rev=c423221cf72f22f9d696fc6b8c977b43f07c48d7#c423221cf72f22f9d696fc6b8c977b43f07c48d7"
 dependencies = [
  "async-trait",
  "semver",
@@ -1064,7 +1072,7 @@ dependencies = [
 [[package]]
 name = "north-extension-host"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/North?rev=726e03f403e4542f2396bfd6d0e04fdcc102591f#726e03f403e4542f2396bfd6d0e04fdcc102591f"
+source = "git+https://github.com/JeanVydes/North?rev=c423221cf72f22f9d696fc6b8c977b43f07c48d7#c423221cf72f22f9d696fc6b8c977b43f07c48d7"
 dependencies = [
  "north-extension-api",
  "rustix",
@@ -1097,7 +1105,7 @@ dependencies = [
 [[package]]
 name = "north-inference-api"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/North?rev=726e03f403e4542f2396bfd6d0e04fdcc102591f#726e03f403e4542f2396bfd6d0e04fdcc102591f"
+source = "git+https://github.com/JeanVydes/North?rev=c423221cf72f22f9d696fc6b8c977b43f07c48d7#c423221cf72f22f9d696fc6b8c977b43f07c48d7"
 dependencies = [
  "async-trait",
  "hmac",
@@ -1115,7 +1123,7 @@ dependencies = [
 [[package]]
 name = "north-operation-api"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/North?rev=726e03f403e4542f2396bfd6d0e04fdcc102591f#726e03f403e4542f2396bfd6d0e04fdcc102591f"
+source = "git+https://github.com/JeanVydes/North?rev=c423221cf72f22f9d696fc6b8c977b43f07c48d7#c423221cf72f22f9d696fc6b8c977b43f07c48d7"
 dependencies = [
  "north-extension-api",
  "raep-ports",
@@ -1130,7 +1138,7 @@ dependencies = [
 [[package]]
 name = "north-runtime"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/North?rev=726e03f403e4542f2396bfd6d0e04fdcc102591f#726e03f403e4542f2396bfd6d0e04fdcc102591f"
+source = "git+https://github.com/JeanVydes/North?rev=c423221cf72f22f9d696fc6b8c977b43f07c48d7#c423221cf72f22f9d696fc6b8c977b43f07c48d7"
 dependencies = [
  "futures-util",
  "norte-core",
@@ -1142,7 +1150,7 @@ dependencies = [
 [[package]]
 name = "north-selection"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/North?rev=726e03f403e4542f2396bfd6d0e04fdcc102591f#726e03f403e4542f2396bfd6d0e04fdcc102591f"
+source = "git+https://github.com/JeanVydes/North?rev=c423221cf72f22f9d696fc6b8c977b43f07c48d7#c423221cf72f22f9d696fc6b8c977b43f07c48d7"
 dependencies = [
  "raep-types",
  "serde",
@@ -1365,6 +1373,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "pty-process"
+version = "0.5.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5f0cff49b5194f464ce14bfaef7d6dba180889934e9bfa37ca5f2528ea515c0b"
+dependencies = [
+ "rustix",
+ "tokio",
 ]
 
 [[package]]
@@ -2394,6 +2412,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
+name = "unicode-width"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
+
+[[package]]
 name = "untrusted"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2450,6 +2474,27 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+
+[[package]]
+name = "vt100"
+version = "0.18.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eb05cdd19ae8707bf6a0a269972c07e6358103a7079faec749dec318a5b3dc23"
+dependencies = [
+ "itoa",
+ "unicode-width",
+ "vte",
+]
+
+[[package]]
+name = "vte"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a5924018406ce0063cd67f8e008104968b74b563ee1b85dde3ed1f7cb87d3dbd"
+dependencies = [
+ "arrayvec",
+ "memchr",
+]
 
 [[package]]
 name = "want"

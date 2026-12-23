@@ -11,13 +11,16 @@ permissions. Only enable `north.shell` for trusted workloads.
 Provides:
 - `north.tools.provider` `1.0.0` (group `shell`):
   - `shell` — uses the native flat `norte_tools::ShellRequest` schema (including
-    `detach: bool`). Every invocation creates a job with a stable `JobId`.
-    Foreground jobs (`detach: false`) may also be hot-detached while running
-    via `ToolContext::detach` or `manage_jobs`/`north.shell.jobs` (`detach`).
-  - `manage_jobs` — typed control actions (`status`, `output`, `wait`,
-    `detach`, `cancel`, `list`) scoped to the caller's opaque
-    `norte_core::CorrelationId` when supplied. Cancelling an in-flight `wait`
-    stops only the waiter and never cancels the observed job.
+    `detach: bool` and opt-in `mode: "pipes" | "pty"`). Every invocation creates
+    a job with a stable `JobId`. Foreground jobs (`detach: false`) may also be
+    hot-detached while running via `ToolContext::detach` or
+    `manage_jobs`/`north.shell.jobs` (`detach`).
+  - `manage_jobs` — typed control actions (`status`, `output`, `read`,
+    `wait_output`, `write`, `send_key`, `interrupt`, `resize`, `wait`, `detach`,
+    `cancel`, `list`) scoped to the caller's opaque `norte_core::CorrelationId`
+    when supplied. Cancelling an in-flight `wait` or `wait_output` stops only
+    the waiter and never cancels the observed job. Interactive write payloads are
+    never logged.
 - `north.tools.notifications` `0.1.0` — publishes one completion notification
   per job that was started detached or hot-detached, correlated via the opaque
   `norte_core::CorrelationId` supplied on `ToolContext`. The Agent Loop
@@ -33,10 +36,11 @@ Requires:
   (RAEP `5c42b87a` binds all `Request::Invoke` operations to a session
   attachment):
   - `north.shell.query` `0.1.0` (`SideEffect::ReadOnly`, registered via
-    `register_read_only`) for `status`, `output`, and `list` without consuming
-    supervisor admission slots.
+    `register_read_only`) for `status`, `output`, `read`, and `list` without
+    consuming supervisor admission slots.
   - `north.shell.jobs` `0.1.0` (`SideEffect::Mutating`, registered via
-    `register_supervised`) for `wait`, `detach`, and `cancel`.
+    `register_supervised`, `Idempotency::RequestId`) for `wait_output`, `write`,
+    `send_key`, `interrupt`, `resize`, `wait`, `detach`, and `cancel`.
 
 `north.shell` has no dependency on `north-agent-loop`, `north-conversations`,
 or `north-filesystem`, avoiding extension initialization cycles.
@@ -94,12 +98,43 @@ retention_seconds = 3600
 max_retained_output_bytes = 8388608
 background_enabled = true
 notify_on_completion = true
+
+[pty]
+enabled = false
+default_rows = 24
+default_cols = 80
+max_rows = 200
+max_cols = 400
+max_scrollback = 1000
+max_write_bytes = 65536
+max_pending_write_bytes = 262144
+max_read_chunk_bytes = 65536
 ```
+
+Interactive PTY mode is **disabled by default** (`pty.enabled = false`) and
+fails explicitly rather than silently falling back to pipes. Output streams
+pass through Norte SDK's `Redactor` before entering `Captured`, `CursorRing`,
+`vt100::Parser`, or `ToolProgress`.
 
 ## Limitations
 
-- No PTY or interactive terminal emulation; stdin is provided upfront via
-  `ShellRequest`.
+- Interactive PTY mode is Unix-only (`norte-tools::shell` returns explicit
+  `ShellCode::Unsupported` on non-Unix targets).
+- Interactive PTY control operations (`write`, `send_key`, `interrupt`,
+  `resize`) acknowledge **acceptance into the bounded ordered queue** (`Control`),
+  not completion of the OS write/resize if the process exits before draining.
+- `ShellProjection::Raw` serializes bytes as a JSON array (up to 4x expansion),
+  so `norte-tools` caps raw reads at `max_bytes / 4` (0 when `max_bytes == 0`,
+  never advancing the cursor). `Screen` truncates on a UTF-8 boundary with
+  `truncated: true`. Finished PTY jobs freeze the visible grid and drop `vt100`
+  scrollback memory; `retained_bytes()` conservatively accounts for scrollback
+  while running.
+- On Linux, cancelling a PTY job sweeps all processes in the controlling POSIX
+  session (`SID == leader_pid`) before reaping the leader zombie, handling
+  interactive job-control process groups. Non-Linux Unix relies on
+  `GroupTerminator` + PTY master close (`SIGHUP`).
+- Standard POSIX PGID-reuse caveat applies after `wait()` (documented in
+  `norte-tools`).
 - No durable survival across daemon restarts or crashes.
 - `north.shell.query` uses `register_read_only` and consumes zero
   `north-runtime::Supervisor` / `Memory::admit()` execution slots; however,

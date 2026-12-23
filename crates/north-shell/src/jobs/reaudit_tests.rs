@@ -43,6 +43,7 @@ fn c8_r18_render_detached_view_reports_finished_failure_honestly() {
     let view = crate::types::JobView {
         job_id: id,
         phase: crate::types::JobPhase::Finished,
+        mode: norte_tools::ShellMode::Pipes,
         pid: Some(123),
         detached: true,
         code: Some(ShellCode::SpawnFailed),

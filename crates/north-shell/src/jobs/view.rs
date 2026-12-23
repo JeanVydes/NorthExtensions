@@ -2,13 +2,14 @@
 
 use super::table::{JobEntry, JobState, TerminalSnapshot};
 use crate::types::{JobId, JobPhase, JobSummary, JobView};
-use norte_tools::{ShellCode, ShellOutput, ShellSnapshot};
+use norte_tools::{ShellCode, ShellMode, ShellOutput, ShellSnapshot};
 
 impl JobView {
     pub(crate) fn running(
         id: JobId,
         attached: bool,
         detached: bool,
+        mode: ShellMode,
         pid: Option<u32>,
         snap: ShellSnapshot,
     ) -> Self {
@@ -19,6 +20,7 @@ impl JobView {
             } else {
                 JobPhase::RunningDetached
             },
+            mode,
             pid,
             detached,
             code: (!attached).then_some(ShellCode::Detached),
@@ -36,12 +38,14 @@ impl JobView {
     pub(crate) fn finished(
         id: JobId,
         detached: bool,
+        mode: ShellMode,
         pid: Option<u32>,
         output: &ShellOutput,
     ) -> Self {
         Self {
             job_id: id,
             phase: JobPhase::Finished,
+            mode,
             pid,
             detached,
             code: Some(output.code),
@@ -57,7 +61,7 @@ impl JobView {
     }
 
     pub(super) fn from_terminal(id: JobId, snap: &TerminalSnapshot) -> Self {
-        Self::finished(id, snap.detached, snap.pid, &snap.output)
+        Self::finished(id, snap.detached, snap.mode, snap.pid, &snap.output)
     }
 }
 
@@ -67,16 +71,25 @@ impl JobEntry {
             JobState::Running {
                 attached,
                 detached_ever,
+                mode,
                 pid,
                 reader,
                 ..
-            } => JobView::running(self.id, *attached, *detached_ever, *pid, reader.snapshot()),
+            } => JobView::running(
+                self.id,
+                *attached,
+                *detached_ever,
+                *mode,
+                *pid,
+                reader.snapshot(),
+            ),
             JobState::Finished {
                 output,
                 detached_ever,
+                mode,
                 pid,
                 ..
-            } => JobView::finished(self.id, *detached_ever, *pid, output),
+            } => JobView::finished(self.id, *detached_ever, *mode, *pid, output),
         }
     }
 
@@ -85,6 +98,7 @@ impl JobEntry {
             JobState::Running {
                 attached,
                 detached_ever,
+                mode,
                 pid,
                 reader,
                 ..
@@ -97,6 +111,7 @@ impl JobEntry {
                     } else {
                         JobPhase::RunningDetached
                     },
+                    mode: *mode,
                     pid: *pid,
                     detached: *detached_ever,
                     code: (!*attached).then_some(ShellCode::Detached),
@@ -109,11 +124,13 @@ impl JobEntry {
             JobState::Finished {
                 output,
                 detached_ever,
+                mode,
                 pid,
                 ..
             } => JobSummary {
                 job_id: self.id,
                 phase: JobPhase::Finished,
+                mode: *mode,
                 pid: *pid,
                 detached: *detached_ever,
                 code: Some(output.code),
