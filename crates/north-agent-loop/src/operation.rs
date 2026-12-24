@@ -16,7 +16,7 @@ use north_operation_api::{
     CapabilitySet, ContractVersion, ExtensionName, Idempotency, InvocationMode, InvocationOutcome,
     InvocationView, NorthDomain, OperationContractId, OperationDescriptor, OperationError,
     OperationRegistrar, OperationSource, OperationSpec, ResourceKind, ResourceRef, RuntimeError,
-    RuntimeFuture, Scope, ScopeCheck, SideEffect, StandardScope, SupervisedWork,
+    RuntimeFuture, Scope, ScopeCheck, SessionBinding, SideEffect, StandardScope, SupervisedWork,
 };
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -32,16 +32,19 @@ fn operation_id() -> Result<OperationContractId, OperationError> {
 pub(crate) struct AgentOperationSource {
     service: Arc<LoopService>,
     id: OperationContractId,
+    session_binding: Option<Arc<dyn SessionBinding>>,
 }
 
 impl AgentOperationSource {
     /// Builds a source over one installed loop.
     pub(crate) fn source(
         service: Arc<LoopService>,
+        session_binding: Option<Arc<dyn SessionBinding>>,
     ) -> Result<Arc<dyn OperationSource>, OperationError> {
         Ok(Arc::new(Self {
             service,
             id: operation_id()?,
+            session_binding,
         }))
     }
 }
@@ -51,6 +54,7 @@ impl OperationSource for AgentOperationSource {
         registrar.register_supervised(AgentOperation {
             service: Arc::clone(&self.service),
             id: self.id.clone(),
+            session_binding: self.session_binding.clone(),
         })
     }
 
@@ -67,6 +71,7 @@ impl OperationSource for AgentOperationSource {
 struct AgentOperation {
     service: Arc<LoopService>,
     id: OperationContractId,
+    session_binding: Option<Arc<dyn SessionBinding>>,
 }
 
 impl OperationSpec<NorthDomain> for AgentOperation {
@@ -101,8 +106,14 @@ impl SupervisedWork for AgentOperation {
             if !matches!(invocation.resource(), ResourceRef::Session(_)) {
                 return Err(RuntimeError::NotFound);
             }
-            let response =
-                dispatch::dispatch(self.service.as_ref(), &invocation, cancellation, input).await?;
+            let response = dispatch::dispatch(
+                self.service.as_ref(),
+                &invocation,
+                cancellation,
+                input,
+                self.session_binding.as_deref(),
+            )
+            .await?;
             Ok(InvocationOutcome::Returned(response))
         })
     }

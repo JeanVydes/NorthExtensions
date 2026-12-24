@@ -13,7 +13,7 @@ use crate::{
 use north_agent_loop_contract::{WireCommand, WireDelivery, WireInputPart, WireResponse, WireWake};
 use north_agents::AgentId;
 use north_conversations::{ConversationId, ItemId, OperationId};
-use north_operation_api::{InvocationView, RuntimeError};
+use north_operation_api::{InvocationView, ResourceRef, RuntimeError, SessionBinding};
 use sha2::{Digest, Sha256};
 use std::str::FromStr;
 use tokio_util::sync::CancellationToken;
@@ -23,8 +23,10 @@ pub(super) async fn dispatch(
     invocation: &InvocationView,
     cancellation: CancellationToken,
     command: WireCommand,
+    session_binding: Option<&dyn SessionBinding>,
 ) -> Result<WireResponse, RuntimeError> {
     let authority = OperationAuthority::new(invocation).ok_or(RuntimeError::NotFound)?;
+    verify_session_agent(invocation, &command, session_binding).await?;
     match command {
         WireCommand::Run {
             conversation,
@@ -259,6 +261,37 @@ fn derive_uuid(domain: &[u8], seed: &[u8]) -> Uuid {
         }
     }
     Uuid::from_bytes(bytes)
+}
+
+async fn verify_session_agent(
+    invocation: &InvocationView,
+    command: &WireCommand,
+    session_binding: Option<&dyn SessionBinding>,
+) -> Result<(), RuntimeError> {
+    let requested = match command {
+        WireCommand::Run { agent, .. } | WireCommand::Submit { agent, .. } => agent.as_deref(),
+        _ => return Ok(()),
+    };
+    let Some(requested) = requested else {
+        return Ok(());
+    };
+    let Some(binding) = session_binding else {
+        return Ok(());
+    };
+    let ResourceRef::Session(session) = invocation.resource() else {
+        return Err(RuntimeError::NotFound);
+    };
+    let bound = binding
+        .agent_for_session(invocation.principal(), session)
+        .await?;
+    if let Some(bound) = bound {
+        if bound != requested {
+            return Err(RuntimeError::Denied {
+                reason: "session agent mismatch".to_owned(),
+            });
+        }
+    }
+    Ok(())
 }
 
 fn failure(error: LoopError) -> RuntimeError {
