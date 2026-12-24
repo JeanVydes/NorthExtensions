@@ -18,7 +18,7 @@ use std::str::FromStr;
 
 pub(super) type R<T = ()> = Result<T, Box<dyn Error>>;
 
-pub(super) const NORTH_REV: &str = "8f0716db0aa86b8b73df4b7f3a99601ee72bc552";
+pub(super) const NORTH_REV: &str = "988dd4524bd7e95ea100eef6227c6f22e83566f1";
 pub(super) const ICR_DIGEST: &str =
     "3b1d173f69c7b0300c45cecfe8cf10d5b5234d126eb8853f0fcf4ac5c1b054f9";
 pub(super) const TOKEN: &str = "north-fixture-only-control-secret-00001";
