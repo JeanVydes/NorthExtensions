@@ -9,7 +9,7 @@ use north_extension_api::{
 };
 use north_extension_host::{HostServiceDeclaration, ManifestDigest};
 use north_inference_api::{InferenceContract, ModelCatalogContract};
-use north_operation_api::OperationContract;
+use north_operation_api::{OperationContract, SessionBindingContract};
 use std::num::{NonZeroU64, NonZeroUsize};
 
 pub(super) fn storage() -> R<StorageConfig> {
@@ -77,6 +77,10 @@ pub(super) fn declarations() -> R<std::collections::BTreeMap<&'static str, HostS
     map.insert(
         "operations",
         HostServiceDeclaration::new::<OperationContract>()?,
+    );
+    map.insert(
+        "session_binding",
+        HostServiceDeclaration::new::<SessionBindingContract>()?,
     );
     Ok(map)
 }

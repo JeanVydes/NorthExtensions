@@ -7,7 +7,7 @@ use north_agents::AgentsContract;
 use north_extension_api::ExtensionId;
 use north_extension_host::{HostError, HostServiceDeclaration, HostServiceSet, HostServiceSource};
 use north_inference_api::{InferenceContract, ModelCatalogContract};
-use north_operation_api::OperationContract;
+use north_operation_api::{OperationContract, SessionBinding, SessionBindingContract};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -30,6 +30,18 @@ pub(crate) struct HostServices {
 impl HostServices {
     fn declared(&self, name: &str) -> bool {
         !self.missing.contains(name)
+    }
+}
+
+struct NoSessionBinding;
+#[async_trait::async_trait]
+impl SessionBinding for NoSessionBinding {
+    async fn agent_for_session(
+        &self,
+        _principal: &raep_types::Principal,
+        _session: &raep_types::SessionId,
+    ) -> Result<Option<String>, north_operation_api::RuntimeError> {
+        Ok(None)
     }
 }
 
@@ -66,6 +78,9 @@ impl HostServiceSource for HostServices {
             set.provide::<OperationContract>(
                 Arc::clone(&self.operations) as Arc<dyn north_operation_api::OperationContributor>
             )?;
+        }
+        if self.declared("session_binding") {
+            set.provide::<SessionBindingContract>(Arc::new(NoSessionBinding))?;
         }
         Ok(set)
     }
