@@ -16,7 +16,7 @@ use std::str::FromStr;
 pub(super) type R<T = ()> = Result<T, Box<dyn Error>>;
 
 /// North revision integrated for this stage.
-pub(super) const NORTH_REV: &str = "bdf9e63e670f36518288ef64ba0c5a220168977a";
+pub(super) const NORTH_REV: &str = "a52cb01c66b79a5d61c11c9405322ec22cc3259a";
 /// Fixture-only daemon bearer credential.
 pub(super) const TOKEN: &str = "north-fixture-only-control-secret-00001";
 

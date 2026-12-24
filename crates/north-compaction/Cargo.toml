@@ -29,7 +29,7 @@ toml = { workspace = true }
 [dev-dependencies]
 north-agents.workspace = true
 north-conversations-jsonl = { path = "../north-conversations-jsonl", version = "=0.1.0" }
-north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "bdf9e63e670f36518288ef64ba0c5a220168977a", version = "=0.1.0" }
+north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "a52cb01c66b79a5d61c11c9405322ec22cc3259a", version = "=0.1.0" }
 north-runtime = { workspace = true }
 north-selection = { workspace = true }
 raep-client = { git = "https://github.com/JeanVydes/RAEP", rev = "90440d057eabe8d674cfe2455af176b8935cfac0", version = "=0.2.0" }
