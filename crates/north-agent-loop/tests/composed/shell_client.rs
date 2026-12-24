@@ -252,10 +252,9 @@ pub(super) fn install_shell_daemon(
     )?;
     let shell_dir = instance.extension_dir(&ExtensionId::new("north.shell")?);
     write(&shell_dir.join("config.toml"), "[pty]\nenabled = true\n")?;
-    let agents = instance.extension_dir(&ExtensionId::new("north.agents")?);
-    write(&agents.join("config.toml"), "default = \"shared\"\n")?;
-    write(
-        &agents.join("agents/shared.toml"),
+    config::install_agent(
+        config_path,
+        "shared",
         "id = \"shared\"\nname = \"Shared\"\n[instructions]\ntext = \"Use the shell tool.\"\n\
          [[tools.include]]\nextension = \"north.shell\"\ngroup = \"shell\"\n",
     )?;

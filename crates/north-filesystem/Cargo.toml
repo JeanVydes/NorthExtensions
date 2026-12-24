@@ -9,14 +9,14 @@ description = "Native Norte filesystem tools for North"
 [dependencies]
 async-trait.workspace = true
 north-extension-api.workspace = true
-north-tools = { path = "../north-tools", version = "=0.1.0" }
+north-tools.workspace = true
 norte-core.workspace = true
 norte-tools.workspace = true
 serde = { workspace = true, features = ["derive"] }
 toml.workspace = true
 
 [dev-dependencies]
-north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "19def986ba6001e7630e5a5fc8630a25d7c0f079", version = "=0.1.0" }
+north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "8f0716db0aa86b8b73df4b7f3a99601ee72bc552", version = "=0.1.0" }
 tempfile.workspace = true
 tokio.workspace = true
 serde_json.workspace = true

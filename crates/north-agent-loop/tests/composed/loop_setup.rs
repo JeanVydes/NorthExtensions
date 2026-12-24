@@ -163,10 +163,9 @@ pub(super) fn prepare() -> R<(
     config::write_loop_config(&config_path, &repo, &rev)?;
     install_providers(&config_path, &repo, &rev)?;
     let instance = support::root(&config_path)?;
-    let agents = instance.extension_dir(&north_extension_api::ExtensionId::new("north.agents")?);
-    write(&agents.join("config.toml"), "default = \"shared\"\n")?;
-    write(
-        &agents.join("agents/shared.toml"),
+    config::install_agent(
+        &config_path,
+        "shared",
         r#"id = "shared"
 name = "Shared"
 [instructions]

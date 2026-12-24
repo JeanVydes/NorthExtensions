@@ -16,7 +16,7 @@ use std::str::FromStr;
 pub(super) type R<T = ()> = Result<T, Box<dyn Error>>;
 
 /// North revision integrated for this stage.
-pub(super) const NORTH_REV: &str = "19def986ba6001e7630e5a5fc8630a25d7c0f079";
+pub(super) const NORTH_REV: &str = "8f0716db0aa86b8b73df4b7f3a99601ee72bc552";
 /// Fixture-only daemon bearer credential.
 pub(super) const TOKEN: &str = "north-fixture-only-control-secret-00001";
 
@@ -159,8 +159,8 @@ pub(super) fn prepare_repository(dir: &Path) -> R<(PathBuf, String)> {
     let workspace = repo.join("Cargo.toml");
     let text = read(&workspace)?;
     let updated = text.replace(
-        "\"crates/north-tools\",",
-        "\"crates/north-tools\",\n    \"fixtures/consumers/example-tool-provider-a\",\n    \"fixtures/consumers/example-tool-provider-b\",\n    \"fixtures/consumers/example-loop-consumer\",",
+        "\"crates/north-conversations-jsonl\",",
+        "\"crates/north-conversations-jsonl\",\n    \"fixtures/consumers/example-tool-provider-a\",\n    \"fixtures/consumers/example-tool-provider-b\",\n    \"fixtures/consumers/example-loop-consumer\",",
     );
     if updated == text {
         return Err("workspace members were not updated".into());

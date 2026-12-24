@@ -16,7 +16,7 @@ publish = false
 }
 
 const PROVIDER_DEPS: &str = "north-extension-api = { workspace = true }
-north-tools = { path = \"../../../crates/north-tools\" }
+north-tools = { workspace = true }
 norte-core = { workspace = true }
 async-trait = { workspace = true }
 serde_json = { workspace = true }
@@ -30,7 +30,7 @@ pub(super) fn loop_consumer_manifest() -> String {
     manifest(
         "example-loop-consumer",
         "north-extension-api = { workspace = true }
-north-tools = { path = \"../../../crates/north-tools\" }
+north-tools = { workspace = true }
 north-agent-loop = { path = \"../../../crates/north-agent-loop\" }
 north-conversations-jsonl = { path = \"../../../crates/north-conversations-jsonl\" }
 norte-core = { workspace = true }

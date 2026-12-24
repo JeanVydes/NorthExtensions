@@ -64,7 +64,6 @@ fn append(path: &Path, text: &str) -> R {
 pub(super) fn base_config(path: &Path, repo: &Path, rev: &str) -> R {
     let mut extensions = String::new();
     for (alias, package) in [
-        ("agents", "north-agents"),
         ("conversations", "north-conversations-jsonl"),
         ("filesystem", "north-filesystem"),
         ("shell", "north-shell"),
@@ -88,13 +87,21 @@ scope = "test"
 [supervisor]
 parallelism = 4
 recovery_bound = 16
-{extensions}"#
+
+[agents]
+directory = "{agents}"
+{extensions}"#,
+            agents = path
+                .parent()
+                .map(|p| p.join("agents"))
+                .unwrap_or_else(|| std::path::PathBuf::from("agents"))
+                .display()
         ),
     )
 }
 
 pub(super) fn extension_configs(instance: &InstanceRoot, dir: &Path) -> R {
-    let agents = instance.extension_dir(&ExtensionId::new("north.agents")?);
+    let agents = dir.join("agents");
     write(&agents.join("config.toml"), "default = \"developer\"\n")?;
     write(
         &agents.join("agents/developer.toml"),

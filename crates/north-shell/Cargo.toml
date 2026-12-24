@@ -11,7 +11,7 @@ async-trait.workspace = true
 north-extension-api.workspace = true
 north-operation-api.workspace = true
 north-shell-contract = { path = "../north-shell-contract", version = "=0.1.0" }
-north-tools = { path = "../north-tools", version = "=0.1.0" }
+north-tools.workspace = true
 norte-core.workspace = true
 norte-tools.workspace = true
 schemars.workspace = true
@@ -24,7 +24,7 @@ toml.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "19def986ba6001e7630e5a5fc8630a25d7c0f079", version = "=0.1.0" }
+north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "8f0716db0aa86b8b73df4b7f3a99601ee72bc552", version = "=0.1.0" }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
 
