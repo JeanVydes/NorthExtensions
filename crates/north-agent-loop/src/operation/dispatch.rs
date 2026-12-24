@@ -23,7 +23,7 @@ pub(super) async fn dispatch(
     invocation: &InvocationView,
     cancellation: CancellationToken,
     command: WireCommand,
-    session_binding: Option<&dyn SessionBinding>,
+    session_binding: &dyn SessionBinding,
 ) -> Result<WireResponse, RuntimeError> {
     let authority = OperationAuthority::new(invocation).ok_or(RuntimeError::NotFound)?;
     verify_session_agent(invocation, &command, session_binding).await?;
@@ -266,7 +266,7 @@ fn derive_uuid(domain: &[u8], seed: &[u8]) -> Uuid {
 async fn verify_session_agent(
     invocation: &InvocationView,
     command: &WireCommand,
-    session_binding: Option<&dyn SessionBinding>,
+    session_binding: &dyn SessionBinding,
 ) -> Result<(), RuntimeError> {
     let requested = match command {
         WireCommand::Run { agent, .. } | WireCommand::Submit { agent, .. } => agent.as_deref(),
@@ -275,23 +275,21 @@ async fn verify_session_agent(
     let Some(requested) = requested else {
         return Ok(());
     };
-    let Some(binding) = session_binding else {
-        return Ok(());
-    };
     let ResourceRef::Session(session) = invocation.resource() else {
         return Err(RuntimeError::NotFound);
     };
-    let bound = binding
+    let bound = session_binding
         .agent_for_session(invocation.principal(), session)
         .await?;
-    if let Some(bound) = bound {
-        if bound != requested {
-            return Err(RuntimeError::Denied {
-                reason: "session agent mismatch".to_owned(),
-            });
-        }
+    match bound {
+        Some(bound) if bound == requested => Ok(()),
+        Some(_) => Err(RuntimeError::Denied {
+            reason: "session agent mismatch".to_owned(),
+        }),
+        None => Err(RuntimeError::Denied {
+            reason: "session agent binding missing".to_owned(),
+        }),
     }
-    Ok(())
 }
 
 fn failure(error: LoopError) -> RuntimeError {

@@ -32,14 +32,14 @@ fn operation_id() -> Result<OperationContractId, OperationError> {
 pub(crate) struct AgentOperationSource {
     service: Arc<LoopService>,
     id: OperationContractId,
-    session_binding: Option<Arc<dyn SessionBinding>>,
+    session_binding: Arc<dyn SessionBinding>,
 }
 
 impl AgentOperationSource {
     /// Builds a source over one installed loop.
     pub(crate) fn source(
         service: Arc<LoopService>,
-        session_binding: Option<Arc<dyn SessionBinding>>,
+        session_binding: Arc<dyn SessionBinding>,
     ) -> Result<Arc<dyn OperationSource>, OperationError> {
         Ok(Arc::new(Self {
             service,
@@ -54,7 +54,7 @@ impl OperationSource for AgentOperationSource {
         registrar.register_supervised(AgentOperation {
             service: Arc::clone(&self.service),
             id: self.id.clone(),
-            session_binding: self.session_binding.clone(),
+            session_binding: Arc::clone(&self.session_binding),
         })
     }
 
@@ -71,7 +71,7 @@ impl OperationSource for AgentOperationSource {
 struct AgentOperation {
     service: Arc<LoopService>,
     id: OperationContractId,
-    session_binding: Option<Arc<dyn SessionBinding>>,
+    session_binding: Arc<dyn SessionBinding>,
 }
 
 impl OperationSpec<NorthDomain> for AgentOperation {
@@ -111,7 +111,7 @@ impl SupervisedWork for AgentOperation {
                 &invocation,
                 cancellation,
                 input,
-                self.session_binding.as_deref(),
+                self.session_binding.as_ref(),
             )
             .await?;
             Ok(InvocationOutcome::Returned(response))
