@@ -1,7 +1,6 @@
 //! Real composed-daemon witnesses W06 (external input + authority), W07
 //! (single-permit round-robin fairness), W11 (active SIGTERM shutdown), and
 //! W12 (bounded pending queue & byte-bounded observation gap).
-use north_domain::NorthDomain;
 use super::daemon;
 use super::loop_client::{
     MediaSourceInput, PartInput, active, attach, await_exec, cancel_exec, connect, invoke, observe,
@@ -11,6 +10,7 @@ use super::loop_e2e::entries;
 use super::support::{R, write};
 use norte_core::{MediaKind, MediaSource, Part, Role};
 use north_conversations::MessageProvenance;
+use north_domain::NorthDomain;
 use north_extension_api::ExtensionId;
 use north_extension_host::InstanceRoot;
 use raep_client::Client;

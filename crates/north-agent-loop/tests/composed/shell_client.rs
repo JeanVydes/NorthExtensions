@@ -1,19 +1,19 @@
 //! Typed RAEP wire client and setup helpers for composed `north-shell` witnesses.
 
-use north_domain::NorthDomain;
 use super::{config, icr, loop_setup, support};
 use north_conversations::{
     ConversationId, ConversationStore, MessageEntry, PageLimit, ReadRequest, Wait,
 };
 use north_conversations_jsonl::{StorageConfig, storage::jsonl::JsonlStore};
-use north_extension_api::ExtensionId;
-use north_extension_host::{InstanceRoot, artifact, lockfile};
-use raep_client::Client;
-use raep_net::NetworkCarrier;
+use north_domain::NorthDomain;
 use north_domain::{
     Attachment, ContractVersion, Envelope, ExtensionName, Frame, FrameId, InvocationId,
     InvocationOutcome, InvokeRequest, OperationContractId, Request, ResourceRef, Response,
 };
+use north_extension_api::ExtensionId;
+use north_extension_host::{InstanceRoot, artifact, lockfile};
+use raep_client::Client;
+use raep_net::NetworkCarrier;
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 use std::path::Path;
@@ -165,7 +165,10 @@ pub(super) enum JobResponseWire {
     List { jobs: Vec<JobSummaryWire> },
 }
 
-pub(super) async fn exchange(client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>, request: Request) -> R<Response> {
+pub(super) async fn exchange(
+    client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>,
+    request: Request,
+) -> R<Response> {
     let id = client
         .send(Envelope::new(FrameId::generate(), 0, (), request))
         .await?;

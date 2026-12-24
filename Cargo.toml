@@ -21,12 +21,12 @@ publish = false
 
 [workspace.dependencies]
 norte-tools = { git = "https://github.com/JeanVydes/Norte", rev = "20b032abee7b0e3379cb7bf15791fa6028b439b4", version = "=0.1.0" }
-north-runtime = { git = "https://github.com/JeanVydes/North", rev = "e1f4c7521d5179a7d318459335e943b371961c5b", version = "=0.1.0" }
-north-extension-api = { git = "https://github.com/JeanVydes/North", rev = "e1f4c7521d5179a7d318459335e943b371961c5b", version = "=0.1.0" }
-north-inference-api = { git = "https://github.com/JeanVydes/North", rev = "e1f4c7521d5179a7d318459335e943b371961c5b", version = "=0.1.0" }
-north-operation-api = { git = "https://github.com/JeanVydes/North", rev = "e1f4c7521d5179a7d318459335e943b371961c5b", version = "=0.1.0" }
-north-conversations = { git = "https://github.com/JeanVydes/North", rev = "e1f4c7521d5179a7d318459335e943b371961c5b", version = "=0.1.0" }
-north-selection = { git = "https://github.com/JeanVydes/North", rev = "e1f4c7521d5179a7d318459335e943b371961c5b", version = "=0.1.0" }
+north-runtime = { git = "https://github.com/JeanVydes/North", rev = "19def986ba6001e7630e5a5fc8630a25d7c0f079", version = "=0.1.0" }
+north-extension-api = { git = "https://github.com/JeanVydes/North", rev = "19def986ba6001e7630e5a5fc8630a25d7c0f079", version = "=0.1.0" }
+north-inference-api = { git = "https://github.com/JeanVydes/North", rev = "19def986ba6001e7630e5a5fc8630a25d7c0f079", version = "=0.1.0" }
+north-operation-api = { git = "https://github.com/JeanVydes/North", rev = "19def986ba6001e7630e5a5fc8630a25d7c0f079", version = "=0.1.0" }
+north-conversations = { git = "https://github.com/JeanVydes/North", rev = "19def986ba6001e7630e5a5fc8630a25d7c0f079", version = "=0.1.0" }
+north-selection = { git = "https://github.com/JeanVydes/North", rev = "19def986ba6001e7630e5a5fc8630a25d7c0f079", version = "=0.1.0" }
 norte-core = { git = "https://github.com/JeanVydes/Norte", rev = "20b032abee7b0e3379cb7bf15791fa6028b439b4", version = "=0.1.0", default-features = false }
 async-trait = "0.1"
 schemars = "1.1"

@@ -1,9 +1,7 @@
 //! Cross-record revision and metadata rules for one commit group.
 
-use north_conversations::{
-    Commit, CommitKind, ContentRevision, ConversationItem, ConversationMetadata,
-    ConversationRecord, CorruptionReason, Revision,
-};
+use crate::model::{Commit, CommitKind, ConversationItem, ConversationRecord};
+use north_conversations::{ContentRevision, ConversationMetadata, CorruptionReason, Revision};
 
 use super::validate::{Buffered, Partial};
 

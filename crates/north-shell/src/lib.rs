@@ -56,8 +56,6 @@ impl Extension for ShellExtension {
         context.publish::<ToolNotificationContract>(Arc::new(jobs::NotificationHandle(
             Arc::clone(&registry),
         )))?;
-        context.publish::<operation::ShellQueryContract>(registry.clone())?;
-        context.publish::<operation::ShellJobsContract>(registry.clone())?;
         self.registry = Some(registry);
         Ok(())
     }

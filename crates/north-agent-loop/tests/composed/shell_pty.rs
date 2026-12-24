@@ -2,17 +2,17 @@
 //! resize/screen (PTY-05/06), Ctrl+C interrupt (PTY-07), reconnect (PTY-10/20),
 //! and terminal completion notification in Conversations (PTY-17).
 
-use north_domain::NorthDomain;
 use super::shell_client::{
     JobResponseWire, ProjectionWire, PtySizeWire, ShellInput, TerminalPayload, call_shell_op,
     call_shell_op_with_id, decode_response, wait_for_shell_note,
 };
 use super::shell_pty_ops::{read_until, write_pty};
 use super::{loop_client, support};
+use north_domain::NorthDomain;
+use north_domain::{Attachment, InvocationId, ResourceRef};
 use north_extension_host::InstanceRoot;
 use raep_client::Client;
 use raep_net::NetworkCarrier;
-use north_domain::{Attachment, InvocationId, ResourceRef};
 use std::net::SocketAddr;
 use std::time::Duration;
 use support::R;

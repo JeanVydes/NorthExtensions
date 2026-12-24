@@ -1,7 +1,7 @@
 //! Conversation operation checks for the full production composition.
-use north_domain::NorthDomain;
 use super::production::{invoke, invoke_with, returned, returned_with};
 use super::support::R;
+use north_domain::NorthDomain;
 use raep_client::Client;
 use raep_net::NetworkCarrier;
 use raep_types::{Attachment, InvocationId, Response};
@@ -223,25 +223,4 @@ pub(super) struct ListedConversation {
 pub(super) struct ReadInput<'a> {
     pub(super) conversation: &'a str,
 }
-#[derive(Deserialize)]
-pub(super) struct ReadOutput {
-    pub(super) conversation: String,
-    pub(super) entries: Vec<Entry>,
-}
-#[derive(Deserialize)]
-pub(super) struct Entry {
-    pub(super) role: String,
-    pub(super) provenance: String,
-    pub(super) text: String,
-    pub(super) tool_calls: Vec<Call>,
-    pub(super) tool_results: Vec<ToolResult>,
-}
-#[derive(Deserialize)]
-pub(super) struct Call {
-    pub(super) name: String,
-}
-#[derive(Deserialize)]
-pub(super) struct ToolResult {
-    pub(super) is_error: bool,
-    pub(super) text: String,
-}
+pub(super) use north_conversations_contract::ReadConversationOutput as ReadOutput;

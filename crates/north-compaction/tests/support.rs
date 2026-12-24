@@ -162,8 +162,9 @@ pub async fn open_store() -> R<TestStore> {
     let root = InstanceRoot::for_config(&cfg)?;
     root.ensure_layout()?;
     let digest = ManifestDigest::parse_hex("ab".repeat(32))?;
-    let conv_manifest =
-        manifest::parse(include_bytes!("../../north-conversations-jsonl/extension.toml"))?;
+    let conv_manifest = manifest::parse(include_bytes!(
+        "../../north-conversations-jsonl/extension.toml"
+    ))?;
     let cap_manifest = manifest::parse(
         br#"[extension]
 id = "example.capture"

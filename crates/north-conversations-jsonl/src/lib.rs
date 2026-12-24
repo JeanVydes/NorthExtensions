@@ -14,6 +14,7 @@ pub mod config;
 pub mod storage;
 
 mod extension;
+pub(crate) mod model;
 
 pub use config::{PluginConfig, StorageBackend, StorageConfig, initialize_config, read_config};
 pub use extension::extension;

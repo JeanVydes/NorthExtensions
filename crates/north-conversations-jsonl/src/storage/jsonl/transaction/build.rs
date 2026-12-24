@@ -1,10 +1,11 @@
 //! Incremental construction of one new segment file.
 
 use super::encode_checked;
+use crate::model::Commit;
 use crate::storage::jsonl::codec::{commit_hasher, digest_of, frame_commit_line};
 use crate::storage::jsonl::filesystem::{backend, write_and_sync};
 use norte_core::Digest;
-use north_conversations::{Commit, ItemId, ResourceLimit, StoreError};
+use north_conversations::{ItemId, ResourceLimit, StoreError};
 use sha2::{Digest as _, Sha256};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
@@ -60,10 +61,7 @@ impl SegmentBuilder {
     }
 
     /// Encodes and writes one record without synchronizing yet.
-    pub fn push(
-        &mut self,
-        record: &north_conversations::ConversationRecord,
-    ) -> Result<(), StoreError> {
+    pub fn push(&mut self, record: &crate::model::ConversationRecord) -> Result<(), StoreError> {
         // Uniform capacity: this record, the coming commit record, and the
         // two records a future transition needs must all fit the segment.
         let prospective = self
@@ -143,10 +141,10 @@ impl SegmentBuilder {
             digest_of(hasher)?
         };
         commit.digest = digest;
-        let commit_record = north_conversations::ConversationRecord {
+        let commit_record = crate::model::ConversationRecord {
             id: commit_id,
             sequence,
-            data: north_conversations::ConversationItem::Commit(commit.clone()),
+            data: crate::model::ConversationItem::Commit(commit.clone()),
         };
         let bytes = encode_checked(&commit_record, self.max_record_bytes)?;
         let transaction_total = self

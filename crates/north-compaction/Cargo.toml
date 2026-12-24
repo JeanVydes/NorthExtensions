@@ -26,9 +26,9 @@ tokio-util = { workspace = true }
 toml = { workspace = true }
 
 [dev-dependencies]
-north-domain = { git = "https://github.com/JeanVydes/North", rev = "e1f4c7521d5179a7d318459335e943b371961c5b", version = "=0.1.0" }
+north-domain = { git = "https://github.com/JeanVydes/North", rev = "19def986ba6001e7630e5a5fc8630a25d7c0f079", version = "=0.1.0" }
 north-conversations-jsonl = { path = "../north-conversations-jsonl", version = "=0.1.0" }
-north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "e1f4c7521d5179a7d318459335e943b371961c5b", version = "=0.1.0" }
+north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "19def986ba6001e7630e5a5fc8630a25d7c0f079", version = "=0.1.0" }
 north-runtime = { workspace = true }
 north-selection = { workspace = true }
 raep-client = { git = "https://github.com/JeanVydes/RAEP", rev = "494e03861143362e46f063eb85ccb1d391e5d843", version = "=0.2.0" }

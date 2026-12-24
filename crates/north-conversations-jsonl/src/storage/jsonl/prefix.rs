@@ -5,11 +5,9 @@
 //! payload accumulation or clone of unrelated messages occurs.
 
 use crate::config::StorageConfig;
+use crate::model::{ConversationItem, ConversationRecord};
 use crate::storage::jsonl::transaction::SegmentBuilder;
-use north_conversations::{
-    ConversationId, ConversationItem, ConversationRecord, ItemId, MessageBoundary, SegmentId,
-    StoreError,
-};
+use north_conversations::{ConversationId, ItemId, MessageBoundary, SegmentId, StoreError};
 use std::path::Path;
 
 /// One prefix copy request over a published segment.

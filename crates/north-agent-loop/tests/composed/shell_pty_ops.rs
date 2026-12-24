@@ -1,13 +1,13 @@
 //! Low-level typed RAEP PTY helpers shared by `composed/shell_pty.rs`.
 
-use north_domain::NorthDomain;
 use super::shell_client::{
     JobResponseWire, ProjectionWire, ShellInput, TerminalPayload, call_shell_op, decode_response,
 };
 use super::support::R;
+use north_domain::NorthDomain;
+use north_domain::{Attachment, ResourceRef};
 use raep_client::Client;
 use raep_net::NetworkCarrier;
-use north_domain::{Attachment, ResourceRef};
 
 pub(super) async fn read_until(
     client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>,

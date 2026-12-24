@@ -4,20 +4,22 @@ use super::loop_client_dto::{
     ObserveInput, Outcome, ReceiptDto, RemoveInput, StatusDto, TaskInput,
 };
 use super::support::{R, TOKEN};
-use north_domain::{Domain, NorthDomain, NorthSessionTarget};
-use raep_client::Client;
-use raep_net::{Endpoint, NetworkCarrier};
 use north_domain::{
     AttachAccess, AttachRequest, Attachment, ClientId, ContractVersion, DiscoverRequest, Envelope,
     ExtensionName, Frame, FrameId, InvocationId, InvocationOutcome, InvokeRequest, Negotiate,
     OperationContractId, Request, ResourceRef, Response, SessionTarget,
 };
+use north_domain::{Domain, NorthDomain, NorthSessionTarget};
+use raep_client::Client;
+use raep_net::{Endpoint, NetworkCarrier};
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
 
 pub(super) use super::loop_client_dto::{MediaSourceInput, PartInput};
 
-pub(super) async fn connect(address: SocketAddr) -> R<Client<NorthDomain, NetworkCarrier<NorthDomain>>> {
+pub(super) async fn connect(
+    address: SocketAddr,
+) -> R<Client<NorthDomain, NetworkCarrier<NorthDomain>>> {
     connect_with_token(address, TOKEN).await
 }
 
@@ -34,7 +36,10 @@ pub(super) async fn connect_with_token(
     Ok(Client::connect(endpoint.websocket::<NorthDomain>().await?, offer, 16).await?)
 }
 
-async fn exchange(client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>, request: Request) -> R<Response> {
+async fn exchange(
+    client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>,
+    request: Request,
+) -> R<Response> {
     let id = client
         .send(Envelope::new(FrameId::generate(), 0, (), request))
         .await?;
@@ -45,7 +50,9 @@ async fn exchange(client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>,
     Ok(reply.message)
 }
 
-pub(super) async fn attach(client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>) -> R<Attachment> {
+pub(super) async fn attach(
+    client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>,
+) -> R<Attachment> {
     let Response::Discovery(catalog) =
         exchange(client, Request::Discover(DiscoverRequest {})).await?
     else {

@@ -7,10 +7,11 @@ pub(crate) mod rules;
 pub(crate) mod scan;
 pub(crate) mod validate;
 
+use crate::model::{CommitKind, ConversationItem};
 use norte_core::Digest;
 use north_conversations::{
-    CommitKind, ContentRevision, ConversationId, ConversationItem, ConversationMetadata, ItemId,
-    OperationId, Revision, SegmentId, Sequence,
+    ContentRevision, ConversationId, ConversationMetadata, ItemId, OperationId, Revision,
+    SegmentId, Sequence,
 };
 use std::collections::HashSet;
 

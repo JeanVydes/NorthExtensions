@@ -86,19 +86,6 @@ fn manifest_matches_package_and_contract() -> Check {
             .map(|provided| provided.version.to_string()),
         Some(ConversationsContract::VERSION.to_owned())
     );
-    for name in [
-        "north.conversations.create",
-        "north.conversations.list",
-        "north.conversations.read",
-    ] {
-        assert_eq!(
-            manifest
-                .provides
-                .get(name)
-                .map(|provided| provided.version.to_string()),
-            Some("0.1.0".to_owned())
-        );
-    }
     assert_eq!(
         manifest
             .requires

@@ -4,11 +4,12 @@
 //! segment; prepared but unreachable files never become the head.
 
 use crate::config::StorageConfig;
+use crate::model::CommitKind;
 use crate::storage::jsonl::cache::FileStamp;
 use crate::storage::jsonl::filesystem::ensure_plain_dir;
 use crate::storage::jsonl::layout::Layout;
 use crate::storage::jsonl::recovery::scan::{CommitInfo, SegmentScan, scan_segment};
-use north_conversations::{CommitKind, ConversationId, CorruptionReason, SegmentId, StoreError};
+use north_conversations::{ConversationId, CorruptionReason, SegmentId, StoreError};
 use std::collections::HashSet;
 use std::sync::Arc;
 

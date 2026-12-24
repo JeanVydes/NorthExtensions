@@ -3,7 +3,8 @@
 use super::CodecError;
 use super::commit::CommitWire;
 use super::metadata::MetadataWire;
-use north_conversations::{ConversationItem, ConversationRecord, ItemId, Sequence};
+use crate::model::{ConversationItem, ConversationRecord};
+use north_conversations::{ItemId, Sequence};
 use serde::{Deserialize, Serialize};
 use std::str::FromStr;
 
@@ -114,8 +115,7 @@ impl TryFrom<RecordWire> for ConversationRecord {
                 }
             }
             ItemWire::Commit(commit) => ConversationItem::Commit(
-                north_conversations::Commit::try_from(commit)
-                    .map_err(|_| CodecError::InvalidCommit)?,
+                crate::model::Commit::try_from(commit).map_err(|_| CodecError::InvalidCommit)?,
             ),
         };
         Ok(Self {

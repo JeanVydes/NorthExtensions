@@ -1,11 +1,12 @@
 //! Per-line decoding, classification, and group buffering for scans.
 
+use crate::model::{ConversationItem, ConversationRecord};
 use crate::storage::jsonl::codec::{CodecError, decode_line};
 use crate::storage::jsonl::filesystem::LineEnd;
 use crate::storage::jsonl::recovery::validate::{Buffered, Partial, check_schema};
 use north_conversations::{
-    ContentRevision, ConversationId, ConversationItem, ConversationRecord, CorruptionReason,
-    ItemId, Revision, SegmentId, Sequence, StoreError,
+    ContentRevision, ConversationId, CorruptionReason, ItemId, Revision, SegmentId, Sequence,
+    StoreError,
 };
 use std::collections::HashSet;
 

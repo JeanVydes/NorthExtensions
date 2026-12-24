@@ -27,7 +27,7 @@ uuid.workspace = true
 north-extension-api.workspace = true
 north-inference-api.workspace = true
 north-tools = { path = "../north-tools", version = "=0.1.0" }
-north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "e1f4c7521d5179a7d318459335e943b371961c5b", version = "=0.1.0" }
+north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "19def986ba6001e7630e5a5fc8630a25d7c0f079", version = "=0.1.0" }
 norte-core.workspace = true
 semver.workspace = true
 serde_json.workspace = true

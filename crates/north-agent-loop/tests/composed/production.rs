@@ -1,21 +1,23 @@
 //! Configuration helpers and typed RAEP DTOs for the full production composition.
 use super::shell_client;
 use super::support::{R, TOKEN, write};
-use north_extension_api::ExtensionId;
-use north_extension_host::InstanceRoot;
-use north_domain::{Domain, NorthDomain, NorthSessionTarget};
-use raep_client::Client;
-use raep_net::{Endpoint, NetworkCarrier};
 use north_domain::{
     AttachAccess, AttachRequest, Attachment, ClientId, ContractVersion, DiscoverRequest,
     ExtensionName, InvocationId, InvocationOutcome, InvokeRequest, Negotiate, OperationContractId,
     Request, ResourceRef, Response, SessionTarget,
 };
+use north_domain::{Domain, NorthDomain, NorthSessionTarget};
+use north_extension_api::ExtensionId;
+use north_extension_host::InstanceRoot;
+use raep_client::Client;
+use raep_net::{Endpoint, NetworkCarrier};
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 use std::path::Path;
 
-pub(super) async fn connect(address: std::net::SocketAddr) -> R<Client<NorthDomain, NetworkCarrier<NorthDomain>>> {
+pub(super) async fn connect(
+    address: std::net::SocketAddr,
+) -> R<Client<NorthDomain, NetworkCarrier<NorthDomain>>> {
     let endpoint = Endpoint::new(&format!("http://{address}"), TOKEN)?;
     let offer = Negotiate {
         client: ClientId::generate(),
@@ -25,7 +27,9 @@ pub(super) async fn connect(address: std::net::SocketAddr) -> R<Client<NorthDoma
     Ok(Client::connect(endpoint.websocket::<NorthDomain>().await?, offer, 16).await?)
 }
 
-pub(super) async fn attach(client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>) -> R<Attachment> {
+pub(super) async fn attach(
+    client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>,
+) -> R<Attachment> {
     let Response::Discovery(catalog) =
         shell_client::exchange(client, Request::Discover(DiscoverRequest {})).await?
     else {

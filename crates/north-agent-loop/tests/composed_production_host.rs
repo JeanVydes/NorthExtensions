@@ -111,30 +111,43 @@ async fn composed_production_composition_exercises_official_extensions() -> R {
         },
     )
     .await?;
-    assert!(
-        history
-            .entries
-            .iter()
-            .any(|entry| entry.role == "assistant" && entry.provenance == "model")
-    );
+    use norte_core::{Part, Role};
+    use north_conversations_contract::MessageProvenanceWire;
     assert!(history.entries.iter().any(|entry| {
-        entry.role == "tool"
-            && entry.provenance == "extension"
-            && entry
-                .tool_results
-                .iter()
-                .any(|result| !result.is_error && !result.text.is_empty())
+        entry.message.role == Role::Assistant
+            && entry.provenance == MessageProvenanceWire::Model
+    }));
+    assert!(history.entries.iter().any(|entry| {
+        entry.message.role == Role::Tool
+            && matches!(entry.provenance, MessageProvenanceWire::Extension(_))
+            && entry.message.parts.iter().any(|part| matches!(
+                part,
+                Part::ToolResult(result)
+                    if !result.is_error
+                        && result.parts.iter().any(|nested| matches!(
+                            nested,
+                            Part::Text(text) if !text.text.is_empty()
+                        ))
+            ))
     }));
     for name in ["write", "read", "edit", "search"] {
         assert!(
-            history
-                .entries
-                .iter()
-                .any(|entry| entry.tool_calls.iter().any(|call| call.name == name)),
+            history.entries.iter().any(|entry| {
+                entry.message.parts.iter().any(|part| matches!(
+                    part,
+                    Part::ToolCall(call) if call.name.as_str() == name
+                ))
+            }),
             "missing tool call {name}"
         );
     }
-    assert!(history.entries.iter().any(|entry| !entry.text.is_empty()));
+    assert!(history.entries.iter().any(|entry| {
+        entry
+            .message
+            .parts
+            .iter()
+            .any(|part| matches!(part, Part::Text(text) if !text.text.is_empty()))
+    }));
 
     // The same composition exposes Shell/PTY and Compaction operations.
     let shell: ShellList = returned(

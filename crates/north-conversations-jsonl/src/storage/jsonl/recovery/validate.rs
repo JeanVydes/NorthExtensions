@@ -2,11 +2,11 @@
 
 use super::scan::{CommitInfo, ScannedEntry, Tail};
 use super::{MetadataDiff, first_metadata_valid, kind_shape_valid, metadata_diff};
+use crate::model::{Commit, CommitKind, ConversationItem, ConversationRecord};
 use crate::storage::jsonl::codec::commit_digest;
 use north_conversations::{
-    Commit, CommitKind, ContentRevision, ConversationId, ConversationItem, ConversationMetadata,
-    ConversationRecord, CorruptionReason, ItemId, OperationId, Revision, SegmentId, Sequence,
-    StoreError,
+    ContentRevision, ConversationId, ConversationMetadata, CorruptionReason, ItemId, OperationId,
+    Revision, SegmentId, Sequence, StoreError,
 };
 use std::collections::HashSet;
 

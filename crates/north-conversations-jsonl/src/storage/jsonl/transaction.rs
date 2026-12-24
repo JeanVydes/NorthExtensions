@@ -28,7 +28,7 @@ pub(crate) fn validate_unique(messages: &[NewMessage]) -> Result<(), StoreError>
 
 /// Encodes a record, enforcing the per-record bound.
 pub(crate) fn encode_checked(
-    record: &north_conversations::ConversationRecord,
+    record: &crate::model::ConversationRecord,
     max_record_bytes: usize,
 ) -> Result<Vec<u8>, StoreError> {
     let bytes = encode_record(record).map_err(|_| {

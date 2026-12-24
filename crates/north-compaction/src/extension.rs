@@ -9,26 +9,10 @@ use north_agent_loop::{
     ContextTransition,
 };
 use north_conversations::ConversationsContract;
-use north_extension_api::{
-    Extension, ExtensionContext, ExtensionError, ExtensionId, ServiceContract,
-};
+use north_extension_api::{Extension, ExtensionContext, ExtensionError, ExtensionId};
 use north_inference_api::{InferenceContract, ModelCatalogContract};
 use north_operation_api::OperationContract;
 use std::sync::Arc;
-
-struct CompactOpMarker;
-impl ServiceContract for CompactOpMarker {
-    const ID: &'static str = "north.compaction.compact";
-    const VERSION: &'static str = "0.1.0";
-    type Service = ();
-}
-
-struct StatusOpMarker;
-impl ServiceContract for StatusOpMarker {
-    const ID: &'static str = "north.compaction.status";
-    const VERSION: &'static str = "0.1.0";
-    type Service = ();
-}
 
 struct DeniedContext;
 
@@ -102,8 +86,6 @@ impl Extension for CompactionExtension {
                 Arc::new(DeniedContext)
             }
         })?;
-        context.publish::<CompactOpMarker>(Arc::new(()))?;
-        context.publish::<StatusOpMarker>(Arc::new(()))?;
         self.engine = Some(engine);
         Ok(())
     }

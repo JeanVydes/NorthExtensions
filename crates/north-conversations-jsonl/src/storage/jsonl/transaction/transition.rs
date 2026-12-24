@@ -8,15 +8,15 @@
 use super::append::{truncate_tail, write_group};
 use super::{check_transaction, encode_checked};
 use crate::config::StorageConfig;
+use crate::model::{Commit, CommitKind, ConversationRecord};
 use crate::storage::jsonl::codec::commit_digest;
 use crate::storage::jsonl::filesystem::{remove_tree, rename_no_overwrite, sync_dir};
 use crate::storage::jsonl::layout::Layout;
 use crate::storage::jsonl::recovery::scan::{Tail, scan_segment};
 use norte_core::Digest;
 use north_conversations::{
-    Commit, CommitKind, CommitReceipt, ContentRevision, ConversationId, ConversationMetadata,
-    ConversationRecord, InvalidInput, ItemId, OperationId, ResourceLimit, Revision, SegmentId,
-    StoreError,
+    CommitReceipt, ContentRevision, ConversationId, ConversationMetadata, InvalidInput, ItemId,
+    OperationId, ResourceLimit, Revision, SegmentId, StoreError,
 };
 use std::path::PathBuf;
 
@@ -80,7 +80,7 @@ pub(crate) fn publish_transition(
     let metadata_record = ConversationRecord {
         id: metadata_id,
         sequence: north_conversations::Sequence::new(metadata_sequence),
-        data: north_conversations::ConversationItem::Metadata(metadata),
+        data: crate::model::ConversationItem::Metadata(metadata),
     };
     let metadata_line = encode_checked(&metadata_record, config.max_record_bytes.get())?;
     let commit_id = ItemId::generate();
@@ -110,7 +110,7 @@ pub(crate) fn publish_transition(
     let commit_record = ConversationRecord {
         id: commit_id,
         sequence: commit_sequence,
-        data: north_conversations::ConversationItem::Commit(commit.clone()),
+        data: crate::model::ConversationItem::Commit(commit.clone()),
     };
     let commit_line = encode_checked(&commit_record, config.max_record_bytes.get())?;
     let lines = vec![metadata_line, commit_line];

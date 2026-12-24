@@ -3,6 +3,7 @@
 use super::append::{resync, truncate_tail, write_group};
 use super::{check_transaction, digest_rename, encode_checked};
 use crate::config::StorageConfig;
+use crate::model::{Commit, CommitKind, ConversationItem, ConversationRecord};
 use crate::storage::jsonl::codec::commit_digest;
 use crate::storage::jsonl::create::receipt_from;
 use crate::storage::jsonl::layout::Layout;
@@ -11,8 +12,7 @@ use crate::storage::jsonl::navigation::load_chain;
 use crate::storage::jsonl::recovery::scan::Tail;
 use norte_core::Digest;
 use north_conversations::{
-    Commit, CommitKind, CommitReceipt, ConversationItem, ConversationRecord, ItemId,
-    RenameConversation, ResourceLimit, SegmentId, StoreError, Wait,
+    CommitReceipt, ItemId, RenameConversation, ResourceLimit, SegmentId, StoreError, Wait,
 };
 
 /// Executes one rename commit; no logical writer is required.

@@ -5,6 +5,7 @@
 //! without accumulating the source history in memory.
 
 use crate::config::StorageConfig;
+use crate::model::{ConversationItem, ConversationRecord};
 use crate::storage::jsonl::create::{
     begin_staged, discard_staged, finish_and_publish_root, receipt_from, root_metadata,
 };
@@ -13,10 +14,7 @@ use crate::storage::jsonl::locking::acquire_commit_pair;
 use crate::storage::jsonl::navigation::load_chain;
 use crate::storage::jsonl::prefix::{PrefixCopy, copy_prefix};
 use crate::storage::jsonl::transaction::SegmentBuilder;
-use north_conversations::{
-    CommitReceipt, ConversationItem, ConversationRecord, ForkConversation, ItemId, SegmentId,
-    StoreError, Wait,
-};
+use north_conversations::{CommitReceipt, ForkConversation, ItemId, SegmentId, StoreError, Wait};
 
 /// Executes the fork operation.
 pub(crate) fn execute_fork(

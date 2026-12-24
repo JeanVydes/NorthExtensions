@@ -14,10 +14,10 @@ use super::GroupState;
 use super::validate::{Partial, apply_commit};
 pub(crate) use super::{CommitInfo, ScannedEntry, SegmentScan, Tail};
 use crate::config::StorageConfig;
+use crate::model::ConversationItem;
 use crate::storage::jsonl::filesystem::{BoundedLines, open_read};
 use north_conversations::{
-    ConversationId, ConversationItem, CorruptionReason, OperationId, SegmentId, Sequence,
-    StoreError,
+    ConversationId, CorruptionReason, OperationId, SegmentId, Sequence, StoreError,
 };
 use sha2::{Digest as _, Sha256};
 use std::collections::HashSet;

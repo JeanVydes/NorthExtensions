@@ -1,6 +1,7 @@
 //! Atomic creation of a conversation (also the fork publication path).
 
 use crate::config::StorageConfig;
+use crate::model::{Commit, CommitKind, ConversationItem, ConversationRecord};
 use crate::storage::jsonl::filesystem::{
     create_exclusive, ensure_dir, reject_existing, remove_tree, sync_dir,
 };
@@ -10,9 +11,8 @@ use crate::storage::jsonl::navigation::load_chain;
 use crate::storage::jsonl::transaction::{SegmentBuilder, digest_create, validate_unique};
 use norte_core::Digest;
 use north_conversations::{
-    Commit, CommitKind, CommitReceipt, ContentRevision, ConversationId, ConversationItem,
-    ConversationMetadata, ConversationRecord, CreateConversation, ItemId, OperationId, Revision,
-    SCHEMA_VERSION, SegmentId, StoreError, Wait,
+    CommitReceipt, ContentRevision, ConversationId, ConversationMetadata, CreateConversation,
+    ItemId, OperationId, Revision, SCHEMA_VERSION, SegmentId, StoreError, Wait,
 };
 use std::path::{Path, PathBuf};
 

@@ -64,6 +64,7 @@ pub(crate) fn write_group_to(
 
 use super::{check_transaction, digest_append, encode_checked, validate_unique};
 use crate::config::StorageConfig;
+use crate::model::{Commit, CommitKind, ConversationItem, ConversationRecord};
 use crate::storage::jsonl::codec::commit_digest;
 use crate::storage::jsonl::create::receipt_from;
 use crate::storage::jsonl::layout::Layout;
@@ -72,8 +73,7 @@ use crate::storage::jsonl::navigation::load_chain;
 use crate::storage::jsonl::recovery::scan::Tail;
 use norte_core::Digest;
 use north_conversations::{
-    AppendMessages, Commit, CommitKind, CommitReceipt, ConversationItem, ConversationRecord,
-    InvalidInput, ItemId, ResourceLimit, SegmentId, Wait,
+    AppendMessages, CommitReceipt, InvalidInput, ItemId, ResourceLimit, SegmentId, Wait,
 };
 
 /// Executes one append commit for a validated writer's conversation.

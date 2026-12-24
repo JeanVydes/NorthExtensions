@@ -1,18 +1,18 @@
 //! Real composed-daemon witness tests for `north-shell` (discovery, W09, W01, W11, W02, W04).
 
-use north_domain::NorthDomain;
 use super::shell_client::{
     JobResponseWire, ShellInput, call_shell_op, decode_response, exchange, install_shell_daemon,
     wait_for_shell_note,
 };
 use super::{daemon, loop_client, loop_setup, support};
+use north_domain::NorthDomain;
+use north_domain::{
+    Attachment, DiscoverRequest, InvocationOutcome, Request, ResourceRef, Response, SideEffect,
+};
 use north_extension_api::ExtensionId;
 use north_extension_host::{InstanceRoot, artifact, lockfile};
 use raep_client::Client;
 use raep_net::NetworkCarrier;
-use north_domain::{
-    Attachment, DiscoverRequest, InvocationOutcome, Request, ResourceRef, Response, SideEffect,
-};
 use std::path::Path;
 use std::time::Duration;
 use support::R;
@@ -64,7 +64,9 @@ pub(super) async fn run_witnesses(
     Ok(())
 }
 
-async fn verify_discovery_and_attach(client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>) -> R<Attachment> {
+async fn verify_discovery_and_attach(
+    client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>,
+) -> R<Attachment> {
     let Response::Discovery(catalog) =
         exchange(client, Request::Discover(DiscoverRequest {})).await?
     else {

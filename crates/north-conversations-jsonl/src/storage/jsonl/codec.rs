@@ -9,10 +9,9 @@ pub(crate) mod commit;
 pub(crate) mod metadata;
 pub(crate) mod record;
 
+use crate::model::{Commit, ConversationRecord};
 use norte_core::Digest;
-use north_conversations::{
-    Commit, ConversationId, ConversationRecord, ItemId, SegmentId, Sequence,
-};
+use north_conversations::{ConversationId, ItemId, SegmentId, Sequence};
 use record::RecordWire;
 use sha2::{Digest as _, Sha256};
 use std::str::FromStr;
@@ -73,7 +72,7 @@ pub(crate) fn digest_of(hasher: Sha256) -> Result<Digest, north_conversations::S
 
 /// Canonical bytes of a commit kind, for digest framing.
 pub(crate) fn kind_bytes(
-    kind: &north_conversations::CommitKind,
+    kind: &crate::model::CommitKind,
 ) -> Result<Vec<u8>, north_conversations::StoreError> {
     serde_json::to_vec(&commit::KindWire::from_kind(kind)).map_err(|error| {
         north_conversations::StoreError::Backend(north_conversations::BackendFailure {

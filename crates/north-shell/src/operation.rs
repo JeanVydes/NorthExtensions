@@ -12,7 +12,6 @@ mod map;
 use crate::jobs::JobRegistry;
 use map::{map_control, map_error, map_query};
 use norte_core::Cancellation;
-use north_extension_api::ServiceContract;
 use north_operation_api::{
     CapabilitySet, ContractVersion, ExtensionName, Idempotency, InvocationContext, InvocationMode,
     InvocationOutcome, InvocationView, NorthDomain, OperationContractId, OperationDescriptor,
@@ -26,35 +25,6 @@ use north_shell_contract::{
 };
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
-
-/// In-process contract matching the `north.shell.query` RAEP operation declaration.
-pub(crate) struct ShellQueryContract;
-
-impl ServiceContract for ShellQueryContract {
-    type Service = dyn ShellQueryService;
-
-    const ID: &'static str = QUERY_NAME;
-    const VERSION: &'static str = QUERY_VERSION;
-}
-
-/// Read-only query service published alongside `north.shell.query`.
-pub(crate) trait ShellQueryService: Send + Sync {}
-
-/// In-process contract matching the `north.shell.jobs` RAEP operation declaration.
-pub(crate) struct ShellJobsContract;
-
-impl ServiceContract for ShellJobsContract {
-    type Service = dyn ShellJobsService;
-
-    const ID: &'static str = JOBS_NAME;
-    const VERSION: &'static str = JOBS_VERSION;
-}
-
-/// Job-control service published alongside `north.shell.jobs`.
-pub(crate) trait ShellJobsService: Send + Sync {}
-
-impl ShellQueryService for JobRegistry {}
-impl ShellJobsService for JobRegistry {}
 
 fn contract_id(name: &str, version: &str) -> Result<OperationContractId, OperationError> {
     Ok(OperationContractId {

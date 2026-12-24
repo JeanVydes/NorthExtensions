@@ -1,9 +1,10 @@
 //! Commit DTOs: canonical scalar spellings only.
 
 use super::CodecError;
+use crate::model::{Commit, CommitKind};
 use jiff::Timestamp;
 use norte_core::Digest;
-use north_conversations::{Commit, CommitKind, ContentRevision, OperationId, Revision, SegmentId};
+use north_conversations::{ContentRevision, OperationId, Revision, SegmentId};
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroU64;
 use std::str::FromStr;
