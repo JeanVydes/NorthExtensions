@@ -59,6 +59,19 @@ impl Storage {
         .map_err(storage)
     }
 
+    /// Releases a writer after a primary operation result, preserving that
+    /// result while reporting a secondary release failure.
+    pub(crate) async fn release_after<T>(
+        &self,
+        writer: ConversationWriter,
+        primary: Result<T, LoopError>,
+    ) -> Result<T, LoopError> {
+        if let Err(error) = self.release_writer(writer).await {
+            eprintln!("north: conversation writer release failed: {error}");
+        }
+        primary
+    }
+
     /// Reads the active segment head.
     pub(crate) async fn head(
         &self,

@@ -298,3 +298,22 @@ async fn revoked_tool_results_are_never_disclosed_or_reexecuted() -> R {
     setup.fixture.stop().await?;
     Ok(())
 }
+
+#[tokio::test]
+async fn disclosure_revocation_alone_blocks_result_after_physical_execution() -> R {
+    let setup = Setup::new().await?;
+    let caller = setup.start().await?;
+    setup.gate.revoke_disclosure();
+    assert!(setup.gate.disclosure_revoked());
+    assert!(!setup.gate.revoked());
+    setup.gate.release()?;
+    let result = tokio::time::timeout(Duration::from_secs(10), caller).await??;
+    assert!(matches!(result, Err(LoopError::DisclosureDenied)));
+    assert_eq!(
+        tools::calls(&setup.fixture.root, "example.tool-provider-a")?,
+        vec!["payload"],
+        "physical effect remained recorded even though disclosure was denied"
+    );
+    setup.fixture.stop().await?;
+    Ok(())
+}

@@ -109,7 +109,7 @@ async fn verify_foreground_and_queries(
     assert_eq!((fg.inferences, fg.tool_calls), (2, 1));
 
     // W11: 160 read-only queries across two sessions never exhaust Memory's MAX_EXECUTIONS (128).
-    // Each session stays under RAEP 5c42b87a's receipts_per_session = 128 cap.
+    // Each session stays under RAEP 494e0386's receipts_per_session = 128 cap.
     let sess = ResourceRef::Session(binding.session.clone());
     for i in 0..80_usize {
         let resp = decode_response(

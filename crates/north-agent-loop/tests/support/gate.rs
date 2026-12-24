@@ -16,6 +16,7 @@ pub struct Gate {
     /// The blocking worker has exited.
     pub finished: Notify,
     revoked: AtomicBool,
+    disclosure_revoked: AtomicBool,
     release: mpsc::Sender<()>,
     receiver: Mutex<Option<mpsc::Receiver<()>>>,
 }
@@ -28,6 +29,7 @@ impl Gate {
             cancelled: Notify::new(),
             finished: Notify::new(),
             revoked: AtomicBool::new(false),
+            disclosure_revoked: AtomicBool::new(false),
             release,
             receiver: Mutex::new(Some(receiver)),
         }
@@ -46,6 +48,21 @@ impl Gate {
     /// Whether the grant has been revoked.
     pub fn revoked(&self) -> bool {
         self.revoked.load(Ordering::SeqCst)
+    }
+
+    /// Revokes only disclosure, leaving execution authorization intact.
+    pub fn revoke_disclosure(&self) {
+        self.disclosure_revoked.store(true, Ordering::SeqCst);
+    }
+
+    /// Whether disclosure has been revoked independently of execution.
+    pub fn disclosure_revoked(&self) -> bool {
+        self.disclosure_revoked.load(Ordering::SeqCst)
+    }
+
+    /// Restores disclosure authorization.
+    pub fn restore_disclosure(&self) {
+        self.disclosure_revoked.store(false, Ordering::SeqCst);
     }
 
     /// Retrieves the gate associated with this provider directory.

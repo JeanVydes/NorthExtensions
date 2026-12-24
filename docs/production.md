@@ -15,11 +15,9 @@ scope = "local"
 
 [daemon.text]
 binding = "primary"
-[daemon.text.descriptor]
-id = "north"
-name = "North"
-description = "North remote session surface"
-resources = []
+
+[agents]
+directory = "/absolute/path/to/agents"
 
 [supervisor]
 parallelism = 4
@@ -48,15 +46,10 @@ bindings = ["primary"]
 [extension_grants."north.compaction"]
 bindings = ["primary"]
 
-[extensions.agents]
-git = "https://github.com/JeanVydes/NorthExtensions"
-rev = "<EXACT_40_CHARACTER_NORTHEXTENSIONS_REV>"
-package = "north-agents"
-
 [extensions.conversations]
 git = "https://github.com/JeanVydes/NorthExtensions"
 rev = "<EXACT_40_CHARACTER_NORTHEXTENSIONS_REV>"
-package = "north-conversations"
+package = "north-conversations-jsonl"
 
 [extensions.filesystem]
 git = "https://github.com/JeanVydes/NorthExtensions"
@@ -86,13 +79,15 @@ For a local `file://` Git source, use the checked-out repository path.
 ## 2. Extension directories
 
 North assigns each extension its directory under
-`<north.toml>.extensions/plugins/<canonical-identity>/`:
+`<north.toml>.extensions/plugins/<canonical-identity>/`.
+The standard Agents registry is a North domain, not an installed extension:
+it is loaded from the `[agents] directory` declared above:
 
-- `north.agents/config.toml`:
+- `config.toml`:
   ```toml
   default = "developer"
   ```
-- `north.agents/agents/developer.toml`:
+- `agents/developer.toml`:
   ```toml
   id = "developer"
   name = "Developer"
@@ -104,6 +99,8 @@ North assigns each extension its directory under
   [[tools.include]]
   extension = "north.shell"
   ```
+
+Installed extension directories under `<north.toml>.extensions/plugins/`:
 - `north.filesystem/config.toml`:
   ```toml
   search_root = "/absolute/path/to/repository"
@@ -139,8 +136,12 @@ North assigns each extension its directory under
 
 Conversation storage (`north.conversations/config.toml`) is initialized with
 typed defaults and may be customized with `[storage]` keys documented in
-[conversations](conversations.md). The agent loop limits and shell/compaction
-budgets are documented in [agent-loop](agent-loop.md), [shell](shell.md) and
+[conversations](conversations.md). `north-conversations-jsonl` is the optional
+physical backend for the standard Conversations domain owned by North. Direct
+`north prompt`/`Submit` uses a service session; Agent Loop execution uses an
+agent session and the explicit `north.agent-loop.execute` operation. The agent
+loop limits and shell/compaction budgets are documented in
+[agent-loop](agent-loop.md), [shell](shell.md) and
 [compaction](compaction.md).
 
 ## 3. Sync and start

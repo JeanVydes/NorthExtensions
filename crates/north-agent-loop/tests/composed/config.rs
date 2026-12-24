@@ -16,29 +16,24 @@ pub(super) fn write_loop_service_config(path: &Path, repo: &Path, rev: &str, reg
 
 /// Standard North Agents directory colocated with a test configuration.
 pub(super) fn agent_root(config_path: &Path) -> std::path::PathBuf {
-    config_path
-        .parent()
-        .map_or_else(|| std::path::PathBuf::from("agents"), |parent| parent.join("agents"))
+    config_path.parent().map_or_else(
+        || std::path::PathBuf::from("agents"),
+        |parent| parent.join("agents"),
+    )
 }
 
 /// Installs a default agent definition in the standard directory.
-pub(super) fn install_agent(
-    config_path: &Path,
-    default: &str,
-    definition: &str,
-) -> R {
+pub(super) fn install_agent(config_path: &Path, default: &str, definition: &str) -> R {
     let root = agent_root(config_path);
-    write(&root.join("config.toml"), &format!("default = \"{default}\"\n"))?;
+    write(
+        &root.join("config.toml"),
+        &format!("default = \"{default}\"\n"),
+    )?;
     write(&root.join(format!("agents/{default}.toml")), definition)?;
     Ok(())
 }
 
-fn loop_config(
-    path: &Path,
-    repo: &Path,
-    rev: &str,
-    registry: Option<&Path>,
-) -> String {
+fn loop_config(path: &Path, repo: &Path, rev: &str, registry: Option<&Path>) -> String {
     let agents = agent_root(path);
     let agents = agents.to_string_lossy();
     let provider = match registry {

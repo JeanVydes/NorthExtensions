@@ -2,7 +2,7 @@
 //! transitions.
 
 use super::RunState;
-use super::history::encoded_size;
+use super::history_budget::encoded_size;
 use crate::LoopError;
 use crate::context_manager::{ContextManagerError, ContextTransition};
 use norte_core::{Message, Part, Role};

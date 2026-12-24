@@ -114,29 +114,32 @@ async fn composed_production_composition_exercises_official_extensions() -> R {
     )
     .await?;
     assert!(history.entries.iter().any(|entry| {
-        entry.message.role == Role::Assistant
-            && entry.provenance == MessageProvenanceWire::Model
+        entry.message.role == Role::Assistant && entry.provenance == MessageProvenanceWire::Model
     }));
     assert!(history.entries.iter().any(|entry| {
         entry.message.role == Role::Tool
             && matches!(entry.provenance, MessageProvenanceWire::Extension(_))
-            && entry.message.parts.iter().any(|part| matches!(
-                part,
-                Part::ToolResult(result)
-                    if !result.is_error
-                        && result.parts.iter().any(|nested| matches!(
-                            nested,
-                            Part::Text(text) if !text.text.is_empty()
-                        ))
-            ))
+            && entry.message.parts.iter().any(|part| {
+                matches!(
+                    part,
+                    Part::ToolResult(result)
+                        if !result.is_error
+                            && result.parts.iter().any(|nested| matches!(
+                                nested,
+                                Part::Text(text) if !text.text.is_empty()
+                            ))
+                )
+            })
     }));
     for name in ["write", "read", "edit", "search"] {
         assert!(
             history.entries.iter().any(|entry| {
-                entry.message.parts.iter().any(|part| matches!(
-                    part,
-                    Part::ToolCall(call) if call.name.as_str() == name
-                ))
+                entry.message.parts.iter().any(|part| {
+                    matches!(
+                        part,
+                        Part::ToolCall(call) if call.name.as_str() == name
+                    )
+                })
             }),
             "missing tool call {name}"
         );

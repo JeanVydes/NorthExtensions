@@ -37,7 +37,7 @@ Provides:
 Requires:
 - `north.operations.contribute` `0.1.0` (host-provided) to expose two RAEP
   operations on `ResourceRef::Session` for the single-principal daemon host
-  (RAEP `5c42b87a` binds all `Request::Invoke` operations to a session
+  (RAEP `494e0386` binds all `Request::Invoke` operations to a session
   attachment):
   - `north.shell.query` `0.1.0` (`SideEffect::ReadOnly`, registered via
     `register_read_only`) for `status`, `output`, `read`, and `list` without
@@ -142,11 +142,11 @@ pass through Norte SDK's `Redactor` before entering `Captured`, `CursorRing`,
 - No durable survival across daemon restarts or crashes.
 - `north.shell.query` uses `register_read_only` and consumes zero
   `north-runtime::Supervisor` / `Memory::admit()` execution slots; however,
-  `RAEP` `5c42b87a` still retains one `OperationReceipt` per `Request::Invoke`
+  `RAEP` `494e0386` still retains one `OperationReceipt` per `Request::Invoke`
   (regardless of `SideEffect::ReadOnly`), bounded by `north-daemon`'s
   `receipts_per_session = 128` (`wire.rs:48`). Polling past 128 calls requires
   opening a new session attachment.
-- **Upstream `RAEP` `5c42b87a` scope limitation (C8-R16):** `raep-server`'s
+- **Upstream `RAEP` `494e0386` scope limitation (C8-R16):** `raep-server`'s
   `dispatch_bound` rejects `Request::Invoke` targeting `ResourceRef::Server`,
   so `north.shell.query` and `north.shell.jobs` are currently bound to
   `ResourceRef::Session` while controlling daemon-owned jobs across sessions

@@ -19,9 +19,8 @@ use norte_core::{
     CallId, Citation, CitationSource, ContinuityAdapter, ContinuityScope, ContinuityToken,
     ExtensionPart, GenerationCapabilities, MediaKind, MediaPart, MediaSource, Message, MimeType,
     Model, ModelId, ModelRef, ModelRequest, ModelStream, Part, ProviderId, ProviderTool,
-    ProviderToolCallPart, ProviderToolResultPart, ReasoningPart, ReasoningVisibility,
-    RefusalPart, Role, TextPart, ToolCallPart, ToolResultPart, WireFamily,
-    no_continuity::NoContinuity,
+    ProviderToolCallPart, ProviderToolResultPart, ReasoningPart, ReasoningVisibility, RefusalPart,
+    Role, TextPart, ToolCallPart, ToolResultPart, WireFamily, no_continuity::NoContinuity,
 };
 use north_agents::empty_registry;
 use north_conversations::{
@@ -54,13 +53,7 @@ use raep_client::Client;
 use raep_net::{Endpoint, NetworkCarrier};
 use raep_ports::BoxFuture;
 use serde::{Serialize, de::DeserializeOwned};
-use std::{
-    any::Any,
-    net::SocketAddr,
-    num::NonZeroUsize,
-    sync::Arc,
-    time::Duration,
-};
+use std::{any::Any, net::SocketAddr, num::NonZeroUsize, sync::Arc, time::Duration};
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
@@ -383,8 +376,7 @@ async fn exercise(
         domain: NorthDomain::identity()?,
         capabilities: vec![],
     };
-    let mut client =
-        Client::connect(endpoint.websocket::<NorthDomain>().await?, offer, 16).await?;
+    let mut client = Client::connect(endpoint.websocket::<NorthDomain>().await?, offer, 16).await?;
     let Response::Discovery(catalog) =
         exchange(&mut client, Request::Discover(DiscoverRequest {})).await?
     else {
@@ -425,12 +417,18 @@ async fn exercise(
         },
     )
     .await?;
-    assert!(listed.conversations.iter().any(|entry| {
-        entry.conversation == seeded.conversation.to_string()
-    }));
-    assert!(listed.conversations.iter().any(|entry| {
-        entry.conversation == created.conversation
-    }));
+    assert!(
+        listed
+            .conversations
+            .iter()
+            .any(|entry| { entry.conversation == seeded.conversation.to_string() })
+    );
+    assert!(
+        listed
+            .conversations
+            .iter()
+            .any(|entry| { entry.conversation == created.conversation })
+    );
 
     let first_page: ReadConversationOutput = invoke(
         &mut client,
@@ -489,7 +487,10 @@ async fn exercise(
     assert_eq!(second_page.snapshot, pinned);
     assert_eq!(second_page.entries.len(), 2);
     let rich_entry = second_page.entries.first().ok_or("missing rich")?;
-    assert_eq!(rich_entry.provenance, north_conversations_contract::MessageProvenanceWire::Model);
+    assert_eq!(
+        rich_entry.provenance,
+        north_conversations_contract::MessageProvenanceWire::Model
+    );
     assert_rich(rich_entry)?;
     assert!(matches!(
         second_page.entries.get(1).and_then(|e| e.message.parts.first()),
@@ -548,7 +549,10 @@ async fn exercise(
         },
     )
     .await?;
-    assert_eq!(renamed.receipt.conversation, seeded.conversation.to_string());
+    assert_eq!(
+        renamed.receipt.conversation,
+        seeded.conversation.to_string()
+    );
 
     let forked: ForkConversationOutput = invoke(
         &mut client,
