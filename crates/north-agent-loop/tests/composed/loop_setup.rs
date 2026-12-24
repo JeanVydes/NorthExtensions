@@ -157,6 +157,13 @@ pub(super) fn prepare() -> R<(
     let config_path = dir.join("north.toml");
     config::write_loop_config(&config_path, &repo, &rev)?;
     install_providers(&config_path, &repo, &rev)?;
+    append(
+        &config_path,
+        &format!(
+            "\n[extensions.shell]\ngit = \"file://{}\"\nrev = \"{rev}\"\npackage = \"north-shell\"\n",
+            repo.display()
+        ),
+    )?;
     let instance = support::root(&config_path)?;
     config::install_agent(
         &config_path,

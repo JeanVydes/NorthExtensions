@@ -145,6 +145,27 @@ pub(super) async fn attach(
     }
 }
 
+/// Reattach to the same session after the previous transport disconnected.
+pub(super) async fn reattach(
+    client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>,
+    session: &north_domain::SessionId,
+) -> R<Attachment> {
+    let response = exchange(
+        client,
+        Request::Attach(AttachRequest {
+            target: SessionTarget::Existing(session.clone()),
+            access: AttachAccess::AcquireController,
+            invocation: InvocationId::generate(),
+            after: None,
+        }),
+    )
+    .await?;
+    match response {
+        Response::Attached(binding) => Ok(binding),
+        other => Err(format!("reattachment rejected: {other:?}").into()),
+    }
+}
+
 async fn invoke_op<I: Serialize>(
     client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>,
     binding: &Attachment,

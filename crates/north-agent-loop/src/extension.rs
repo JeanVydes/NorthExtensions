@@ -52,8 +52,7 @@ impl Extension for AgentLoopExtension {
         service.start_notifications(notification_sources);
         // The RAEP operation boundary is authenticated by North as the host
         // principal, so it receives the principal-scoped service directly.
-        let principal = Arc::clone(&service) as Arc<dyn crate::AgentLoop>;
-        let source = crate::operation::AgentOperationSource::source(principal)
+        let source = crate::operation::AgentOperationSource::source(Arc::clone(&service))
             .map_err(|error| ExtensionError::message(format!("agent loop operation: {error}")))?;
         operations
             .contribute(source)

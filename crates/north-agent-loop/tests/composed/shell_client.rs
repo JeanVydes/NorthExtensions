@@ -1,10 +1,6 @@
 //! Typed RAEP wire client and setup helpers for composed `north-shell` witnesses.
 
 use super::{config, icr, loop_setup, support};
-use north_conversations::{
-    ConversationId, ConversationStore, MessageEntry, PageLimit, ReadRequest, Wait,
-};
-use north_conversations_jsonl::{StorageConfig, storage::jsonl::JsonlStore};
 use north_domain::NorthDomain;
 use north_domain::{
     Attachment, ContractVersion, Envelope, ExtensionName, Frame, FrameId, InvocationId,
@@ -17,48 +13,7 @@ use raep_net::NetworkCarrier;
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 use std::path::Path;
-use std::str::FromStr;
-use std::time::Duration;
 use support::{R, write};
-
-pub(super) async fn wait_for_shell_note(
-    instance: &InstanceRoot,
-    conversation: &str,
-    needle: &str,
-) -> R<bool> {
-    let conv_dir = instance.extension_dir(&ExtensionId::new("north.conversations")?);
-    let shell_ext =
-        north_conversations::MessageProvenance::Extension(ExtensionId::new("north.shell")?);
-    for _ in 0..80 {
-        let entries = read_entries(&conv_dir, conversation)?;
-        if entries
-            .iter()
-            .any(|e| e.provenance == shell_ext && e.message.text().contains(needle))
-        {
-            return Ok(true);
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    Ok(false)
-}
-
-pub(super) fn read_entries(root: &Path, conversation: &str) -> R<Vec<MessageEntry>> {
-    let store = JsonlStore::open(root, StorageConfig::default())?;
-    let wait = Wait::new(Duration::from_secs(5));
-    let snapshot = store
-        .head(ConversationId::from_str(conversation)?, &wait)?
-        .ok_or("missing history")?;
-    Ok(store
-        .read(
-            ReadRequest {
-                snapshot,
-                after: None,
-                limit: PageLimit::new(64)?,
-            },
-            &wait,
-        )?
-        .entries)
-}
 
 #[derive(Serialize)]
 struct ShellInvocation<'a, I> {

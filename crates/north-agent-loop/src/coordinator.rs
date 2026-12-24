@@ -3,6 +3,7 @@
 //! All state transitions happen under a single fast non-blocking mutex that is
 //! never held across `.await`.
 
+mod authority;
 mod control;
 mod handoff;
 mod reclaim;
@@ -73,6 +74,7 @@ impl Coordinator {
         if self.shutting_down {
             return Err(LoopError::ShuttingDown);
         }
+        self.check_authority(&input)?;
         let key = (input.conversation, input.input);
         // Prefer the current state if an execution advanced during the store
         // lookup. An evicted or removed prior receipt must never start fresh work.
@@ -212,6 +214,7 @@ impl Coordinator {
                 let record = Arc::new(ExecutionRecord::new(
                     replacement_id,
                     conv,
+                    input.authority.clone(),
                     limits.max_observations_per_execution.get(),
                     limits.max_observation_bytes.get(),
                 ));

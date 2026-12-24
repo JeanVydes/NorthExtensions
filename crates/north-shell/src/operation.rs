@@ -4,7 +4,7 @@
 //!   `register_read_only`) for `status`, `output`, and `list` without consuming
 //!   supervisor admissions.
 //! - `north.shell.jobs` `0.1.0` (`SideEffect::Mutating`, registered via
-//!   `register_supervised`) for `wait`, `detach`, and `cancel`.
+//!   `register_retained`, 64 KiB / 60s) for `wait`, `detach`, and `cancel`.
 
 #[path = "operation_map.rs"]
 mod map;
@@ -16,13 +16,14 @@ use north_operation_api::{
     CapabilitySet, ContractVersion, ExtensionName, Idempotency, InvocationContext, InvocationMode,
     InvocationOutcome, InvocationView, NorthDomain, OperationContractId, OperationDescriptor,
     OperationError, OperationHandler, OperationRegistrar, OperationSource, OperationSpec,
-    ResourceKind, ResourceRef, RuntimeError, RuntimeFuture, Scope, ScopeCheck, SideEffect,
-    StandardScope, SupervisedWork,
+    ResourceKind, ResourceRef, RetentionSpec, RuntimeError, RuntimeFuture, Scope, ScopeCheck,
+    SideEffect, StandardScope, SupervisedWork,
 };
 use north_shell_contract::{
     JOBS_NAME, JOBS_VERSION, JobControl, JobQuery, JobResponse, QUERY_NAME, QUERY_VERSION,
     jobs_input_schema, output_schema, query_input_schema,
 };
+use std::num::{NonZeroU64, NonZeroUsize};
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
@@ -87,10 +88,17 @@ impl OperationSource for QueryOperationSource {
 
 impl OperationSource for JobsOperationSource {
     fn register(&self, registrar: &mut OperationRegistrar<'_>) -> Result<(), OperationError> {
-        registrar.register_supervised(ShellJobsOperation {
-            registry: Arc::clone(&self.registry),
-            id: self.id.clone(),
-        })
+        let policy = RetentionSpec {
+            max_bytes: NonZeroUsize::new(64 * 1024).ok_or(OperationError::Unavailable)?,
+            ttl_millis: NonZeroU64::new(60_000).ok_or(OperationError::Unavailable)?,
+        };
+        registrar.register_retained(
+            ShellJobsOperation {
+                registry: Arc::clone(&self.registry),
+                id: self.id.clone(),
+            },
+            policy,
+        )
     }
 
     fn authorize(&self, check: &ScopeCheck) -> bool {

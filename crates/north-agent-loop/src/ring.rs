@@ -12,6 +12,7 @@ use crate::error::LoopError;
 use crate::identity::{LoopExecutionId, ObservationCursor};
 use crate::observe::{ObservationEvent, ObservationPage, ObservationRecord, ObserveRequest};
 use crate::outcome::{ExecutionPhase, RunOutcome, RunTermination};
+use crate::service::OperationAuthority;
 use north_conversations::ConversationId;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -19,6 +20,7 @@ use tokio::sync::Notify;
 
 /// Shared handle to one execution's bounded observation and terminal state.
 pub(crate) struct ExecutionRecord {
+    pub(crate) authority: Option<OperationAuthority>,
     pub(crate) id: LoopExecutionId,
     pub(crate) conversation: ConversationId,
     state: Mutex<RingState>,
@@ -49,10 +51,12 @@ impl ExecutionRecord {
     pub(crate) fn new(
         id: LoopExecutionId,
         conversation: ConversationId,
+        authority: Option<OperationAuthority>,
         capacity: usize,
         max_bytes: usize,
     ) -> Self {
         Self {
+            authority,
             id,
             conversation,
             state: Mutex::new(RingState {

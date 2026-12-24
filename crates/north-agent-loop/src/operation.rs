@@ -7,7 +7,7 @@ mod project;
 mod project_event;
 mod wire_event;
 
-use crate::AgentLoop;
+use crate::service::LoopService;
 use north_agent_loop_contract::{
     EXECUTE_NAME, EXECUTE_VERSION, WireCommand, WireResponse, execute_input_schema,
     execute_output_schema,
@@ -30,14 +30,14 @@ fn operation_id() -> Result<OperationContractId, OperationError> {
 
 /// The loop operation as seen by the host registration capability.
 pub(crate) struct AgentOperationSource {
-    service: Arc<dyn AgentLoop>,
+    service: Arc<LoopService>,
     id: OperationContractId,
 }
 
 impl AgentOperationSource {
     /// Builds a source over one installed loop.
     pub(crate) fn source(
-        service: Arc<dyn AgentLoop>,
+        service: Arc<LoopService>,
     ) -> Result<Arc<dyn OperationSource>, OperationError> {
         Ok(Arc::new(Self {
             service,
@@ -65,7 +65,7 @@ impl OperationSource for AgentOperationSource {
 }
 
 struct AgentOperation {
-    service: Arc<dyn AgentLoop>,
+    service: Arc<LoopService>,
     id: OperationContractId,
 }
 

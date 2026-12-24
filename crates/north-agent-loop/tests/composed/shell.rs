@@ -2,8 +2,8 @@
 
 use super::shell_client::{
     JobResponseWire, ShellInput, call_shell_op, decode_response, exchange, install_shell_daemon,
-    wait_for_shell_note,
 };
+use super::shell_wait::{wait_for_shell_note, wait_for_startup_turn};
 use super::{daemon, loop_client, loop_setup, support};
 use north_domain::NorthDomain;
 use north_domain::{
@@ -33,6 +33,7 @@ pub(super) async fn run_witnesses(
     let address = process.ready_address()?;
     let consumer = instance.extension_dir(&ExtensionId::new("example.loop-consumer")?);
     let conversation = std::fs::read_to_string(consumer.join("conversation.txt"))?;
+    wait_for_startup_turn(instance).await?;
 
     let res = async {
         let mut client = loop_client::connect(address).await?;
@@ -109,7 +110,7 @@ async fn verify_foreground_and_queries(
     assert_eq!((fg.inferences, fg.tool_calls), (2, 1));
 
     // W11: 160 read-only queries across two sessions never exhaust Memory's MAX_EXECUTIONS (128).
-    // Each session stays under RAEP 494e0386's receipts_per_session = 128 cap.
+    // Each session stays under RAEP 90440d05's receipts_per_session = 128 cap.
     let sess = ResourceRef::Session(binding.session.clone());
     for i in 0..80_usize {
         let resp = decode_response(
