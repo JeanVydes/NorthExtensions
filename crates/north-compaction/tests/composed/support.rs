@@ -170,7 +170,7 @@ pub(super) fn prepare_repository(dir: &Path) -> R<(PathBuf, String)> {
     let unauth = repo.join("fixtures/consumers/example-unauth-ctx");
     write(
         &unauth.join("Cargo.toml"),
-        "[package]\nname = \"example-unauth-ctx\"\nversion = \"0.1.0\"\nedition = \"2024\"\nrust-version = \"1.94\"\npublish = false\n\n[dependencies]\nasync-trait = { workspace = true }\nnorth-agent-loop = { path = \"../../../crates/north-agent-loop\", default-features = false }\nnorth-conversations-jsonl = { path = \"../../../crates/north-conversations-jsonl\", default-features = false }\nnorth-extension-api = { workspace = true }\nnorth-inference-api = { workspace = true }\ntokio-util = { workspace = true }\n",
+        "[package]\nname = \"example-unauth-ctx\"\nversion = \"0.1.0\"\nedition = \"2024\"\nrust-version = \"1.94\"\npublish = false\n\n[dependencies]\nasync-trait = { workspace = true }\nnorth-agent-loop = { path = \"../../../crates/north-agent-loop\", default-features = false }\nnorth-conversations = { workspace = true }\nnorth-conversations-jsonl = { path = \"../../../crates/north-conversations-jsonl\", default-features = false }\nnorth-extension-api = { workspace = true }\nnorth-inference-api = { workspace = true }\ntokio-util = { workspace = true }\n",
     )?;
     write(
         &unauth.join("extension.toml"),
