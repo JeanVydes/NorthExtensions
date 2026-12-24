@@ -32,6 +32,7 @@ pub(super) fn loop_consumer_manifest() -> String {
         "north-extension-api = { workspace = true }
 north-tools = { workspace = true }
 north-agent-loop = { path = \"../../../crates/north-agent-loop\" }
+north-conversations = { workspace = true }
 north-conversations-jsonl = { path = \"../../../crates/north-conversations-jsonl\" }
 norte-core = { workspace = true }
 async-trait = { workspace = true }

@@ -177,7 +177,7 @@ pub(super) fn prepare_loop_repository(dir: &Path) -> R<(PathBuf, String)> {
     let (repo, _) = prepare_repository(dir)?;
     let root = repo.join("fixtures/consumers/example-tool-provider-a");
     let manifest = fixtures::provider_manifest("example-tool-provider-a")
-        + "north-conversations-jsonl = { path = \"../../../crates/north-conversations-jsonl\" }\ntokio = { workspace = true }\n";
+        + "north-conversations = { workspace = true }\nnorth-conversations-jsonl = { path = \"../../../crates/north-conversations-jsonl\" }\ntokio = { workspace = true }\n";
     write(&root.join("Cargo.toml"), &manifest)?;
     let extension = fixtures::PROVIDER_A_MANIFEST_TOML.to_owned()
         + "\n[requires.\"north.conversations.store\"]\nversion = \"0.2.0\"\ncardinality = \"exactly-one\"\n";
