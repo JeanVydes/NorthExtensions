@@ -163,7 +163,7 @@ pub async fn open_store() -> R<TestStore> {
     root.ensure_layout()?;
     let digest = ManifestDigest::parse_hex("ab".repeat(32))?;
     let conv_manifest =
-        manifest::parse(include_bytes!("../../north-conversations/extension.toml"))?;
+        manifest::parse(include_bytes!("../../north-conversations-jsonl/extension.toml"))?;
     let cap_manifest = manifest::parse(
         br#"[extension]
 id = "example.capture"
@@ -182,7 +182,7 @@ cardinality = "exactly-one"
             conv_manifest,
             None,
             digest.clone(),
-            north_conversations::extension,
+            north_conversations_jsonl::extension,
         ),
         Registration::new(cap_manifest, None, digest, capture_factory),
     ];

@@ -2,7 +2,7 @@
 
 use super::R;
 use north_agents::AgentsContract;
-use north_conversations::{StorageBackend, StorageConfig};
+use north_conversations_jsonl::{StorageBackend, StorageConfig};
 use north_extension_api::{
     ApiCompatibility, Cardinality, ExtensionId, ExtensionIdentity, ExtensionManifest,
     ExtensionName, ProvidedService, RequiredService, ServiceId,

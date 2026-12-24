@@ -1,4 +1,5 @@
 //! Conversation operation checks for the full production composition.
+use north_domain::NorthDomain;
 use super::production::{invoke, invoke_with, returned, returned_with};
 use super::support::R;
 use raep_client::Client;
@@ -12,7 +13,7 @@ use serde::{Deserialize, Serialize};
 )]
 pub(super) async fn verify(
     address: std::net::SocketAddr,
-    client: &mut Client<NetworkCarrier>,
+    client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>,
     binding: &Attachment,
 ) -> R<String> {
     // Conversations are created and read over RAEP, independent of the RAEP session.

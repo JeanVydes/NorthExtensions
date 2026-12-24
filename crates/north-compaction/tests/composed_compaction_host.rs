@@ -43,7 +43,7 @@ package = "north-agents"
 [extensions.conversations]
 git = "file://{repo}"
 rev = "{rev}"
-package = "north-conversations"
+package = "north-conversations-jsonl"
 
 [extensions.agent-loop]
 git = "file://{repo}"

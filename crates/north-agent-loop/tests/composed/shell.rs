@@ -1,5 +1,6 @@
 //! Real composed-daemon witness tests for `north-shell` (discovery, W09, W01, W11, W02, W04).
 
+use north_domain::NorthDomain;
 use super::shell_client::{
     JobResponseWire, ShellInput, call_shell_op, decode_response, exchange, install_shell_daemon,
     wait_for_shell_note,
@@ -9,7 +10,7 @@ use north_extension_api::ExtensionId;
 use north_extension_host::{InstanceRoot, artifact, lockfile};
 use raep_client::Client;
 use raep_net::NetworkCarrier;
-use raep_types::{
+use north_domain::{
     Attachment, DiscoverRequest, InvocationOutcome, Request, ResourceRef, Response, SideEffect,
 };
 use std::path::Path;
@@ -63,7 +64,7 @@ pub(super) async fn run_witnesses(
     Ok(())
 }
 
-async fn verify_discovery_and_attach(client: &mut Client<NetworkCarrier>) -> R<Attachment> {
+async fn verify_discovery_and_attach(client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>) -> R<Attachment> {
     let Response::Discovery(catalog) =
         exchange(client, Request::Discover(DiscoverRequest {})).await?
     else {
@@ -79,7 +80,7 @@ async fn verify_discovery_and_attach(client: &mut Client<NetworkCarrier>) -> R<A
 }
 
 async fn verify_foreground_and_queries(
-    client: &mut Client<NetworkCarrier>,
+    client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>,
     binding: &Attachment,
     address: std::net::SocketAddr,
     conversation: &str,
@@ -144,7 +145,7 @@ async fn verify_foreground_and_queries(
 }
 
 async fn verify_reconnect_and_wake(
-    client: &mut Client<NetworkCarrier>,
+    client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>,
     binding: &Attachment,
     instance: &InstanceRoot,
     conversation: &str,
@@ -194,7 +195,7 @@ async fn verify_reconnect_and_wake(
 }
 
 async fn verify_hot_detach_and_cancel(
-    client: &mut Client<NetworkCarrier>,
+    client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>,
     binding: &Attachment,
     instance: &InstanceRoot,
     conversation: &str,

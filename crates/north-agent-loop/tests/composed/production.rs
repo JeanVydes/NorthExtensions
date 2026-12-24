@@ -3,9 +3,10 @@ use super::shell_client;
 use super::support::{R, TOKEN, write};
 use north_extension_api::ExtensionId;
 use north_extension_host::InstanceRoot;
+use north_domain::{Domain, NorthDomain, NorthSessionTarget};
 use raep_client::Client;
 use raep_net::{Endpoint, NetworkCarrier};
-use raep_types::{
+use north_domain::{
     AttachAccess, AttachRequest, Attachment, ClientId, ContractVersion, DiscoverRequest,
     ExtensionName, InvocationId, InvocationOutcome, InvokeRequest, Negotiate, OperationContractId,
     Request, ResourceRef, Response, SessionTarget,
@@ -14,16 +15,17 @@ use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 use std::path::Path;
 
-pub(super) async fn connect(address: std::net::SocketAddr) -> R<Client<NetworkCarrier>> {
+pub(super) async fn connect(address: std::net::SocketAddr) -> R<Client<NorthDomain, NetworkCarrier<NorthDomain>>> {
     let endpoint = Endpoint::new(&format!("http://{address}"), TOKEN)?;
     let offer = Negotiate {
         client: ClientId::generate(),
+        domain: NorthDomain::identity()?,
         capabilities: vec![],
     };
-    Ok(Client::connect(endpoint.websocket().await?, offer, 16).await?)
+    Ok(Client::connect(endpoint.websocket::<NorthDomain>().await?, offer, 16).await?)
 }
 
-pub(super) async fn attach(client: &mut Client<NetworkCarrier>) -> R<Attachment> {
+pub(super) async fn attach(client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>) -> R<Attachment> {
     let Response::Discovery(catalog) =
         shell_client::exchange(client, Request::Discover(DiscoverRequest {})).await?
     else {
@@ -33,7 +35,7 @@ pub(super) async fn attach(client: &mut Client<NetworkCarrier>) -> R<Attachment>
     let response = shell_client::exchange(
         client,
         Request::Attach(AttachRequest {
-            target: SessionTarget::Create(agent.id.clone()),
+            target: SessionTarget::Create(NorthSessionTarget::Agent(agent.agent.id.clone())),
             access: AttachAccess::AcquireController,
             invocation: InvocationId::generate(),
             after: None,
@@ -59,7 +61,7 @@ pub(super) fn base_config(path: &Path, repo: &Path, rev: &str) -> R {
     let mut extensions = String::new();
     for (alias, package) in [
         ("agents", "north-agents"),
-        ("conversations", "north-conversations"),
+        ("conversations", "north-conversations-jsonl"),
         ("filesystem", "north-filesystem"),
         ("shell", "north-shell"),
         ("compaction", "north-compaction"),
@@ -128,7 +130,7 @@ pub(super) fn append_provider(
 
 #[derive(Serialize)]
 struct Invocation<'a, I> {
-    attachment: &'a raep_types::AttachmentId,
+    attachment: &'a north_domain::AttachmentId,
     #[serde(rename = "invocation")]
     id: InvocationId,
     contract: OperationContractId,
@@ -137,7 +139,7 @@ struct Invocation<'a, I> {
 }
 
 pub(super) async fn invoke<I: Serialize>(
-    client: &mut Client<NetworkCarrier>,
+    client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>,
     binding: &Attachment,
     name: &str,
     version: &str,
@@ -155,7 +157,7 @@ pub(super) async fn invoke<I: Serialize>(
 }
 
 pub(super) async fn invoke_with<I: Serialize>(
-    client: &mut Client<NetworkCarrier>,
+    client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>,
     binding: &Attachment,
     name: &str,
     version: &str,
@@ -177,7 +179,7 @@ pub(super) async fn invoke_with<I: Serialize>(
 }
 
 pub(super) async fn returned_with<T: for<'de> Deserialize<'de>>(
-    client: &mut Client<NetworkCarrier>,
+    client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>,
     binding: &Attachment,
     name: &str,
     version: &str,
@@ -191,7 +193,7 @@ pub(super) async fn returned_with<T: for<'de> Deserialize<'de>>(
 }
 
 pub(super) async fn returned<T: for<'de> Deserialize<'de>>(
-    client: &mut Client<NetworkCarrier>,
+    client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>,
     binding: &Attachment,
     name: &str,
     version: &str,

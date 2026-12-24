@@ -1,15 +1,16 @@
 //! Typed RAEP wire client and setup helpers for composed `north-shell` witnesses.
 
+use north_domain::NorthDomain;
 use super::{config, icr, loop_setup, support};
 use north_conversations::{
-    ConversationId, ConversationStore, MessageEntry, PageLimit, ReadRequest, StorageConfig, Wait,
-    storage::jsonl::JsonlStore,
+    ConversationId, ConversationStore, MessageEntry, PageLimit, ReadRequest, Wait,
 };
+use north_conversations_jsonl::{StorageConfig, storage::jsonl::JsonlStore};
 use north_extension_api::ExtensionId;
 use north_extension_host::{InstanceRoot, artifact, lockfile};
 use raep_client::Client;
 use raep_net::NetworkCarrier;
-use raep_types::{
+use north_domain::{
     Attachment, ContractVersion, Envelope, ExtensionName, Frame, FrameId, InvocationId,
     InvocationOutcome, InvokeRequest, OperationContractId, Request, ResourceRef, Response,
 };
@@ -61,7 +62,7 @@ pub(super) fn read_entries(root: &Path, conversation: &str) -> R<Vec<MessageEntr
 
 #[derive(Serialize)]
 struct ShellInvocation<'a, I> {
-    attachment: &'a raep_types::AttachmentId,
+    attachment: &'a north_domain::AttachmentId,
     #[serde(rename = "invocation")]
     id: InvocationId,
     contract: OperationContractId,
@@ -164,7 +165,7 @@ pub(super) enum JobResponseWire {
     List { jobs: Vec<JobSummaryWire> },
 }
 
-pub(super) async fn exchange(client: &mut Client<NetworkCarrier>, request: Request) -> R<Response> {
+pub(super) async fn exchange(client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>, request: Request) -> R<Response> {
     let id = client
         .send(Envelope::new(FrameId::generate(), 0, (), request))
         .await?;
@@ -176,7 +177,7 @@ pub(super) async fn exchange(client: &mut Client<NetworkCarrier>, request: Reque
 }
 
 pub(super) async fn call_shell_op_with_id(
-    client: &mut Client<NetworkCarrier>,
+    client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>,
     binding: &Attachment,
     id: InvocationId,
     op_name: &str,
@@ -198,7 +199,7 @@ pub(super) async fn call_shell_op_with_id(
 }
 
 pub(super) async fn call_shell_op(
-    client: &mut Client<NetworkCarrier>,
+    client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>,
     binding: &Attachment,
     op_name: &str,
     resource: ResourceRef,

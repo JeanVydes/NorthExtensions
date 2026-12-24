@@ -97,11 +97,11 @@ fn build_registrations() -> R<Vec<Registration>> {
     Ok(vec![
         Registration::new(
             north_extension_host::manifest::parse(include_bytes!(
-                "../../../north-conversations/extension.toml"
+                "../../../north-conversations-jsonl/extension.toml"
             ))?,
             None,
             digest.clone(),
-            north_conversations::extension,
+            north_conversations_jsonl::extension,
         ),
         Registration::new(
             north_extension_host::manifest::parse(include_bytes!("../../extension.toml"))?,

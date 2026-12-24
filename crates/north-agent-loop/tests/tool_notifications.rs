@@ -21,9 +21,9 @@ use norte_core::{Message, Role};
 use north_agent_loop::{DeliveryPolicy, InputId, SubmitRequest, WakePolicy};
 use north_conversations::{
     ConversationId, ConversationName, ConversationStore, CreateConversation, ItemId,
-    MessageProvenance, OperationId, PageLimit, ReadRequest, StorageBackend, StorageConfig, Wait,
-    storage::jsonl::JsonlStore,
+    MessageProvenance, OperationId, PageLimit, ReadRequest, Wait,
 };
+use north_conversations_jsonl::{StorageBackend, StorageConfig, storage::jsonl::JsonlStore};
 use north_extension_api::ExtensionId;
 use std::collections::BTreeSet;
 use std::num::{NonZeroU64, NonZeroUsize};

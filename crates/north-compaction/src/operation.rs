@@ -16,9 +16,9 @@ pub use north_compaction_contract::{
 use north_conversations::ConversationId;
 use north_operation_api::{
     CapabilitySet, ContractVersion, ExtensionName, Idempotency, InvocationMode, InvocationOutcome,
-    InvocationView, OperationContractId, OperationDescriptor, OperationError, OperationRegistrar,
-    OperationSource, OperationSpec, ResourceKind, ResourceRef, RuntimeError, RuntimeFuture, Scope,
-    ScopeCheck, SideEffect, StandardScope, SupervisedWork,
+    InvocationView, NorthDomain, OperationContractId, OperationDescriptor, OperationError,
+    OperationRegistrar, OperationSource, OperationSpec, ResourceKind, ResourceRef, RuntimeError,
+    RuntimeFuture, Scope, ScopeCheck, SideEffect, StandardScope, SupervisedWork,
 };
 use schemars::generate::SchemaSettings;
 use std::str::FromStr;
@@ -115,7 +115,7 @@ struct CompactOperation {
     id: OperationContractId,
 }
 
-impl OperationSpec for CompactOperation {
+impl OperationSpec<NorthDomain> for CompactOperation {
     type Input = CompactWireInput;
     type Output = CompactWireOutput;
 
@@ -213,7 +213,7 @@ struct StatusOperation {
     id: OperationContractId,
 }
 
-impl OperationSpec for StatusOperation {
+impl OperationSpec<NorthDomain> for StatusOperation {
     type Input = StatusWireInput;
     type Output = StatusWireOutput;
 

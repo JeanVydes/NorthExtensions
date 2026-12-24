@@ -15,10 +15,10 @@ use norte_core::Cancellation;
 use north_extension_api::ServiceContract;
 use north_operation_api::{
     CapabilitySet, ContractVersion, ExtensionName, Idempotency, InvocationContext, InvocationMode,
-    InvocationOutcome, InvocationView, OperationContractId, OperationDescriptor, OperationError,
-    OperationHandler, OperationRegistrar, OperationSource, OperationSpec, ResourceKind,
-    ResourceRef, RuntimeError, RuntimeFuture, Scope, ScopeCheck, SideEffect, StandardScope,
-    SupervisedWork,
+    InvocationOutcome, InvocationView, NorthDomain, OperationContractId, OperationDescriptor,
+    OperationError, OperationHandler, OperationRegistrar, OperationSource, OperationSpec,
+    ResourceKind, ResourceRef, RuntimeError, RuntimeFuture, Scope, ScopeCheck, SideEffect,
+    StandardScope, SupervisedWork,
 };
 use north_shell_contract::{
     JOBS_NAME, JOBS_VERSION, JobControl, JobQuery, JobResponse, QUERY_NAME, QUERY_VERSION,
@@ -133,7 +133,7 @@ struct ShellQueryOperation {
     id: OperationContractId,
 }
 
-impl OperationSpec for ShellQueryOperation {
+impl OperationSpec<NorthDomain> for ShellQueryOperation {
     type Input = JobQuery;
     type Output = JobResponse;
 
@@ -154,7 +154,7 @@ impl OperationSpec for ShellQueryOperation {
     }
 }
 
-impl OperationHandler for ShellQueryOperation {
+impl OperationHandler<NorthDomain> for ShellQueryOperation {
     fn invoke<'a>(
         &'a self,
         _context: &'a InvocationContext,
@@ -182,7 +182,7 @@ struct ShellJobsOperation {
     id: OperationContractId,
 }
 
-impl OperationSpec for ShellJobsOperation {
+impl OperationSpec<NorthDomain> for ShellJobsOperation {
     type Input = JobControl;
     type Output = JobResponse;
 

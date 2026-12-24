@@ -13,7 +13,8 @@ use north_agent_loop::{
     ContextTransition,
 };
 use north_agents::AgentsContract;
-use north_conversations::{ConversationId, OperationId, SegmentId, StorageBackend, StorageConfig};
+use north_conversations::{ConversationId, OperationId, SegmentId};
+use north_conversations_jsonl::{StorageBackend, StorageConfig};
 use north_extension_api::{
     ApiCompatibility, Extension, ExtensionContext, ExtensionError, ExtensionId, ExtensionIdentity,
     ExtensionManifest, ExtensionName, ProvidedService, RequiredService, ServiceId,

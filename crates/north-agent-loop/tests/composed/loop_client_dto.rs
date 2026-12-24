@@ -1,10 +1,10 @@
 //! Wire DTOs for the composed RAEP client (W01-W12).
-use raep_types::{InvocationId, OperationContractId, ResourceRef};
+use north_domain::{InvocationId, OperationContractId, ResourceRef};
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize)]
 pub(super) struct Invocation<'a, I> {
-    pub(super) attachment: &'a raep_types::AttachmentId,
+    pub(super) attachment: &'a north_domain::AttachmentId,
     #[serde(rename = "invocation")]
     pub(super) id: InvocationId,
     pub(super) contract: OperationContractId,

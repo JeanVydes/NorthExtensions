@@ -5,10 +5,8 @@ use super::{
     loop_client::{active, attach, connect, invoke, observe},
     loop_setup::{Witness, prepare},
 };
-use north_conversations::{
-    ConversationId, ConversationStore, PageLimit, ReadRequest, StorageConfig, Wait,
-    storage::jsonl::JsonlStore,
-};
+use north_conversations::{ConversationId, ConversationStore, PageLimit, ReadRequest, Wait};
+use north_conversations_jsonl::{StorageConfig, storage::jsonl::JsonlStore};
 use std::fs::write;
 use std::path::Path;
 use std::str::FromStr;

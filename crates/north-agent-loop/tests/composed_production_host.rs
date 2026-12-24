@@ -64,7 +64,7 @@ async fn composed_production_composition_exercises_official_extensions() -> R {
     let binding = production::attach(&mut client).await?;
 
     // Conversations are created and read over RAEP, independent of the RAEP session.
-    let conversation = conversations::verify(address, &mut client, &binding).await?;
+    let conversation = Box::pin(conversations::verify(address, &mut client, &binding)).await?;
 
     // Full agent turn exercising native Filesystem write/read/edit/search tools.
     let outcome: Outcome = returned(

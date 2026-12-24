@@ -16,7 +16,7 @@ use std::str::FromStr;
 pub(super) type R<T = ()> = Result<T, Box<dyn Error>>;
 
 /// North revision integrated for this stage.
-pub(super) const NORTH_REV: &str = "7c75acc7d46a418af6e9a15254fc298a937f8860";
+pub(super) const NORTH_REV: &str = "e1f4c7521d5179a7d318459335e943b371961c5b";
 /// Fixture-only daemon bearer credential.
 pub(super) const TOKEN: &str = "north-fixture-only-control-secret-00001";
 
@@ -177,7 +177,7 @@ pub(super) fn prepare_loop_repository(dir: &Path) -> R<(PathBuf, String)> {
     let (repo, _) = prepare_repository(dir)?;
     let root = repo.join("fixtures/consumers/example-tool-provider-a");
     let manifest = fixtures::provider_manifest("example-tool-provider-a")
-        + "north-conversations = { path = \"../../../crates/north-conversations\" }\ntokio = { workspace = true }\n";
+        + "north-conversations-jsonl = { path = \"../../../crates/north-conversations-jsonl\" }\ntokio = { workspace = true }\n";
     write(&root.join("Cargo.toml"), &manifest)?;
     let extension = fixtures::PROVIDER_A_MANIFEST_TOML.to_owned()
         + "\n[requires.\"north.conversations.store\"]\nversion = \"0.2.0\"\ncardinality = \"exactly-one\"\n";

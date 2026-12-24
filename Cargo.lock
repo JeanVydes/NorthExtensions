@@ -990,13 +990,15 @@ dependencies = [
  "north-agent-loop-contract",
  "north-agents",
  "north-conversations",
+ "north-conversations-jsonl",
+ "north-domain",
  "north-extension-api",
  "north-extension-host",
  "north-inference-api",
  "north-operation-api",
  "north-runtime",
  "north-selection",
- "north-tools",
+ "north-tools 0.1.0",
  "raep-client",
  "raep-net",
  "raep-types",
@@ -1034,7 +1036,7 @@ dependencies = [
  "north-extension-host",
  "north-inference-api",
  "north-selection",
- "north-tools",
+ "north-tools 0.1.0",
  "serde",
  "serde_ignored",
  "serde_json",
@@ -1053,6 +1055,8 @@ dependencies = [
  "north-agent-loop",
  "north-compaction-contract",
  "north-conversations",
+ "north-conversations-jsonl",
+ "north-domain",
  "north-extension-api",
  "north-extension-host",
  "north-inference-api",
@@ -1087,17 +1091,47 @@ dependencies = [
 [[package]]
 name = "north-conversations"
 version = "0.1.0"
+source = "git+https://github.com/JeanVydes/North?rev=e1f4c7521d5179a7d318459335e943b371961c5b#e1f4c7521d5179a7d318459335e943b371961c5b"
 dependencies = [
  "async-trait",
  "jiff",
  "norte-core",
  "north-conversations-contract",
  "north-extension-api",
+ "north-inference-api",
+ "north-operation-api",
+ "north-tools 0.1.0 (git+https://github.com/JeanVydes/North?rev=e1f4c7521d5179a7d318459335e943b371961c5b)",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "tokio",
+ "tokio-util",
+ "uuid",
+]
+
+[[package]]
+name = "north-conversations-contract"
+version = "0.1.0"
+source = "git+https://github.com/JeanVydes/North?rev=e1f4c7521d5179a7d318459335e943b371961c5b#e1f4c7521d5179a7d318459335e943b371961c5b"
+dependencies = [
+ "schemars",
+ "serde",
+]
+
+[[package]]
+name = "north-conversations-jsonl"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "jiff",
+ "norte-core",
+ "north-conversations",
+ "north-extension-api",
  "north-extension-host",
  "north-inference-api",
  "north-operation-api",
- "north-tools",
- "schemars",
+ "north-tools 0.1.0",
  "semver",
  "serde",
  "serde_json",
@@ -1111,18 +1145,22 @@ dependencies = [
 ]
 
 [[package]]
-name = "north-conversations-contract"
+name = "north-domain"
 version = "0.1.0"
+source = "git+https://github.com/JeanVydes/North?rev=e1f4c7521d5179a7d318459335e943b371961c5b#e1f4c7521d5179a7d318459335e943b371961c5b"
 dependencies = [
- "schemars",
+ "norte-core",
+ "raep-client",
+ "raep-types",
  "serde",
  "serde_json",
+ "thiserror",
 ]
 
 [[package]]
 name = "north-extension-api"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/North?rev=7c75acc7d46a418af6e9a15254fc298a937f8860#7c75acc7d46a418af6e9a15254fc298a937f8860"
+source = "git+https://github.com/JeanVydes/North?rev=e1f4c7521d5179a7d318459335e943b371961c5b#e1f4c7521d5179a7d318459335e943b371961c5b"
 dependencies = [
  "async-trait",
  "semver",
@@ -1133,7 +1171,7 @@ dependencies = [
 [[package]]
 name = "north-extension-host"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/North?rev=7c75acc7d46a418af6e9a15254fc298a937f8860#7c75acc7d46a418af6e9a15254fc298a937f8860"
+source = "git+https://github.com/JeanVydes/North?rev=e1f4c7521d5179a7d318459335e943b371961c5b#e1f4c7521d5179a7d318459335e943b371961c5b"
 dependencies = [
  "north-extension-api",
  "rustix",
@@ -1155,7 +1193,7 @@ dependencies = [
  "norte-tools",
  "north-extension-api",
  "north-extension-host",
- "north-tools",
+ "north-tools 0.1.0",
  "serde",
  "serde_json",
  "tempfile",
@@ -1166,7 +1204,7 @@ dependencies = [
 [[package]]
 name = "north-inference-api"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/North?rev=7c75acc7d46a418af6e9a15254fc298a937f8860#7c75acc7d46a418af6e9a15254fc298a937f8860"
+source = "git+https://github.com/JeanVydes/North?rev=e1f4c7521d5179a7d318459335e943b371961c5b#e1f4c7521d5179a7d318459335e943b371961c5b"
 dependencies = [
  "async-trait",
  "hmac",
@@ -1184,8 +1222,9 @@ dependencies = [
 [[package]]
 name = "north-operation-api"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/North?rev=7c75acc7d46a418af6e9a15254fc298a937f8860#7c75acc7d46a418af6e9a15254fc298a937f8860"
+source = "git+https://github.com/JeanVydes/North?rev=e1f4c7521d5179a7d318459335e943b371961c5b#e1f4c7521d5179a7d318459335e943b371961c5b"
 dependencies = [
+ "north-domain",
  "north-extension-api",
  "raep-ports",
  "raep-server",
@@ -1199,7 +1238,7 @@ dependencies = [
 [[package]]
 name = "north-runtime"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/North?rev=7c75acc7d46a418af6e9a15254fc298a937f8860#7c75acc7d46a418af6e9a15254fc298a937f8860"
+source = "git+https://github.com/JeanVydes/North?rev=e1f4c7521d5179a7d318459335e943b371961c5b#e1f4c7521d5179a7d318459335e943b371961c5b"
 dependencies = [
  "futures-util",
  "norte-core",
@@ -1211,7 +1250,7 @@ dependencies = [
 [[package]]
 name = "north-selection"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/North?rev=7c75acc7d46a418af6e9a15254fc298a937f8860#7c75acc7d46a418af6e9a15254fc298a937f8860"
+source = "git+https://github.com/JeanVydes/North?rev=e1f4c7521d5179a7d318459335e943b371961c5b#e1f4c7521d5179a7d318459335e943b371961c5b"
 dependencies = [
  "raep-types",
  "serde",
@@ -1230,7 +1269,7 @@ dependencies = [
  "north-extension-host",
  "north-operation-api",
  "north-shell-contract",
- "north-tools",
+ "north-tools 0.1.0",
  "schemars",
  "serde",
  "serde_json",
@@ -1261,12 +1300,23 @@ dependencies = [
  "norte-core",
  "north-extension-api",
  "north-extension-host",
+ "north-tools 0.1.0 (git+https://github.com/JeanVydes/North?rev=e1f4c7521d5179a7d318459335e943b371961c5b)",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror",
  "tokio",
  "uuid",
+]
+
+[[package]]
+name = "north-tools"
+version = "0.1.0"
+source = "git+https://github.com/JeanVydes/North?rev=e1f4c7521d5179a7d318459335e943b371961c5b#e1f4c7521d5179a7d318459335e943b371961c5b"
+dependencies = [
+ "norte-core",
+ "north-extension-api",
+ "serde",
 ]
 
 [[package]]
@@ -1538,7 +1588,7 @@ checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 [[package]]
 name = "raep-client"
 version = "0.2.0"
-source = "git+https://github.com/JeanVydes/RAEP?rev=5c42b87a85cf28968bc4d3cbe611d9690a373d70#5c42b87a85cf28968bc4d3cbe611d9690a373d70"
+source = "git+https://github.com/JeanVydes/RAEP?rev=494e03861143362e46f063eb85ccb1d391e5d843#494e03861143362e46f063eb85ccb1d391e5d843"
 dependencies = [
  "raep-types",
  "serde_json",
@@ -1548,7 +1598,7 @@ dependencies = [
 [[package]]
 name = "raep-core"
 version = "0.2.0"
-source = "git+https://github.com/JeanVydes/RAEP?rev=5c42b87a85cf28968bc4d3cbe611d9690a373d70#5c42b87a85cf28968bc4d3cbe611d9690a373d70"
+source = "git+https://github.com/JeanVydes/RAEP?rev=494e03861143362e46f063eb85ccb1d391e5d843#494e03861143362e46f063eb85ccb1d391e5d843"
 dependencies = [
  "raep-types",
  "serde",
@@ -1558,7 +1608,7 @@ dependencies = [
 [[package]]
 name = "raep-net"
 version = "0.2.0"
-source = "git+https://github.com/JeanVydes/RAEP?rev=5c42b87a85cf28968bc4d3cbe611d9690a373d70#5c42b87a85cf28968bc4d3cbe611d9690a373d70"
+source = "git+https://github.com/JeanVydes/RAEP?rev=494e03861143362e46f063eb85ccb1d391e5d843#494e03861143362e46f063eb85ccb1d391e5d843"
 dependencies = [
  "bytes",
  "futures-util",
@@ -1575,7 +1625,7 @@ dependencies = [
 [[package]]
 name = "raep-ports"
 version = "0.2.0"
-source = "git+https://github.com/JeanVydes/RAEP?rev=5c42b87a85cf28968bc4d3cbe611d9690a373d70#5c42b87a85cf28968bc4d3cbe611d9690a373d70"
+source = "git+https://github.com/JeanVydes/RAEP?rev=494e03861143362e46f063eb85ccb1d391e5d843#494e03861143362e46f063eb85ccb1d391e5d843"
 dependencies = [
  "raep-core",
  "raep-types",
@@ -1587,7 +1637,7 @@ dependencies = [
 [[package]]
 name = "raep-server"
 version = "0.2.0"
-source = "git+https://github.com/JeanVydes/RAEP?rev=5c42b87a85cf28968bc4d3cbe611d9690a373d70#5c42b87a85cf28968bc4d3cbe611d9690a373d70"
+source = "git+https://github.com/JeanVydes/RAEP?rev=494e03861143362e46f063eb85ccb1d391e5d843#494e03861143362e46f063eb85ccb1d391e5d843"
 dependencies = [
  "jsonschema",
  "raep-core",
@@ -1606,7 +1656,7 @@ dependencies = [
 [[package]]
 name = "raep-transport"
 version = "0.2.0"
-source = "git+https://github.com/JeanVydes/RAEP?rev=5c42b87a85cf28968bc4d3cbe611d9690a373d70#5c42b87a85cf28968bc4d3cbe611d9690a373d70"
+source = "git+https://github.com/JeanVydes/RAEP?rev=494e03861143362e46f063eb85ccb1d391e5d843#494e03861143362e46f063eb85ccb1d391e5d843"
 dependencies = [
  "raep-types",
  "serde_json",
@@ -1616,7 +1666,7 @@ dependencies = [
 [[package]]
 name = "raep-types"
 version = "0.2.0"
-source = "git+https://github.com/JeanVydes/RAEP?rev=5c42b87a85cf28968bc4d3cbe611d9690a373d70#5c42b87a85cf28968bc4d3cbe611d9690a373d70"
+source = "git+https://github.com/JeanVydes/RAEP?rev=494e03861143362e46f063eb85ccb1d391e5d843#494e03861143362e46f063eb85ccb1d391e5d843"
 dependencies = [
  "schemars",
  "serde",

@@ -18,7 +18,7 @@ use std::str::FromStr;
 
 pub(super) type R<T = ()> = Result<T, Box<dyn Error>>;
 
-pub(super) const NORTH_REV: &str = "7c75acc7d46a418af6e9a15254fc298a937f8860";
+pub(super) const NORTH_REV: &str = "e1f4c7521d5179a7d318459335e943b371961c5b";
 pub(super) const ICR_DIGEST: &str =
     "3b1d173f69c7b0300c45cecfe8cf10d5b5234d126eb8853f0fcf4ac5c1b054f9";
 pub(super) const TOKEN: &str = "north-fixture-only-control-secret-00001";
@@ -170,7 +170,7 @@ pub(super) fn prepare_repository(dir: &Path) -> R<(PathBuf, String)> {
     let unauth = repo.join("fixtures/consumers/example-unauth-ctx");
     write(
         &unauth.join("Cargo.toml"),
-        "[package]\nname = \"example-unauth-ctx\"\nversion = \"0.1.0\"\nedition = \"2024\"\nrust-version = \"1.94\"\npublish = false\n\n[dependencies]\nasync-trait = { workspace = true }\nnorth-agent-loop = { path = \"../../../crates/north-agent-loop\", default-features = false }\nnorth-conversations = { path = \"../../../crates/north-conversations\", default-features = false }\nnorth-extension-api = { workspace = true }\nnorth-inference-api = { workspace = true }\ntokio-util = { workspace = true }\n",
+        "[package]\nname = \"example-unauth-ctx\"\nversion = \"0.1.0\"\nedition = \"2024\"\nrust-version = \"1.94\"\npublish = false\n\n[dependencies]\nasync-trait = { workspace = true }\nnorth-agent-loop = { path = \"../../../crates/north-agent-loop\", default-features = false }\nnorth-conversations-jsonl = { path = \"../../../crates/north-conversations-jsonl\", default-features = false }\nnorth-extension-api = { workspace = true }\nnorth-inference-api = { workspace = true }\ntokio-util = { workspace = true }\n",
     )?;
     write(
         &unauth.join("extension.toml"),

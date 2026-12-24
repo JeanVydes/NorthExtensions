@@ -1,6 +1,7 @@
 //! Real composed-daemon witnesses W06 (external input + authority), W07
 //! (single-permit round-robin fairness), W11 (active SIGTERM shutdown), and
 //! W12 (bounded pending queue & byte-bounded observation gap).
+use north_domain::NorthDomain;
 use super::daemon;
 use super::loop_client::{
     MediaSourceInput, PartInput, active, attach, await_exec, cancel_exec, connect, invoke, observe,
@@ -21,7 +22,7 @@ use std::time::{Duration, Instant};
 /// W08 (transient HTTP 503 retry + usage + permanent quota no-retry) and W09
 /// (pre-seeded orphaned tool-call recovery without re-executing the tool).
 pub(super) async fn run_retries_and_recovery(
-    client: &mut Client<NetworkCarrier>,
+    client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>,
     binding: &Attachment,
     conversations: &Path,
     tool_dir: &Path,

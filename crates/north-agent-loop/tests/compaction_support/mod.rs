@@ -217,11 +217,16 @@ impl Harness {
 fn build_registrations(root: &InstanceRoot, with_tool: bool) -> R<Vec<Registration>> {
     let d = ManifestDigest::parse_hex("ab".repeat(32))?;
     let conv_m = manifest::parse(include_bytes!(
-        "../../../north-conversations/extension.toml"
+        "../../../north-conversations-jsonl/extension.toml"
     ))?;
     let loop_m = manifest::parse(include_bytes!("../../extension.toml"))?;
     let mut regs = vec![
-        Registration::new(conv_m, None, d.clone(), north_conversations::extension),
+        Registration::new(
+            conv_m,
+            None,
+            d.clone(),
+            north_conversations_jsonl::extension,
+        ),
         Registration::new(loop_m, None, d.clone(), north_agent_loop::extension),
         Registration::new(
             manifest::parse(COMP_TOML)?,

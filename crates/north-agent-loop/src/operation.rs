@@ -14,9 +14,9 @@ use north_agent_loop_contract::{
 };
 use north_operation_api::{
     CapabilitySet, ContractVersion, ExtensionName, Idempotency, InvocationMode, InvocationOutcome,
-    InvocationView, OperationContractId, OperationDescriptor, OperationError, OperationRegistrar,
-    OperationSource, OperationSpec, ResourceKind, ResourceRef, RuntimeError, RuntimeFuture, Scope,
-    ScopeCheck, SideEffect, StandardScope, SupervisedWork,
+    InvocationView, NorthDomain, OperationContractId, OperationDescriptor, OperationError,
+    OperationRegistrar, OperationSource, OperationSpec, ResourceKind, ResourceRef, RuntimeError,
+    RuntimeFuture, Scope, ScopeCheck, SideEffect, StandardScope, SupervisedWork,
 };
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
@@ -69,7 +69,7 @@ struct AgentOperation {
     id: OperationContractId,
 }
 
-impl OperationSpec for AgentOperation {
+impl OperationSpec<NorthDomain> for AgentOperation {
     type Input = WireCommand;
     type Output = WireResponse;
 
