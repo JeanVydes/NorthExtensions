@@ -27,6 +27,8 @@ mod shell_client;
 mod support;
 
 use conversations::{ReadInput, ReadOutput};
+use norte_core::{Part, Role};
+use north_conversations_contract::MessageProvenanceWire;
 use north_extension_host::commands::SyncOutcome;
 use north_extension_host::{artifact, lockfile};
 use production::{
@@ -111,8 +113,6 @@ async fn composed_production_composition_exercises_official_extensions() -> R {
         },
     )
     .await?;
-    use norte_core::{Part, Role};
-    use north_conversations_contract::MessageProvenanceWire;
     assert!(history.entries.iter().any(|entry| {
         entry.message.role == Role::Assistant
             && entry.provenance == MessageProvenanceWire::Model

@@ -253,6 +253,11 @@ pub(super) fn sync(config: &Path) -> R<SyncOutcome> {
         .insert(north_extension_host::HostServiceDeclaration::new::<
             north_operation_api::OperationContract,
         >()?);
+    options
+        .reserved_services
+        .insert(north_extension_host::HostServiceDeclaration::new::<
+            north_agents::AgentsContract,
+        >()?);
     Ok(north_extension_host::sync(config, &options)?)
 }
 

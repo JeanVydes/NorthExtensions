@@ -327,20 +327,52 @@ fn assert_rich(entry: &north_conversations_contract::EntryWire) -> Check {
     assert_eq!(message.role, Role::Assistant);
     assert_eq!(message.parts.len(), 9);
     assert!(matches!(
-        &message.parts[0],
-        Part::Text(part) if part.text == "rich" && part.citations.len() == 1 && part.continuity.is_none()
+        message.parts.first(),
+        Some(Part::Text(part))
+            if part.text == "rich"
+                && part.citations.len() == 1
+                && part.continuity.is_none()
     ));
-    assert!(matches!(&message.parts[1], Part::Reasoning(part) if part.text == "why" && part.continuity.is_none()));
-    assert!(matches!(&message.parts[2], Part::Media(_)));
-    assert!(matches!(&message.parts[3], Part::ToolCall(part) if part.arguments == expected_args && part.continuity.is_none()));
-    assert!(matches!(&message.parts[4], Part::ToolResult(part) if part.parts.len() == 1 && matches!(part.parts.first(), Some(Part::Media(_))) && part.structured.as_ref() == Some(&expected_structured)));
-    assert!(matches!(&message.parts[5], Part::ProviderToolCall(part) if part.continuity.is_none()));
-    assert!(matches!(&message.parts[6], Part::ProviderToolResult(part) if part.continuity.is_none()));
-    assert!(matches!(&message.parts[7], Part::Refusal(part) if part.text == "cannot"));
-    assert!(matches!(&message.parts[8], Part::Extension(part) if part.namespace == "acme.custom"));
+    assert!(matches!(
+        message.parts.get(1),
+        Some(Part::Reasoning(part)) if part.text == "why" && part.continuity.is_none()
+    ));
+    assert!(matches!(message.parts.get(2), Some(Part::Media(_))));
+    assert!(matches!(
+        message.parts.get(3),
+        Some(Part::ToolCall(part))
+            if part.arguments == expected_args && part.continuity.is_none()
+    ));
+    assert!(matches!(
+        message.parts.get(4),
+        Some(Part::ToolResult(part))
+            if part.parts.len() == 1
+                && matches!(part.parts.first(), Some(Part::Media(_)))
+                && part.structured.as_ref() == Some(&expected_structured)
+    ));
+    assert!(matches!(
+        message.parts.get(5),
+        Some(Part::ProviderToolCall(part)) if part.continuity.is_none()
+    ));
+    assert!(matches!(
+        message.parts.get(6),
+        Some(Part::ProviderToolResult(part)) if part.continuity.is_none()
+    ));
+    assert!(matches!(
+        message.parts.get(7),
+        Some(Part::Refusal(part)) if part.text == "cannot"
+    ));
+    assert!(matches!(
+        message.parts.get(8),
+        Some(Part::Extension(part)) if part.namespace == "acme.custom"
+    ));
     Ok(())
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "one sequential end-to-end scenario covers every standard operation and snapshot pinning"
+)]
 async fn exercise(
     endpoint: Endpoint,
     seeded: Seeded,

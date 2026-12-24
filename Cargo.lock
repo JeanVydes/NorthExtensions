@@ -1163,6 +1163,7 @@ dependencies = [
  "async-trait",
  "norte-core",
  "north-agent-loop",
+ "north-agents",
  "north-compaction-contract",
  "north-conversations",
  "north-conversations-jsonl",

@@ -93,8 +93,7 @@ directory = "{agents}"
 {extensions}"#,
             agents = path
                 .parent()
-                .map(|p| p.join("agents"))
-                .unwrap_or_else(|| std::path::PathBuf::from("agents"))
+                .map_or_else(|| std::path::PathBuf::from("agents"), |p| p.join("agents"))
                 .display()
         ),
     )

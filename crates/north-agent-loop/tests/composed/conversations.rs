@@ -54,7 +54,7 @@ pub(super) async fn verify(
     )
     .await?;
     assert_eq!(empty.conversation, conversation);
-    assert!(empty.entries.is_empty());
+    assert_eq!(empty.entries.len(), 0);
 
     // A second conversation proves bounded pagination.
     let second: Created = returned(

@@ -61,8 +61,7 @@ package = "example-unauth-ctx"
             repo = repo.display(),
             agents = path
                 .parent()
-                .map(|parent| parent.join("agents"))
-                .unwrap_or_else(|| std::path::PathBuf::from("agents"))
+                .map_or_else(|| std::path::PathBuf::from("agents"), |parent| parent.join("agents"))
                 .display(),
         ),
     )
@@ -71,8 +70,7 @@ package = "example-unauth-ctx"
 fn install_agent(path: &Path) -> R {
     let agents = path
         .parent()
-        .map(|parent| parent.join("agents"))
-        .unwrap_or_else(|| std::path::PathBuf::from("agents"));
+        .map_or_else(|| std::path::PathBuf::from("agents"), |parent| parent.join("agents"));
     write(&agents.join("config.toml"), "default = \"shared\"\n")?;
     write(
         &agents.join("agents/shared.toml"),

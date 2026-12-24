@@ -18,8 +18,7 @@ pub(super) fn write_loop_service_config(path: &Path, repo: &Path, rev: &str, reg
 pub(super) fn agent_root(config_path: &Path) -> std::path::PathBuf {
     config_path
         .parent()
-        .map(|parent| parent.join("agents"))
-        .unwrap_or_else(|| std::path::PathBuf::from("agents"))
+        .map_or_else(|| std::path::PathBuf::from("agents"), |parent| parent.join("agents"))
 }
 
 /// Installs a default agent definition in the standard directory.
