@@ -1140,7 +1140,7 @@ dependencies = [
 [[package]]
 name = "north-agents"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/North?rev=9ba5a57efdcfb1f7e81cc4823c58c4e12021ab6f#9ba5a57efdcfb1f7e81cc4823c58c4e12021ab6f"
+source = "git+https://github.com/JeanVydes/North?rev=17ed3284fd8a62dab9c65e37f89327b4bf660432#17ed3284fd8a62dab9c65e37f89327b4bf660432"
 dependencies = [
  "async-trait",
  "norte-core",
@@ -1202,7 +1202,7 @@ dependencies = [
 [[package]]
 name = "north-conversations"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/North?rev=9ba5a57efdcfb1f7e81cc4823c58c4e12021ab6f#9ba5a57efdcfb1f7e81cc4823c58c4e12021ab6f"
+source = "git+https://github.com/JeanVydes/North?rev=17ed3284fd8a62dab9c65e37f89327b4bf660432#17ed3284fd8a62dab9c65e37f89327b4bf660432"
 dependencies = [
  "async-trait",
  "jiff",
@@ -1226,7 +1226,7 @@ dependencies = [
 [[package]]
 name = "north-conversations-contract"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/North?rev=9ba5a57efdcfb1f7e81cc4823c58c4e12021ab6f#9ba5a57efdcfb1f7e81cc4823c58c4e12021ab6f"
+source = "git+https://github.com/JeanVydes/North?rev=17ed3284fd8a62dab9c65e37f89327b4bf660432#17ed3284fd8a62dab9c65e37f89327b4bf660432"
 dependencies = [
  "norte-core",
  "schemars",
@@ -1272,7 +1272,7 @@ dependencies = [
 [[package]]
 name = "north-daemon"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/North?rev=9ba5a57efdcfb1f7e81cc4823c58c4e12021ab6f#9ba5a57efdcfb1f7e81cc4823c58c4e12021ab6f"
+source = "git+https://github.com/JeanVydes/North?rev=17ed3284fd8a62dab9c65e37f89327b4bf660432#17ed3284fd8a62dab9c65e37f89327b4bf660432"
 dependencies = [
  "async-trait",
  "axum",
@@ -1311,7 +1311,7 @@ dependencies = [
 [[package]]
 name = "north-domain"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/North?rev=9ba5a57efdcfb1f7e81cc4823c58c4e12021ab6f#9ba5a57efdcfb1f7e81cc4823c58c4e12021ab6f"
+source = "git+https://github.com/JeanVydes/North?rev=17ed3284fd8a62dab9c65e37f89327b4bf660432#17ed3284fd8a62dab9c65e37f89327b4bf660432"
 dependencies = [
  "norte-core",
  "raep-types",
@@ -1324,7 +1324,7 @@ dependencies = [
 [[package]]
 name = "north-extension-api"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/North?rev=9ba5a57efdcfb1f7e81cc4823c58c4e12021ab6f#9ba5a57efdcfb1f7e81cc4823c58c4e12021ab6f"
+source = "git+https://github.com/JeanVydes/North?rev=17ed3284fd8a62dab9c65e37f89327b4bf660432#17ed3284fd8a62dab9c65e37f89327b4bf660432"
 dependencies = [
  "async-trait",
  "semver",
@@ -1335,7 +1335,7 @@ dependencies = [
 [[package]]
 name = "north-extension-host"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/North?rev=9ba5a57efdcfb1f7e81cc4823c58c4e12021ab6f#9ba5a57efdcfb1f7e81cc4823c58c4e12021ab6f"
+source = "git+https://github.com/JeanVydes/North?rev=17ed3284fd8a62dab9c65e37f89327b4bf660432#17ed3284fd8a62dab9c65e37f89327b4bf660432"
 dependencies = [
  "north-extension-api",
  "rustix",
@@ -1368,7 +1368,7 @@ dependencies = [
 [[package]]
 name = "north-inference-api"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/North?rev=9ba5a57efdcfb1f7e81cc4823c58c4e12021ab6f#9ba5a57efdcfb1f7e81cc4823c58c4e12021ab6f"
+source = "git+https://github.com/JeanVydes/North?rev=17ed3284fd8a62dab9c65e37f89327b4bf660432#17ed3284fd8a62dab9c65e37f89327b4bf660432"
 dependencies = [
  "async-trait",
  "hmac",
@@ -1386,7 +1386,7 @@ dependencies = [
 [[package]]
 name = "north-operation-api"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/North?rev=9ba5a57efdcfb1f7e81cc4823c58c4e12021ab6f#9ba5a57efdcfb1f7e81cc4823c58c4e12021ab6f"
+source = "git+https://github.com/JeanVydes/North?rev=17ed3284fd8a62dab9c65e37f89327b4bf660432#17ed3284fd8a62dab9c65e37f89327b4bf660432"
 dependencies = [
  "north-domain",
  "north-extension-api",
@@ -1402,7 +1402,7 @@ dependencies = [
 [[package]]
 name = "north-record-codec"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/North?rev=9ba5a57efdcfb1f7e81cc4823c58c4e12021ab6f#9ba5a57efdcfb1f7e81cc4823c58c4e12021ab6f"
+source = "git+https://github.com/JeanVydes/North?rev=17ed3284fd8a62dab9c65e37f89327b4bf660432#17ed3284fd8a62dab9c65e37f89327b4bf660432"
 dependencies = [
  "norte-core",
  "north-runtime",
@@ -1413,7 +1413,7 @@ dependencies = [
 [[package]]
 name = "north-runtime"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/North?rev=9ba5a57efdcfb1f7e81cc4823c58c4e12021ab6f#9ba5a57efdcfb1f7e81cc4823c58c4e12021ab6f"
+source = "git+https://github.com/JeanVydes/North?rev=17ed3284fd8a62dab9c65e37f89327b4bf660432#17ed3284fd8a62dab9c65e37f89327b4bf660432"
 dependencies = [
  "futures-util",
  "norte-core",
@@ -1425,7 +1425,7 @@ dependencies = [
 [[package]]
 name = "north-selection"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/North?rev=9ba5a57efdcfb1f7e81cc4823c58c4e12021ab6f#9ba5a57efdcfb1f7e81cc4823c58c4e12021ab6f"
+source = "git+https://github.com/JeanVydes/North?rev=17ed3284fd8a62dab9c65e37f89327b4bf660432#17ed3284fd8a62dab9c65e37f89327b4bf660432"
 dependencies = [
  "raep-types",
  "serde",
@@ -1470,7 +1470,7 @@ dependencies = [
 [[package]]
 name = "north-store-memory"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/North?rev=9ba5a57efdcfb1f7e81cc4823c58c4e12021ab6f#9ba5a57efdcfb1f7e81cc4823c58c4e12021ab6f"
+source = "git+https://github.com/JeanVydes/North?rev=17ed3284fd8a62dab9c65e37f89327b4bf660432#17ed3284fd8a62dab9c65e37f89327b4bf660432"
 dependencies = [
  "norte-core",
  "north-record-codec",
@@ -1480,7 +1480,7 @@ dependencies = [
 [[package]]
 name = "north-tools"
 version = "0.1.0"
-source = "git+https://github.com/JeanVydes/North?rev=9ba5a57efdcfb1f7e81cc4823c58c4e12021ab6f#9ba5a57efdcfb1f7e81cc4823c58c4e12021ab6f"
+source = "git+https://github.com/JeanVydes/North?rev=17ed3284fd8a62dab9c65e37f89327b4bf660432#17ed3284fd8a62dab9c65e37f89327b4bf660432"
 dependencies = [
  "async-trait",
  "norte-core",

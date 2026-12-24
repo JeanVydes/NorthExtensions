@@ -5,11 +5,12 @@ agents or inferences, choose models, manage tool grants, or own execution
 lifecycle. Those remain with the agent behavior, North supervision, and the
 Norte SDK respectively (see [architecture](../ARCHITECTURE.md)).
 
-One production package implements this capability: `north-conversations`.
-Its modules separate the public contract, the JSONL storage backend and the
-native extension lifecycle; the `jsonl` Cargo feature (enabled by default)
-selects the backend and the concrete extension. The contract alone is usable
-with `default-features = false`.
+The standard domain and its public contract are owned by North as
+`north-conversations`. This repository supplies the optional native extension
+and JSONL backend in `north-conversations-jsonl`: it implements the standard
+`ConversationStore` through North's backend-independent `StoreAdapter` and
+registers the standard domain operations. Consumers depend only on the North
+contract; the backend is replaceable.
 
 Consumers declare the service requirement in their manifest:
 
@@ -41,8 +42,7 @@ let _ = receipt;
 
 Consumers never open the backend, read its configuration or decide its
 filesystem location. The JSONL backend remains available for explicit
-standalone use as `north_conversations::storage::jsonl::JsonlStore` when the
-feature is enabled.
+standalone use as `north_conversations_jsonl::storage::jsonl::JsonlStore`.
 
 An asynchronous consumer runs these blocking operations as owned blocking
 work and waits for completion; cancelling the caller is not proof that an
@@ -61,7 +61,7 @@ Declare the package in the North configuration with an exact Git revision:
 [extensions.conversations]
 git = "https://github.com/JeanVydes/NorthExtensions"
 rev = "EXACT_40_CHARACTER_COMMIT"
-package = "north-conversations"
+package = "north-conversations-jsonl"
 disabled = false
 ```
 
@@ -88,7 +88,10 @@ process: this is not a sandbox.
 represents actually acquired logical ownership; the service adapter validates
 that a handle belongs to the issuing instance and rejects foreign handles with
 `InvalidWriter` before touching history. Releasing or deleting consumes the
-writer. Dropping it releases the underlying resources.
+writer. Explicit release returns the backend result; the adapter also invokes
+the backend release path from `Drop` as a safety net so no path can retain the
+writer indefinitely. A secondary release failure is diagnosed without
+replacing a committed receipt or a primary operation error.
 
 ## Identities and revisions
 
