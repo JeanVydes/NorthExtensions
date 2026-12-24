@@ -39,7 +39,7 @@ impl Extension for AgentLoopExtension {
                 ExtensionError::message(format!("agent loop configuration: {error:?}"))
             })?;
         let operations = context.require::<OperationContract>()?;
-        let session_binding = context.optional::<north_operation_api::SessionBindingContract>()?;
+        let session_binding = context.require::<north_operation_api::SessionBindingContract>()?;
         let services = Services {
             agents: context.require::<AgentsContract>()?,
             conversations: context.require::<ConversationsContract>()?,
@@ -53,8 +53,11 @@ impl Extension for AgentLoopExtension {
         service.start_notifications(notification_sources);
         // The RAEP operation boundary is authenticated by North as the host
         // principal, so it receives the principal-scoped service directly.
-        let source = crate::operation::AgentOperationSource::source(Arc::clone(&service), session_binding)
-            .map_err(|error| ExtensionError::message(format!("agent loop operation: {error}")))?;
+        let source = crate::operation::AgentOperationSource::source(
+            Arc::clone(&service),
+            session_binding,
+        )
+        .map_err(|error| ExtensionError::message(format!("agent loop operation: {error}")))?;
         operations
             .contribute(source)
             .map_err(|error| ExtensionError::message(format!("agent loop operation: {error}")))?;
