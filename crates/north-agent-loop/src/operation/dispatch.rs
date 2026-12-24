@@ -22,11 +22,11 @@ pub(super) async fn dispatch(
     service: &LoopService,
     invocation: &InvocationView,
     cancellation: CancellationToken,
-    command: WireCommand,
+    mut command: WireCommand,
     session_binding: &dyn SessionBinding,
 ) -> Result<WireResponse, RuntimeError> {
     let authority = OperationAuthority::new(invocation).ok_or(RuntimeError::NotFound)?;
-    verify_session_agent(invocation, &command, session_binding).await?;
+    verify_session_agent(invocation, &mut command, session_binding).await?;
     match command {
         WireCommand::Run {
             conversation,
@@ -265,30 +265,33 @@ fn derive_uuid(domain: &[u8], seed: &[u8]) -> Uuid {
 
 async fn verify_session_agent(
     invocation: &InvocationView,
-    command: &WireCommand,
+    command: &mut WireCommand,
     session_binding: &dyn SessionBinding,
 ) -> Result<(), RuntimeError> {
-    let requested = match command {
-        WireCommand::Run { agent, .. } | WireCommand::Submit { agent, .. } => agent.as_deref(),
+    let agent_slot = match command {
+        WireCommand::Run { agent, .. } | WireCommand::Submit { agent, .. } => agent,
         _ => return Ok(()),
-    };
-    let Some(requested) = requested else {
-        return Ok(());
     };
     let ResourceRef::Session(session) = invocation.resource() else {
         return Err(RuntimeError::NotFound);
     };
     let bound = session_binding
         .agent_for_session(invocation.principal(), session)
-        .await?;
-    match bound {
-        Some(bound) if bound == requested => Ok(()),
+        .await?
+        .ok_or_else(|| RuntimeError::Denied {
+            reason: "session agent binding missing".to_owned(),
+        })?;
+    match agent_slot.as_deref() {
+        Some(requested) if requested == bound.as_str() => Ok(()),
         Some(_) => Err(RuntimeError::Denied {
             reason: "session agent mismatch".to_owned(),
         }),
-        None => Err(RuntimeError::Denied {
-            reason: "session agent binding missing".to_owned(),
-        }),
+        None => {
+            // Pin omitted agent to the session-bound agent so default resolution
+            // cannot execute a different agent than the one bound to this session.
+            *agent_slot = Some(bound);
+            Ok(())
+        }
     }
 }
 
