@@ -13,7 +13,7 @@ use north_extension_host::{
     initialize_all,
 };
 use north_inference_api::{InferenceContract, ModelCatalogContract};
-use north_operation_api::OperationContract;
+use north_operation_api::{OperationContract, SessionBindingContract};
 use north_tools::{ToolNotificationContract, ToolProviderContract, ToolSelector};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -200,6 +200,10 @@ pub async fn boot_host(temp: &tempfile::TempDir) -> R<(RunningExtensions, PathBu
         (
             "operations",
             HostServiceDeclaration::new::<OperationContract>()?,
+        ),
+        (
+            "session_binding",
+            HostServiceDeclaration::new::<SessionBindingContract>()?,
         ),
     ]);
     let host_services = super::support::services::HostServices {

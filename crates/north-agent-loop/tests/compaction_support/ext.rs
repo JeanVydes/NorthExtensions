@@ -21,7 +21,7 @@ use north_extension_api::{
 };
 use north_extension_host::HostServiceDeclaration;
 use north_inference_api::{InferenceContract, ModelCatalogContract};
-use north_operation_api::OperationContract;
+use north_operation_api::{OperationContract, SessionBindingContract};
 use std::collections::BTreeMap;
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::PathBuf;
@@ -156,6 +156,10 @@ pub fn host_declarations() -> R<BTreeMap<&'static str, HostServiceDeclaration>> 
     map.insert(
         "operations",
         HostServiceDeclaration::new::<OperationContract>()?,
+    );
+    map.insert(
+        "session_binding",
+        HostServiceDeclaration::new::<SessionBindingContract>()?,
     );
     Ok(map)
 }
