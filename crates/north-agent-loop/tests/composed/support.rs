@@ -16,7 +16,7 @@ use std::str::FromStr;
 pub(super) type R<T = ()> = Result<T, Box<dyn Error>>;
 
 /// North revision integrated for this stage.
-pub(super) const NORTH_REV: &str = "d193d320e97be9eb61afc413f190967bf49e54f0";
+pub(super) const NORTH_REV: &str = "a70a347cfac0399629be83369501673063585b4a";
 /// Fixture-only daemon bearer credential.
 pub(super) const TOKEN: &str = "north-fixture-only-control-secret-00001";
 
@@ -215,6 +215,11 @@ fn options() -> R<SyncOptions> {
         .reserved_services
         .insert(north_extension_host::HostServiceDeclaration::new::<
             north_agents::AgentsContract,
+        >()?);
+    options
+        .reserved_services
+        .insert(north_extension_host::HostServiceDeclaration::new::<
+            north_operation_api::SessionBindingContract,
         >()?);
     Ok(options)
 }
