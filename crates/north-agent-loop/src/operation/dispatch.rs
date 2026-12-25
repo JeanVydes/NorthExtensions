@@ -1,6 +1,7 @@
 //! Command decoding, deterministic identity derivation, and service dispatch
 //! for the Agent Loop RAEP operation.
 
+use super::dispatch_auth::verify_session_agent;
 use super::input::decode_user_message;
 use super::project::{
     project_cancel, project_outcome, project_page, project_receipt, project_remove,
@@ -13,7 +14,7 @@ use crate::{
 use north_agent_loop_contract::{WireCommand, WireDelivery, WireInputPart, WireResponse, WireWake};
 use north_agents::AgentId;
 use north_conversations::{ConversationId, ItemId, OperationId};
-use north_operation_api::{InvocationView, ResourceRef, RuntimeError, SessionBinding};
+use north_operation_api::{InvocationView, RuntimeError, SessionBinding};
 use sha2::{Digest, Sha256};
 use std::str::FromStr;
 use tokio_util::sync::CancellationToken;
@@ -263,43 +264,6 @@ fn derive_uuid(domain: &[u8], seed: &[u8]) -> Uuid {
     Uuid::from_bytes(bytes)
 }
 
-async fn verify_session_agent(
-    invocation: &InvocationView,
-    command: &mut WireCommand,
-    session_binding: &dyn SessionBinding,
-) -> Result<(), RuntimeError> {
-    let (WireCommand::Run {
-        agent: agent_slot, ..
-    }
-    | WireCommand::Submit {
-        agent: agent_slot, ..
-    }) = command
-    else {
-        return Ok(());
-    };
-    let ResourceRef::Session(session) = invocation.resource() else {
-        return Err(RuntimeError::NotFound);
-    };
-    let bound = session_binding
-        .agent_for_session(invocation.principal(), session)
-        .await?
-        .ok_or_else(|| RuntimeError::Denied {
-            reason: "session agent binding missing".to_owned(),
-        })?;
-    match agent_slot.as_deref() {
-        Some(requested) if requested == bound.as_str() => Ok(()),
-        Some(_) => Err(RuntimeError::Denied {
-            reason: "session agent mismatch".to_owned(),
-        }),
-        None => {
-            // Pin omitted agent to the session-bound agent so default resolution
-            // cannot execute a different agent than the one bound to this session.
-            *agent_slot = Some(bound);
-            Ok(())
-        }
-    }
-}
-
 fn failure(error: LoopError) -> RuntimeError {
     match error {
         LoopError::UnknownAgent
@@ -328,7 +292,6 @@ impl From<WireDelivery> for DeliveryPolicy {
         }
     }
 }
-
 impl From<WireWake> for WakePolicy {
     fn from(value: WireWake) -> Self {
         match value {

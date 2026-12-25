@@ -1,6 +1,7 @@
 //! The loop's own RAEP operation (`north.agent-loop.execute` `0.2.0`).
 
 mod dispatch;
+mod dispatch_auth;
 mod input;
 mod names;
 mod project;
