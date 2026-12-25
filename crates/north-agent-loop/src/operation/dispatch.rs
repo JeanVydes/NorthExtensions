@@ -268,9 +268,14 @@ async fn verify_session_agent(
     command: &mut WireCommand,
     session_binding: &dyn SessionBinding,
 ) -> Result<(), RuntimeError> {
-    let agent_slot = match command {
-        WireCommand::Run { agent, .. } | WireCommand::Submit { agent, .. } => agent,
-        _ => return Ok(()),
+    let (WireCommand::Run {
+        agent: agent_slot, ..
+    }
+    | WireCommand::Submit {
+        agent: agent_slot, ..
+    }) = command
+    else {
+        return Ok(());
     };
     let ResourceRef::Session(session) = invocation.resource() else {
         return Err(RuntimeError::NotFound);
