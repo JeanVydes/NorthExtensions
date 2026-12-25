@@ -23,26 +23,38 @@ def last_user_text(messages):
 
 def send_sse(handler, chunks):
     body = ("".join("data: " + json.dumps(c) + "\n\n" for c in chunks) + "data: [DONE]\n\n").encode()
-    handler.send_response(200)
-    handler.send_header("Content-Type", "text/event-stream")
-    handler.send_header("Content-Length", str(len(body)))
-    handler.end_headers()
-    handler.wfile.write(body)
+    try:
+        handler.send_response(200)
+        handler.send_header("Content-Type", "text/event-stream")
+        handler.send_header("Content-Length", str(len(body)))
+        handler.end_headers()
+        handler.wfile.write(body)
+    except OSError:
+        return
 
 
 def send_json(handler, status, payload, extra_headers=None):
     body = json.dumps(payload).encode()
-    handler.send_response(status)
-    handler.send_header("Content-Type", "application/json")
-    handler.send_header("Content-Length", str(len(body)))
-    for k, v in (extra_headers or {}).items():
-        handler.send_header(k, v)
-    handler.end_headers()
-    handler.wfile.write(body)
+    try:
+        handler.send_response(status)
+        handler.send_header("Content-Type", "application/json")
+        handler.send_header("Content-Length", str(len(body)))
+        for k, v in (extra_headers or {}).items():
+            handler.send_header(k, v)
+        handler.end_headers()
+        handler.wfile.write(body)
+    except OSError:
+        return
 
 
 class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
+        try:
+            self._do_post()
+        except OSError:
+            return
+
+    def _do_post(self):
         global count, retry_seen
         length = int(self.headers.get("Content-Length", "0"))
         if not 0 < length <= 4_194_304:

@@ -2,8 +2,11 @@
 //! coordinator wiring.
 
 mod api;
+mod authority;
+mod authorized;
 mod context;
 mod historical;
+pub(crate) use authority::OperationAuthority;
 
 pub(crate) use context::RunContext;
 use context::Watched;

@@ -36,6 +36,7 @@ fn admitted(
     )
     .expect("fingerprint");
     AdmittedInput {
+        authority: None,
         bytes,
         conversation: conv,
         agent: Some(agent),

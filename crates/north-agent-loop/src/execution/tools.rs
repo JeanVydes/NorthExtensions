@@ -118,7 +118,7 @@ pub(super) async fn execute(
                 ToolResultPart::error(call_id, UNAVAILABLE),
                 ToolSettlementKind::Failed,
             ),
-            Some(_) if !resolved.tools().is_authorized(&call.name) => (
+            Some(_) if !resolved.tools().permits_execution(&call.name) => (
                 ToolResultPart::error(call_id, UNAVAILABLE),
                 ToolSettlementKind::Failed,
             ),
@@ -145,7 +145,7 @@ pub(super) async fn execute(
                         result = executed.as_mut() => break result,
                     }
                 };
-                if !resolved.tools().is_authorized(&call.name) {
+                if !resolved.tools().permits_disclosure(&call.name) {
                     drop(settled);
                     state.tool_calls = state.tool_calls.saturating_add(1);
                     settle_one(

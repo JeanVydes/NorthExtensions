@@ -10,7 +10,7 @@ const ESTIMATE_MESSAGE_OVERHEAD: u64 = 16;
 
 fn estimate_tokens(messages: &[Message]) -> u64 {
     messages.iter().fold(0_u64, |total, message| {
-        let bytes = serde_json::to_vec(message).map_or(0, |encoded| encoded.len());
+        let bytes = north_domain::encoded_len(message).unwrap_or(0);
         let tokens = u64::try_from(bytes)
             .unwrap_or(u64::MAX)
             .div_ceil(ESTIMATE_BYTES_PER_TOKEN);

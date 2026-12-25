@@ -150,7 +150,7 @@ fn estimate_part_tokens(config: &CompactionConfig, part: &Part, depth: usize) ->
     let divisor = config.conservative_bytes_per_token.get();
     match part {
         Part::Text(p) => {
-            let cites = serde_json::to_vec(&p.citations).map_or(0_u64, |b| b.len() as u64);
+            let cites = encoded_bytes(&p.citations);
             let mut n = div_ceil((p.text.len() as u64).saturating_add(cites), divisor);
             if p.continuity.is_some() {
                 n = n.saturating_add(64);
@@ -166,7 +166,7 @@ fn estimate_part_tokens(config: &CompactionConfig, part: &Part, depth: usize) ->
         }
         Part::Media(_) => config.multimodal_part_tokens,
         Part::ToolCall(p) => {
-            let args = serde_json::to_vec(&p.arguments).map_or(0_u64, |b| b.len() as u64);
+            let args = encoded_bytes(&p.arguments);
             let name_and_id = (p.name.as_str().len() as u64).saturating_add(36);
             let mut n = div_ceil(args.saturating_add(name_and_id), divisor).saturating_add(16);
             if p.continuity.is_some() {
@@ -184,13 +184,13 @@ fn estimate_part_tokens(config: &CompactionConfig, part: &Part, depth: usize) ->
                 ));
             }
             if let Some(structured) = &p.structured {
-                let bytes = serde_json::to_vec(structured).map_or(0_u64, |b| b.len() as u64);
+                let bytes = encoded_bytes(structured);
                 n = n.saturating_add(div_ceil(bytes, divisor));
             }
             n
         }
         other => {
-            let bytes = serde_json::to_vec(other).map_or(0_u64, |b| b.len() as u64);
+            let bytes = encoded_bytes(other);
             let mut n = div_ceil(bytes, divisor);
             if other.continuity().is_some() {
                 n = n.saturating_add(64);
@@ -219,6 +219,10 @@ fn observed_tokens(usage: Option<&Usage>) -> Option<u64> {
     let usage = usage?;
     let input = usage.input_tokens?;
     Some(input.saturating_add(usage.output_tokens.unwrap_or(0)))
+}
+
+fn encoded_bytes<T: serde::Serialize + ?Sized>(value: &T) -> u64 {
+    north_domain::encoded_len(value).map_or(0, |bytes| u64::try_from(bytes).unwrap_or(u64::MAX))
 }
 
 fn div_ceil(numerator: u64, denominator: u64) -> u64 {

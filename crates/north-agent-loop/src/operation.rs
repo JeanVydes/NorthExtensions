@@ -1,46 +1,51 @@
 //! The loop's own RAEP operation (`north.agent-loop.execute` `0.2.0`).
 
 mod dispatch;
+mod dispatch_auth;
 mod input;
 mod names;
 mod project;
-mod wire;
+mod project_event;
 mod wire_event;
 
-use crate::AgentLoop;
+use crate::service::LoopService;
+use north_agent_loop_contract::{
+    EXECUTE_NAME, EXECUTE_VERSION, WireCommand, WireResponse, execute_input_schema,
+    execute_output_schema,
+};
 use north_operation_api::{
     CapabilitySet, ContractVersion, ExtensionName, Idempotency, InvocationMode, InvocationOutcome,
-    InvocationView, OperationContractId, OperationDescriptor, OperationError, OperationRegistrar,
-    OperationSource, OperationSpec, ResourceKind, ResourceRef, RuntimeError, RuntimeFuture, Scope,
-    ScopeCheck, SideEffect, StandardScope, SupervisedWork,
+    InvocationView, NorthDomain, OperationContractId, OperationDescriptor, OperationError,
+    OperationRegistrar, OperationSource, OperationSpec, ResourceKind, ResourceRef, RuntimeError,
+    RuntimeFuture, Scope, ScopeCheck, SessionBinding, SideEffect, StandardScope, SupervisedWork,
 };
-use schemars::generate::SchemaSettings;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
-use wire::{WireCommand, WireResponse};
 
 fn operation_id() -> Result<OperationContractId, OperationError> {
     Ok(OperationContractId {
-        name: ExtensionName::new("north.agent-loop.execute")
-            .map_err(|_| OperationError::Unavailable)?,
-        version: ContractVersion::new("0.2.0").map_err(|_| OperationError::Unavailable)?,
+        name: ExtensionName::new(EXECUTE_NAME).map_err(|_| OperationError::Unavailable)?,
+        version: ContractVersion::new(EXECUTE_VERSION).map_err(|_| OperationError::Unavailable)?,
     })
 }
 
 /// The loop operation as seen by the host registration capability.
 pub(crate) struct AgentOperationSource {
-    service: Arc<dyn AgentLoop>,
+    service: Arc<LoopService>,
     id: OperationContractId,
+    session_binding: Arc<dyn SessionBinding>,
 }
 
 impl AgentOperationSource {
     /// Builds a source over one installed loop.
     pub(crate) fn source(
-        service: Arc<dyn AgentLoop>,
+        service: Arc<LoopService>,
+        session_binding: Arc<dyn SessionBinding>,
     ) -> Result<Arc<dyn OperationSource>, OperationError> {
         Ok(Arc::new(Self {
             service,
             id: operation_id()?,
+            session_binding,
         }))
     }
 }
@@ -50,6 +55,7 @@ impl OperationSource for AgentOperationSource {
         registrar.register_supervised(AgentOperation {
             service: Arc::clone(&self.service),
             id: self.id.clone(),
+            session_binding: Arc::clone(&self.session_binding),
         })
     }
 
@@ -64,30 +70,22 @@ impl OperationSource for AgentOperationSource {
 }
 
 struct AgentOperation {
-    service: Arc<dyn AgentLoop>,
+    service: Arc<LoopService>,
     id: OperationContractId,
+    session_binding: Arc<dyn SessionBinding>,
 }
 
-impl OperationSpec for AgentOperation {
+impl OperationSpec<NorthDomain> for AgentOperation {
     type Input = WireCommand;
     type Output = WireResponse;
 
     fn descriptor(&self) -> OperationDescriptor {
-        let schema = SchemaSettings::draft2020_12();
         OperationDescriptor {
             id: self.id.clone(),
             title: "Execute, control, and observe the Agent Loop".to_owned(),
             description: None,
-            input_schema: schema
-                .clone()
-                .into_generator()
-                .into_root_schema_for::<WireCommand>()
-                .into(),
-            output_schema: schema
-                .for_serialize()
-                .into_generator()
-                .into_root_schema_for::<WireResponse>()
-                .into(),
+            input_schema: execute_input_schema().into(),
+            output_schema: execute_output_schema().into(),
             scope: Scope::Extension(self.id.name.clone()),
             resources: vec![ResourceKind::Session],
             requires: CapabilitySet::new(),
@@ -109,8 +107,14 @@ impl SupervisedWork for AgentOperation {
             if !matches!(invocation.resource(), ResourceRef::Session(_)) {
                 return Err(RuntimeError::NotFound);
             }
-            let response =
-                dispatch::dispatch(self.service.as_ref(), &invocation, cancellation, input).await?;
+            let response = dispatch::dispatch(
+                self.service.as_ref(),
+                &invocation,
+                cancellation,
+                input,
+                self.session_binding.as_ref(),
+            )
+            .await?;
             Ok(InvocationOutcome::Returned(response))
         })
     }

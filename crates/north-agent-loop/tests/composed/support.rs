@@ -16,7 +16,7 @@ use std::str::FromStr;
 pub(super) type R<T = ()> = Result<T, Box<dyn Error>>;
 
 /// North revision integrated for this stage.
-pub(super) const NORTH_REV: &str = "7c75acc7d46a418af6e9a15254fc298a937f8860";
+pub(super) const NORTH_REV: &str = "8b01ee9591ea3f6a61b331b196b662c0e7e7886a";
 /// Fixture-only daemon bearer credential.
 pub(super) const TOKEN: &str = "north-fixture-only-control-secret-00001";
 
@@ -159,8 +159,8 @@ pub(super) fn prepare_repository(dir: &Path) -> R<(PathBuf, String)> {
     let workspace = repo.join("Cargo.toml");
     let text = read(&workspace)?;
     let updated = text.replace(
-        "\"crates/north-tools\",",
-        "\"crates/north-tools\",\n    \"fixtures/consumers/example-tool-provider-a\",\n    \"fixtures/consumers/example-tool-provider-b\",\n    \"fixtures/consumers/example-loop-consumer\",",
+        "\"crates/north-conversations-jsonl\",",
+        "\"crates/north-conversations-jsonl\",\n    \"fixtures/consumers/example-tool-provider-a\",\n    \"fixtures/consumers/example-tool-provider-b\",\n    \"fixtures/consumers/example-loop-consumer\",",
     );
     if updated == text {
         return Err("workspace members were not updated".into());
@@ -177,7 +177,7 @@ pub(super) fn prepare_loop_repository(dir: &Path) -> R<(PathBuf, String)> {
     let (repo, _) = prepare_repository(dir)?;
     let root = repo.join("fixtures/consumers/example-tool-provider-a");
     let manifest = fixtures::provider_manifest("example-tool-provider-a")
-        + "north-conversations = { path = \"../../../crates/north-conversations\" }\ntokio = { workspace = true }\n";
+        + "north-conversations = { workspace = true }\nnorth-conversations-jsonl = { path = \"../../../crates/north-conversations-jsonl\" }\ntokio = { workspace = true }\n";
     write(&root.join("Cargo.toml"), &manifest)?;
     let extension = fixtures::PROVIDER_A_MANIFEST_TOML.to_owned()
         + "\n[requires.\"north.conversations.store\"]\nversion = \"0.2.0\"\ncardinality = \"exactly-one\"\n";
@@ -210,6 +210,16 @@ fn options() -> R<SyncOptions> {
         .reserved_services
         .insert(north_extension_host::HostServiceDeclaration::new::<
             north_operation_api::OperationContract,
+        >()?);
+    options
+        .reserved_services
+        .insert(north_extension_host::HostServiceDeclaration::new::<
+            north_agents::AgentsContract,
+        >()?);
+    options
+        .reserved_services
+        .insert(north_extension_host::HostServiceDeclaration::new::<
+            north_operation_api::SessionBindingContract,
         >()?);
     Ok(options)
 }

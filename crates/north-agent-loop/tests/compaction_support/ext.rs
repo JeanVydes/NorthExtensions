@@ -13,14 +13,15 @@ use north_agent_loop::{
     ContextTransition,
 };
 use north_agents::AgentsContract;
-use north_conversations::{ConversationId, OperationId, SegmentId, StorageBackend, StorageConfig};
+use north_conversations::{ConversationId, OperationId, SegmentId};
+use north_conversations_jsonl::{StorageBackend, StorageConfig};
 use north_extension_api::{
     ApiCompatibility, Extension, ExtensionContext, ExtensionError, ExtensionId, ExtensionIdentity,
     ExtensionManifest, ExtensionName, ProvidedService, RequiredService, ServiceId,
 };
 use north_extension_host::HostServiceDeclaration;
 use north_inference_api::{InferenceContract, ModelCatalogContract};
-use north_operation_api::OperationContract;
+use north_operation_api::{OperationContract, SessionBindingContract};
 use std::collections::BTreeMap;
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::PathBuf;
@@ -155,6 +156,10 @@ pub fn host_declarations() -> R<BTreeMap<&'static str, HostServiceDeclaration>> 
     map.insert(
         "operations",
         HostServiceDeclaration::new::<OperationContract>()?,
+    );
+    map.insert(
+        "session_binding",
+        HostServiceDeclaration::new::<SessionBindingContract>()?,
     );
     Ok(map)
 }

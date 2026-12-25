@@ -2,14 +2,14 @@
 
 use super::R;
 use north_agents::AgentsContract;
-use north_conversations::{StorageBackend, StorageConfig};
+use north_conversations_jsonl::{StorageBackend, StorageConfig};
 use north_extension_api::{
     ApiCompatibility, Cardinality, ExtensionId, ExtensionIdentity, ExtensionManifest,
     ExtensionName, ProvidedService, RequiredService, ServiceId,
 };
 use north_extension_host::{HostServiceDeclaration, ManifestDigest};
 use north_inference_api::{InferenceContract, ModelCatalogContract};
-use north_operation_api::OperationContract;
+use north_operation_api::{OperationContract, SessionBindingContract};
 use std::num::{NonZeroU64, NonZeroUsize};
 
 pub(super) fn storage() -> R<StorageConfig> {
@@ -77,6 +77,10 @@ pub(super) fn declarations() -> R<std::collections::BTreeMap<&'static str, HostS
     map.insert(
         "operations",
         HostServiceDeclaration::new::<OperationContract>()?,
+    );
+    map.insert(
+        "session_binding",
+        HostServiceDeclaration::new::<SessionBindingContract>()?,
     );
     Ok(map)
 }

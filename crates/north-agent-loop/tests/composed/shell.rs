@@ -2,16 +2,17 @@
 
 use super::shell_client::{
     JobResponseWire, ShellInput, call_shell_op, decode_response, exchange, install_shell_daemon,
-    wait_for_shell_note,
 };
+use super::shell_wait::{wait_for_shell_note, wait_for_startup_turn};
 use super::{daemon, loop_client, loop_setup, support};
+use north_domain::NorthDomain;
+use north_domain::{
+    Attachment, DiscoverRequest, InvocationOutcome, Request, ResourceRef, Response, SideEffect,
+};
 use north_extension_api::ExtensionId;
 use north_extension_host::{InstanceRoot, artifact, lockfile};
 use raep_client::Client;
 use raep_net::NetworkCarrier;
-use raep_types::{
-    Attachment, DiscoverRequest, InvocationOutcome, Request, ResourceRef, Response, SideEffect,
-};
 use std::path::Path;
 use std::time::Duration;
 use support::R;
@@ -32,6 +33,7 @@ pub(super) async fn run_witnesses(
     let address = process.ready_address()?;
     let consumer = instance.extension_dir(&ExtensionId::new("example.loop-consumer")?);
     let conversation = std::fs::read_to_string(consumer.join("conversation.txt"))?;
+    wait_for_startup_turn(instance).await?;
 
     let res = async {
         let mut client = loop_client::connect(address).await?;
@@ -63,7 +65,9 @@ pub(super) async fn run_witnesses(
     Ok(())
 }
 
-async fn verify_discovery_and_attach(client: &mut Client<NetworkCarrier>) -> R<Attachment> {
+async fn verify_discovery_and_attach(
+    client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>,
+) -> R<Attachment> {
     let Response::Discovery(catalog) =
         exchange(client, Request::Discover(DiscoverRequest {})).await?
     else {
@@ -79,7 +83,7 @@ async fn verify_discovery_and_attach(client: &mut Client<NetworkCarrier>) -> R<A
 }
 
 async fn verify_foreground_and_queries(
-    client: &mut Client<NetworkCarrier>,
+    client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>,
     binding: &Attachment,
     address: std::net::SocketAddr,
     conversation: &str,
@@ -106,7 +110,7 @@ async fn verify_foreground_and_queries(
     assert_eq!((fg.inferences, fg.tool_calls), (2, 1));
 
     // W11: 160 read-only queries across two sessions never exhaust Memory's MAX_EXECUTIONS (128).
-    // Each session stays under RAEP 5c42b87a's receipts_per_session = 128 cap.
+    // Each session stays under RAEP 90440d05's receipts_per_session = 128 cap.
     let sess = ResourceRef::Session(binding.session.clone());
     for i in 0..80_usize {
         let resp = decode_response(
@@ -144,7 +148,7 @@ async fn verify_foreground_and_queries(
 }
 
 async fn verify_reconnect_and_wake(
-    client: &mut Client<NetworkCarrier>,
+    client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>,
     binding: &Attachment,
     instance: &InstanceRoot,
     conversation: &str,
@@ -194,7 +198,7 @@ async fn verify_reconnect_and_wake(
 }
 
 async fn verify_hot_detach_and_cancel(
-    client: &mut Client<NetworkCarrier>,
+    client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>,
     binding: &Attachment,
     instance: &InstanceRoot,
     conversation: &str,

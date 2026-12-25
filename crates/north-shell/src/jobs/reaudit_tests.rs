@@ -3,9 +3,9 @@
 
 use super::JobRegistry;
 use crate::config::ShellConfig;
-use crate::types::JobId;
 use norte_core::{Cancellation, CorrelationId, ToolContext};
-use norte_tools::{ShellCode, ShellOutput, ShellRequest, ShellTool};
+use norte_tools::{ShellOutput, ShellRequest, ShellTool};
+use north_shell_contract::JobId;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -40,13 +40,13 @@ async fn c8_r15_is_correlation_active_evicts_expired_finished_jobs() {
 #[test]
 fn c8_r18_render_detached_view_reports_finished_failure_honestly() {
     let id = JobId::generate();
-    let view = crate::types::JobView {
+    let view = north_shell_contract::JobView {
         job_id: id,
-        phase: crate::types::JobPhase::Finished,
-        mode: norte_tools::ShellMode::Pipes,
+        phase: north_shell_contract::JobPhase::Finished,
+        mode: north_shell_contract::ShellMode::Pipes,
         pid: Some(123),
         detached: true,
-        code: Some(ShellCode::SpawnFailed),
+        code: Some(north_shell_contract::ShellCode::SpawnFailed),
         exit_code: Some(1),
         signal: None,
         duration_ms: 10,

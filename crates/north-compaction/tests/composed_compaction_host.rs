@@ -35,15 +35,13 @@ scope = "test"
 parallelism = 2
 recovery_bound = 8
 
-[extensions.agents]
-git = "file://{repo}"
-rev = "{rev}"
-package = "north-agents"
+[agents]
+directory = "{agents}"
 
 [extensions.conversations]
 git = "file://{repo}"
 rev = "{rev}"
-package = "north-conversations"
+package = "north-conversations-jsonl"
 
 [extensions.agent-loop]
 git = "file://{repo}"
@@ -61,8 +59,28 @@ rev = "{rev}"
 package = "example-unauth-ctx"
 "#,
             repo = repo.display(),
+            agents = path
+                .parent()
+                .map_or_else(
+                    || std::path::PathBuf::from("agents"),
+                    |parent| parent.join("agents")
+                )
+                .display(),
         ),
     )
+}
+
+fn install_agent(path: &Path) -> R {
+    let agents = path.parent().map_or_else(
+        || std::path::PathBuf::from("agents"),
+        |parent| parent.join("agents"),
+    );
+    write(&agents.join("config.toml"), "default = \"shared\"\n")?;
+    write(
+        &agents.join("agents/shared.toml"),
+        "id = \"shared\"\nname = \"Shared\"\n[instructions]\ntext = \"Be concise.\"\n",
+    )?;
+    Ok(())
 }
 
 fn append_provider(path: &Path, registry: &Path, witness: std::net::SocketAddr) -> R {
@@ -71,11 +89,6 @@ fn append_provider(path: &Path, registry: &Path, witness: std::net::SocketAddr) 
         r#"
 [daemon.text]
 binding = "primary"
-[daemon.text.descriptor]
-id = "north"
-name = "North"
-description = "Compaction witness session"
-resources = []
 
 [inference]
 default_binding = "primary"
@@ -114,12 +127,6 @@ bindings = ["primary"]
 }
 
 fn configure_extensions(instance: &InstanceRoot, conv_auth: ConversationId) -> R {
-    let agents = instance.extension_dir(&ExtensionId::new("north.agents")?);
-    write(&agents.join("config.toml"), "default = \"shared\"\n")?;
-    write(
-        &agents.join("agents/shared.toml"),
-        "id = \"shared\"\nname = \"Shared\"\n[instructions]\ntext = \"Be concise.\"\n",
-    )?;
     let compaction = instance.extension_dir(&ExtensionId::new("north.compaction")?);
     write(
         &compaction.join("config.toml"),
@@ -159,6 +166,7 @@ async fn composed_compaction_enforces_authority_compacts_via_raep_and_reconnects
     let (repo, rev) = prepare_repository(&dir)?;
     let config_path = dir.join("north.toml");
     base_config(&config_path, &repo, &rev)?;
+    install_agent(&config_path)?;
     assert!(matches!(sync(&config_path)?, SyncOutcome::Built { .. }));
     let instance = root(&config_path)?;
     let lock = lockfile::load(&instance.lockfile())?;
@@ -248,7 +256,7 @@ async fn composed_compaction_enforces_authority_compacts_via_raep_and_reconnects
     // C9-W29: disconnect client 1, reconnect fresh client 2, verify observation and continuity.
     c1.shutdown().await?;
     let mut c2 = client::connect(addr).await?;
-    let b2 = client::attach(&mut c2).await?;
+    let b2 = client::reattach(&mut c2, &b1.session).await?;
     let obs2 = client::observe(&mut c2, &b2, &compacted_exec).await?;
     assert!(
         obs2.events.iter().any(|e| e.event == "context-compacted"),

@@ -9,7 +9,9 @@ description = "Optional production context-budget and compaction extension over 
 [dependencies]
 async-trait = { workspace = true }
 north-agent-loop = { path = "../north-agent-loop", default-features = false, version = "=0.1.0" }
-north-conversations = { path = "../north-conversations", default-features = false, version = "=0.1.0" }
+north-compaction-contract = { path = "../north-compaction-contract", version = "=0.1.0" }
+north-conversations.workspace = true
+north-domain.workspace = true
 north-extension-api = { workspace = true }
 north-inference-api = { workspace = true }
 north-operation-api = { workspace = true }
@@ -25,13 +27,14 @@ tokio-util = { workspace = true }
 toml = { workspace = true }
 
 [dev-dependencies]
-north-conversations = { path = "../north-conversations", version = "=0.1.0", features = ["jsonl"] }
-north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "7c75acc7d46a418af6e9a15254fc298a937f8860", version = "=0.1.0" }
+north-agents.workspace = true
+north-conversations-jsonl = { path = "../north-conversations-jsonl", version = "=0.1.0" }
+north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "8b01ee9591ea3f6a61b331b196b662c0e7e7886a", version = "=0.1.0" }
 north-runtime = { workspace = true }
 north-selection = { workspace = true }
-raep-client = { git = "https://github.com/JeanVydes/RAEP", rev = "5c42b87a85cf28968bc4d3cbe611d9690a373d70", version = "=0.2.0" }
-raep-net = { git = "https://github.com/JeanVydes/RAEP", rev = "5c42b87a85cf28968bc4d3cbe611d9690a373d70", version = "=0.2.0" }
-raep-types = { git = "https://github.com/JeanVydes/RAEP", rev = "5c42b87a85cf28968bc4d3cbe611d9690a373d70", version = "=0.2.0" }
+raep-client = { git = "https://github.com/JeanVydes/RAEP", rev = "90440d057eabe8d674cfe2455af176b8935cfac0", version = "=0.2.0" }
+raep-net = { git = "https://github.com/JeanVydes/RAEP", rev = "90440d057eabe8d674cfe2455af176b8935cfac0", version = "=0.2.0" }
+raep-types = { git = "https://github.com/JeanVydes/RAEP", rev = "90440d057eabe8d674cfe2455af176b8935cfac0", version = "=0.2.0" }
 semver = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }

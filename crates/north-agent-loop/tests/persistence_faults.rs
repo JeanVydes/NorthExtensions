@@ -15,6 +15,10 @@ use support::{
 };
 use tokio_util::sync::CancellationToken;
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "one sequential fixture exercises all injected persistence and release failures through the same setup"
+)]
 async fn exercise(fault: Fault) -> R {
     let source = host::Fixture::start(host::Options {
         scenario: "manual=true\n".to_owned(),
@@ -105,6 +109,14 @@ async fn exercise(fault: Fault) -> R {
             );
             assert_eq!(fixture.inference.requests()?.len(), 2);
         }
+        Fault::ReleaseError => {
+            assert!(
+                result.is_ok(),
+                "a secondary release failure must not discard committed work: {result:?}"
+            );
+            assert_eq!(calls, vec!["payload".to_owned()]);
+            assert_eq!(fixture.inference.requests()?.len(), 2);
+        }
         Fault::None | Fault::SteerUser | Fault::Admission | Fault::Release => {
             return Err("missing fault".into());
         }
@@ -122,4 +134,9 @@ async fn failed_assistant_commit_prevents_tool_effect() -> R {
 #[tokio::test]
 async fn uncertain_tool_result_commit_never_repeats_the_effect() -> R {
     exercise(Fault::ToolResult).await
+}
+
+#[tokio::test]
+async fn release_failure_after_commit_preserves_the_committed_run() -> R {
+    exercise(Fault::ReleaseError).await
 }

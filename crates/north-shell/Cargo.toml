@@ -10,20 +10,20 @@ description = "Supervised native shell job extension for North"
 async-trait.workspace = true
 north-extension-api.workspace = true
 north-operation-api.workspace = true
-north-tools = { path = "../north-tools", version = "=0.1.0" }
+north-shell-contract = { path = "../north-shell-contract", version = "=0.1.0" }
+north-tools.workspace = true
 norte-core.workspace = true
 norte-tools.workspace = true
 schemars.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
-thiserror.workspace = true
 tokio = { workspace = true, features = ["fs", "macros", "rt", "sync", "time"] }
 tokio-util.workspace = true
 toml.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "7c75acc7d46a418af6e9a15254fc298a937f8860", version = "=0.1.0" }
+north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "8b01ee9591ea3f6a61b331b196b662c0e7e7886a", version = "=0.1.0" }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
 

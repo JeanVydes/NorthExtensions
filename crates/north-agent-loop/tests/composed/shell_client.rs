@@ -1,67 +1,23 @@
 //! Typed RAEP wire client and setup helpers for composed `north-shell` witnesses.
 
 use super::{config, icr, loop_setup, support};
-use north_conversations::{
-    ConversationId, ConversationStore, MessageEntry, PageLimit, ReadRequest, StorageConfig, Wait,
-    storage::jsonl::JsonlStore,
+use north_domain::NorthDomain;
+use north_domain::{
+    Attachment, ContractVersion, Envelope, ExtensionName, Frame, FrameId, InvocationId,
+    InvocationOutcome, InvokeRequest, OperationContractId, Request, ResourceRef, Response,
 };
 use north_extension_api::ExtensionId;
 use north_extension_host::{InstanceRoot, artifact, lockfile};
 use raep_client::Client;
 use raep_net::NetworkCarrier;
-use raep_types::{
-    Attachment, ContractVersion, Envelope, ExtensionName, Frame, FrameId, InvocationId,
-    InvocationOutcome, InvokeRequest, OperationContractId, Request, ResourceRef, Response,
-};
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 use std::path::Path;
-use std::str::FromStr;
-use std::time::Duration;
 use support::{R, write};
-
-pub(super) async fn wait_for_shell_note(
-    instance: &InstanceRoot,
-    conversation: &str,
-    needle: &str,
-) -> R<bool> {
-    let conv_dir = instance.extension_dir(&ExtensionId::new("north.conversations")?);
-    let shell_ext =
-        north_conversations::MessageProvenance::Extension(ExtensionId::new("north.shell")?);
-    for _ in 0..80 {
-        let entries = read_entries(&conv_dir, conversation)?;
-        if entries
-            .iter()
-            .any(|e| e.provenance == shell_ext && e.message.text().contains(needle))
-        {
-            return Ok(true);
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    Ok(false)
-}
-
-pub(super) fn read_entries(root: &Path, conversation: &str) -> R<Vec<MessageEntry>> {
-    let store = JsonlStore::open(root, StorageConfig::default())?;
-    let wait = Wait::new(Duration::from_secs(5));
-    let snapshot = store
-        .head(ConversationId::from_str(conversation)?, &wait)?
-        .ok_or("missing history")?;
-    Ok(store
-        .read(
-            ReadRequest {
-                snapshot,
-                after: None,
-                limit: PageLimit::new(64)?,
-            },
-            &wait,
-        )?
-        .entries)
-}
 
 #[derive(Serialize)]
 struct ShellInvocation<'a, I> {
-    attachment: &'a raep_types::AttachmentId,
+    attachment: &'a north_domain::AttachmentId,
     #[serde(rename = "invocation")]
     id: InvocationId,
     contract: OperationContractId,
@@ -164,7 +120,10 @@ pub(super) enum JobResponseWire {
     List { jobs: Vec<JobSummaryWire> },
 }
 
-pub(super) async fn exchange(client: &mut Client<NetworkCarrier>, request: Request) -> R<Response> {
+pub(super) async fn exchange(
+    client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>,
+    request: Request,
+) -> R<Response> {
     let id = client
         .send(Envelope::new(FrameId::generate(), 0, (), request))
         .await?;
@@ -176,7 +135,7 @@ pub(super) async fn exchange(client: &mut Client<NetworkCarrier>, request: Reque
 }
 
 pub(super) async fn call_shell_op_with_id(
-    client: &mut Client<NetworkCarrier>,
+    client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>,
     binding: &Attachment,
     id: InvocationId,
     op_name: &str,
@@ -198,7 +157,7 @@ pub(super) async fn call_shell_op_with_id(
 }
 
 pub(super) async fn call_shell_op(
-    client: &mut Client<NetworkCarrier>,
+    client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>,
     binding: &Attachment,
     op_name: &str,
     resource: ResourceRef,
@@ -248,10 +207,9 @@ pub(super) fn install_shell_daemon(
     )?;
     let shell_dir = instance.extension_dir(&ExtensionId::new("north.shell")?);
     write(&shell_dir.join("config.toml"), "[pty]\nenabled = true\n")?;
-    let agents = instance.extension_dir(&ExtensionId::new("north.agents")?);
-    write(&agents.join("config.toml"), "default = \"shared\"\n")?;
-    write(
-        &agents.join("agents/shared.toml"),
+    config::install_agent(
+        config_path,
+        "shared",
         "id = \"shared\"\nname = \"Shared\"\n[instructions]\ntext = \"Use the shell tool.\"\n\
          [[tools.include]]\nextension = \"north.shell\"\ngroup = \"shell\"\n",
     )?;

@@ -204,6 +204,7 @@ async fn deliver(
                 DeliveryPolicy::Steer,
                 WakePolicy::WakeIfIdle,
                 false,
+                None,
             )
             .await;
         match result {
@@ -275,11 +276,8 @@ fn derive_ids(provider: &ExtensionId, id: Uuid) -> Option<(InputId, OperationId,
 
 fn derive_uuid(domain: &str, provider: &ExtensionId, id: Uuid) -> Uuid {
     let mut hasher = Sha256::new();
-    hasher.update(b"north.agent-loop.tool-notification/v1\0");
-    hasher.update(domain.as_bytes());
-    hasher.update(b"\0");
-    hasher.update(provider.as_str().as_bytes());
-    hasher.update(b"\0");
+    let prefix = format!("north.agent-loop.tool-notification/v1\0{domain}\0{provider}\0");
+    hasher.update(prefix.as_bytes());
     hasher.update(id.as_bytes());
     let digest = hasher.finalize();
     let mut bytes = [0_u8; 16];

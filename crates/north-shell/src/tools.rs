@@ -2,8 +2,8 @@
 //! with `detach: bool`) and `manage_jobs` (status, output, wait, detach,
 //! cancel, list) under the `shell` group.
 
+use crate::action::JobAction;
 use crate::jobs::JobRegistry;
-use crate::types_terminal::JobAction;
 use norte_core::{
     AnyFunction, FnExecutor, Result as SdkResult, ToolContext, ToolDeclaration, ToolOutput,
 };

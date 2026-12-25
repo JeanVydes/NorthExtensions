@@ -23,8 +23,6 @@ async fn the_loop_contributes_one_authorized_operation() -> R {
         ..host::Options::default()
     })
     .await?;
-    let sources = fixture.operations.sources()?;
-    assert_eq!(sources.len(), 1);
     let id = OperationContractId {
         name: ExtensionName::new("north.agent-loop.execute")?,
         version: ContractVersion::new("0.2.0")?,
@@ -34,7 +32,18 @@ async fn the_loop_contributes_one_authorized_operation() -> R {
         resource: ResourceRef::Server,
         operation: Some(id.clone()),
     };
-    assert!(sources[0].authorize(&discovery));
+    // The fixture may install other operation-contributing extensions (such as
+    // the real Conversations extension); exactly one source must own the loop's
+    // own RAEP contract.
+    let sources: Vec<_> = fixture
+        .operations
+        .sources()?
+        .into_iter()
+        .filter(|source| source.authorize(&discovery))
+        .collect();
+    assert_eq!(sources.len(), 1);
+    let loop_source = &sources[0];
+    assert!(loop_source.authorize(&discovery));
     let foreign = ScopeCheck {
         operation: Some(OperationContractId {
             name: ExtensionName::new("north.other.operation")?,
@@ -42,12 +51,12 @@ async fn the_loop_contributes_one_authorized_operation() -> R {
         }),
         ..discovery.clone()
     };
-    assert!(!sources[0].authorize(&foreign));
+    assert!(!loop_source.authorize(&foreign));
     let wrong_scope = ScopeCheck {
         scope: Scope::Extension(ExtensionName::new("north.agent-loop.execute")?),
         ..discovery
     };
-    assert!(!sources[0].authorize(&wrong_scope));
+    assert!(!loop_source.authorize(&wrong_scope));
     fixture.stop().await?;
     Ok(())
 }

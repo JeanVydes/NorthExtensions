@@ -14,17 +14,19 @@ loader, ABI, package distribution, or built-in agent loop to North.
 
 See [architecture](ARCHITECTURE.md) and [contributing](CONTRIBUTING.md). Neither a synthetic test nor a CI run establishes live provider success; live evidence belongs to the exact tested revision.
 
-The workspace also provides [Conversations](docs/conversations.md): independent,
-transactional JSONL conversation storage behind a public trait, with snapshots,
-fork/revert, corruption isolation, and a native extension package that
-publishes the storage contract to other extensions. It executes no agents or
-inferences.
+The workspace provides [Conversations](docs/conversations.md) through
+`north-conversations-jsonl`: a transactional JSONL backend for the standard
+Conversations domain owned by North, with snapshots, fork/revert, corruption
+isolation, and a native extension package that publishes the standard storage
+service. It executes no agents or inferences. The standard Agents, Tools and
+Conversations contracts come from North itself; [Agents](docs/agents.md) are
+configured through North's `[agents] directory` and resolved by North against
+each consumer's authorized model catalog and tool snapshot, without a second
+agent implementation in this workspace.
 
-The workspace also provides [Agents](docs/agents.md): declarative agent
-definitions loaded from the directory North assigns to the extension, a typed
-registry contract, and consumer-scoped resolution against each consumer's own
-authorized model catalog and tool snapshot. It performs no inference and
-executes no tool.
+Stable public client contracts for the official extension operations live in
+per-extension contract crates; see [contracts](docs/contracts.md). A reproducible
+official composition and start-up recipe is in [production](docs/production.md).
 
 See the [first live evidence and reproduction](docs/first-vertical.md).
 

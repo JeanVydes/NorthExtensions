@@ -4,60 +4,33 @@
 //!   `register_read_only`) for `status`, `output`, and `list` without consuming
 //!   supervisor admissions.
 //! - `north.shell.jobs` `0.1.0` (`SideEffect::Mutating`, registered via
-//!   `register_supervised`) for `wait`, `detach`, and `cancel`.
+//!   `register_retained`, 64 KiB / 60s) for `wait`, `detach`, and `cancel`.
 
 #[path = "operation_map.rs"]
 mod map;
 
 use crate::jobs::JobRegistry;
-use crate::types_terminal::{JobControl, JobQuery, JobResponse};
 use map::{map_control, map_error, map_query};
 use norte_core::Cancellation;
-use north_extension_api::ServiceContract;
 use north_operation_api::{
     CapabilitySet, ContractVersion, ExtensionName, Idempotency, InvocationContext, InvocationMode,
-    InvocationOutcome, InvocationView, OperationContractId, OperationDescriptor, OperationError,
-    OperationHandler, OperationRegistrar, OperationSource, OperationSpec, ResourceKind,
-    ResourceRef, RuntimeError, RuntimeFuture, Scope, ScopeCheck, SideEffect, StandardScope,
-    SupervisedWork,
+    InvocationOutcome, InvocationView, NorthDomain, OperationContractId, OperationDescriptor,
+    OperationError, OperationHandler, OperationRegistrar, OperationSource, OperationSpec,
+    ResourceKind, ResourceRef, RetentionSpec, RuntimeError, RuntimeFuture, Scope, ScopeCheck,
+    SideEffect, StandardScope, SupervisedWork,
 };
-use schemars::generate::SchemaSettings;
+use north_shell_contract::{
+    JOBS_NAME, JOBS_VERSION, JobControl, JobQuery, JobResponse, QUERY_NAME, QUERY_VERSION,
+    jobs_input_schema, output_schema, query_input_schema,
+};
+use std::num::{NonZeroU64, NonZeroUsize};
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
-/// In-process contract matching the `north.shell.query` RAEP operation declaration.
-pub(crate) struct ShellQueryContract;
-
-impl ServiceContract for ShellQueryContract {
-    type Service = dyn ShellQueryService;
-
-    const ID: &'static str = "north.shell.query";
-    const VERSION: &'static str = "0.1.0";
-}
-
-/// Read-only query service published alongside `north.shell.query`.
-pub(crate) trait ShellQueryService: Send + Sync {}
-
-/// In-process contract matching the `north.shell.jobs` RAEP operation declaration.
-pub(crate) struct ShellJobsContract;
-
-impl ServiceContract for ShellJobsContract {
-    type Service = dyn ShellJobsService;
-
-    const ID: &'static str = "north.shell.jobs";
-    const VERSION: &'static str = "0.1.0";
-}
-
-/// Job-control service published alongside `north.shell.jobs`.
-pub(crate) trait ShellJobsService: Send + Sync {}
-
-impl ShellQueryService for JobRegistry {}
-impl ShellJobsService for JobRegistry {}
-
-fn contract_id(name: &str) -> Result<OperationContractId, OperationError> {
+fn contract_id(name: &str, version: &str) -> Result<OperationContractId, OperationError> {
     Ok(OperationContractId {
         name: ExtensionName::new(name).map_err(|_| OperationError::Unavailable)?,
-        version: ContractVersion::new("0.1.0").map_err(|_| OperationError::Unavailable)?,
+        version: ContractVersion::new(version).map_err(|_| OperationError::Unavailable)?,
     })
 }
 
@@ -78,7 +51,7 @@ pub(crate) fn query_source(
 ) -> Result<Arc<dyn OperationSource>, OperationError> {
     Ok(Arc::new(QueryOperationSource {
         registry,
-        id: contract_id("north.shell.query")?,
+        id: contract_id(QUERY_NAME, QUERY_VERSION)?,
     }))
 }
 
@@ -87,7 +60,7 @@ pub(crate) fn jobs_source(
 ) -> Result<Arc<dyn OperationSource>, OperationError> {
     Ok(Arc::new(JobsOperationSource {
         registry,
-        id: contract_id("north.shell.jobs")?,
+        id: contract_id(JOBS_NAME, JOBS_VERSION)?,
     }))
 }
 
@@ -115,10 +88,17 @@ impl OperationSource for QueryOperationSource {
 
 impl OperationSource for JobsOperationSource {
     fn register(&self, registrar: &mut OperationRegistrar<'_>) -> Result<(), OperationError> {
-        registrar.register_supervised(ShellJobsOperation {
-            registry: Arc::clone(&self.registry),
-            id: self.id.clone(),
-        })
+        let policy = RetentionSpec {
+            max_bytes: NonZeroUsize::new(64 * 1024).ok_or(OperationError::Unavailable)?,
+            ttl_millis: NonZeroU64::new(60_000).ok_or(OperationError::Unavailable)?,
+        };
+        registrar.register_retained(
+            ShellJobsOperation {
+                registry: Arc::clone(&self.registry),
+                id: self.id.clone(),
+            },
+            policy,
+        )
     }
 
     fn authorize(&self, check: &ScopeCheck) -> bool {
@@ -131,26 +111,17 @@ struct ShellQueryOperation {
     id: OperationContractId,
 }
 
-impl OperationSpec for ShellQueryOperation {
+impl OperationSpec<NorthDomain> for ShellQueryOperation {
     type Input = JobQuery;
     type Output = JobResponse;
 
     fn descriptor(&self) -> OperationDescriptor {
-        let schema = SchemaSettings::draft2020_12();
         OperationDescriptor {
             id: self.id.clone(),
             title: "Query supervised shell jobs".to_owned(),
             description: None,
-            input_schema: schema
-                .clone()
-                .into_generator()
-                .into_root_schema_for::<JobQuery>()
-                .into(),
-            output_schema: schema
-                .for_serialize()
-                .into_generator()
-                .into_root_schema_for::<JobResponse>()
-                .into(),
+            input_schema: query_input_schema().into(),
+            output_schema: output_schema().into(),
             scope: Scope::Extension(self.id.name.clone()),
             resources: vec![ResourceKind::Session],
             requires: CapabilitySet::new(),
@@ -161,7 +132,7 @@ impl OperationSpec for ShellQueryOperation {
     }
 }
 
-impl OperationHandler for ShellQueryOperation {
+impl OperationHandler<NorthDomain> for ShellQueryOperation {
     fn invoke<'a>(
         &'a self,
         _context: &'a InvocationContext,
@@ -189,26 +160,17 @@ struct ShellJobsOperation {
     id: OperationContractId,
 }
 
-impl OperationSpec for ShellJobsOperation {
+impl OperationSpec<NorthDomain> for ShellJobsOperation {
     type Input = JobControl;
     type Output = JobResponse;
 
     fn descriptor(&self) -> OperationDescriptor {
-        let schema = SchemaSettings::draft2020_12();
         OperationDescriptor {
             id: self.id.clone(),
             title: "Control supervised shell jobs".to_owned(),
             description: None,
-            input_schema: schema
-                .clone()
-                .into_generator()
-                .into_root_schema_for::<JobControl>()
-                .into(),
-            output_schema: schema
-                .for_serialize()
-                .into_generator()
-                .into_root_schema_for::<JobResponse>()
-                .into(),
+            input_schema: jobs_input_schema().into(),
+            output_schema: output_schema().into(),
             scope: Scope::Extension(self.id.name.clone()),
             resources: vec![ResourceKind::Session],
             requires: CapabilitySet::new(),

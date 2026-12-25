@@ -18,6 +18,7 @@ pub enum Fault {
     SteerUser,
     Admission,
     Release,
+    ReleaseError,
 }
 
 /// Holds a committed tool result before the append returns to the loop.
@@ -119,6 +120,9 @@ impl ConversationStore for Intercept {
     }
     fn release_writer(&self, writer: Self::Writer) -> Result<(), StoreError> {
         self.inner.release_writer(writer)?;
+        if self.fault == Fault::ReleaseError {
+            return Err(StoreError::TimedOut);
+        }
         if self.fault == Fault::Release
             && let Some(barrier) = &self.committed
         {

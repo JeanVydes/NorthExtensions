@@ -1,19 +1,20 @@
 //! Minimal RAEP WebSocket client for composed `north-compaction` witnesses.
 
 use super::support::{R, TOKEN};
-use raep_client::Client;
-use raep_net::{Endpoint, NetworkCarrier};
-use raep_types::{
+use north_domain::{
     AttachAccess, AttachRequest, Attachment, ClientId, ContractVersion, DiscoverRequest, Envelope,
     ExtensionName, Frame, FrameId, InvocationId, InvocationOutcome, InvokeRequest, Negotiate,
     OperationContractId, Request, ResourceRef, Response, SessionTarget,
 };
+use north_domain::{Domain, NorthDomain, NorthSessionTarget};
+use raep_client::Client;
+use raep_net::{Endpoint, NetworkCarrier};
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
 
 #[derive(Serialize)]
 struct OpEnvelope<'a, I> {
-    attachment: &'a raep_types::AttachmentId,
+    attachment: &'a north_domain::AttachmentId,
     invocation: InvocationId,
     contract: OperationContractId,
     resource: ResourceRef,
@@ -80,16 +81,22 @@ pub(super) enum CompactOutputDto {
     },
 }
 
-pub(super) async fn connect(address: SocketAddr) -> R<Client<NetworkCarrier>> {
+pub(super) async fn connect(
+    address: SocketAddr,
+) -> R<Client<NorthDomain, NetworkCarrier<NorthDomain>>> {
     let endpoint = Endpoint::new(&format!("http://{address}"), TOKEN)?;
     let offer = Negotiate {
         client: ClientId::generate(),
+        domain: NorthDomain::identity()?,
         capabilities: vec![],
     };
-    Ok(Client::connect(endpoint.websocket().await?, offer, 16).await?)
+    Ok(Client::connect(endpoint.websocket::<NorthDomain>().await?, offer, 16).await?)
 }
 
-async fn exchange(client: &mut Client<NetworkCarrier>, request: Request) -> R<Response> {
+async fn exchange(
+    client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>,
+    request: Request,
+) -> R<Response> {
     let id = client
         .send(Envelope::new(FrameId::generate(), 0, (), request))
         .await?;
@@ -100,7 +107,9 @@ async fn exchange(client: &mut Client<NetworkCarrier>, request: Request) -> R<Re
     Ok(reply.message)
 }
 
-pub(super) async fn attach(client: &mut Client<NetworkCarrier>) -> R<Attachment> {
+pub(super) async fn attach(
+    client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>,
+) -> R<Attachment> {
     let Response::Discovery(catalog) =
         exchange(client, Request::Discover(DiscoverRequest {})).await?
     else {
@@ -123,7 +132,7 @@ pub(super) async fn attach(client: &mut Client<NetworkCarrier>) -> R<Attachment>
     let response = exchange(
         client,
         Request::Attach(AttachRequest {
-            target: SessionTarget::Create(agent.id.clone()),
+            target: SessionTarget::Create(NorthSessionTarget::Agent(agent.agent.id.clone())),
             access: AttachAccess::AcquireController,
             invocation: InvocationId::generate(),
             after: None,
@@ -136,8 +145,29 @@ pub(super) async fn attach(client: &mut Client<NetworkCarrier>) -> R<Attachment>
     }
 }
 
+/// Reattach to the same session after the previous transport disconnected.
+pub(super) async fn reattach(
+    client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>,
+    session: &north_domain::SessionId,
+) -> R<Attachment> {
+    let response = exchange(
+        client,
+        Request::Attach(AttachRequest {
+            target: SessionTarget::Existing(session.clone()),
+            access: AttachAccess::AcquireController,
+            invocation: InvocationId::generate(),
+            after: None,
+        }),
+    )
+    .await?;
+    match response {
+        Response::Attached(binding) => Ok(binding),
+        other => Err(format!("reattachment rejected: {other:?}").into()),
+    }
+}
+
 async fn invoke_op<I: Serialize>(
-    client: &mut Client<NetworkCarrier>,
+    client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>,
     binding: &Attachment,
     name: &str,
     version: &str,
@@ -158,7 +188,7 @@ async fn invoke_op<I: Serialize>(
 }
 
 pub(super) async fn run_turn(
-    client: &mut Client<NetworkCarrier>,
+    client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>,
     binding: &Attachment,
     conversation: &str,
     task: &str,
@@ -184,7 +214,7 @@ pub(super) async fn run_turn(
 }
 
 pub(super) async fn observe(
-    client: &mut Client<NetworkCarrier>,
+    client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>,
     binding: &Attachment,
     execution: &str,
 ) -> R<ObservationDto> {
@@ -209,7 +239,7 @@ pub(super) async fn observe(
 }
 
 pub(super) async fn compact_raw(
-    client: &mut Client<NetworkCarrier>,
+    client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>,
     binding: &Attachment,
     conversation: &str,
 ) -> R<Response> {
@@ -224,7 +254,7 @@ pub(super) async fn compact_raw(
 }
 
 pub(super) async fn status_raw(
-    client: &mut Client<NetworkCarrier>,
+    client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>,
     binding: &Attachment,
 ) -> R<Response> {
     invoke_op(
