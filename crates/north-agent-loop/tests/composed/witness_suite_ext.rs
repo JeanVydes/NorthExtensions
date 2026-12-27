@@ -4,11 +4,12 @@
 use super::daemon;
 use super::loop_client::{
     MediaSourceInput, PartInput, active, attach, await_exec, cancel_exec, connect, invoke, observe,
-    run_multimodal, submit,
+    run_multimodal, submit, wait_streaming,
 };
 use super::loop_e2e::entries;
 use super::support::{R, write};
 use norte_core::{MediaKind, MediaSource, Part, Role};
+use north_agent_loop::InputId;
 use north_conversations::MessageProvenance;
 use north_domain::NorthDomain;
 use north_extension_api::ExtensionId;
@@ -121,31 +122,61 @@ pub(super) async fn run_secondary_witnesses(
     );
     let mut client = connect(address).await?;
     let binding = attach(&mut client).await?;
+    let consumer_prov = MessageProvenance::Extension(ExtensionId::new("example.loop-consumer")?);
     let ext_deadline = Instant::now()
         .checked_add(Duration::from_secs(10))
         .ok_or("deadline")?;
-    while active(&mut client, &binding, conv_ext)
-        .await?
-        .execution
-        .is_some()
-    {
+    loop {
+        let ext_entries = entries(conversations, conv_ext)?;
+        let has_user = ext_entries
+            .iter()
+            .any(|e| e.provenance == consumer_prov && e.message.role == Role::User);
+        let has_assistant = ext_entries
+            .iter()
+            .any(|e| e.provenance == MessageProvenance::Model && e.message.role == Role::Assistant);
+        if has_user && has_assistant {
+            break;
+        }
         if Instant::now() >= ext_deadline {
             return Err("w06 external execution did not settle".into());
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
-    let ext_entries = entries(conversations, conv_ext)?;
-    let consumer_prov = MessageProvenance::Extension(ExtensionId::new("example.loop-consumer")?);
-    assert!(
-        ext_entries
-            .iter()
-            .any(|e| e.provenance == consumer_prov && e.message.role == Role::User)
-    );
 
-    // W12: byte-bounded observation ring evicts large deltas with gap=true.
-    let burst = invoke(&mut client, &binding, conv_a, "w12-burst").await?;
-    assert_eq!(burst.termination, "completed");
-    let burst_page = observe(&mut client, &binding, &burst.execution).await?;
+    // W12: enqueue so permit handoff from conv_ext never races Capacity; byte ring sets gap=true.
+    let w12_input = InputId::generate().to_string();
+    let w12_deadline = Instant::now()
+        .checked_add(Duration::from_secs(10))
+        .ok_or("deadline")?;
+    let (burst_exec, committed) = loop {
+        let rec = submit(
+            &mut client,
+            &binding,
+            conv_a,
+            "w12-burst",
+            Some("enqueue"),
+            Some("wake-if-idle"),
+            Some(&w12_input),
+        )
+        .await?;
+        if let Some(exec) = rec.execution {
+            break (exec, rec.disposition == "duplicate-committed");
+        }
+        if Instant::now() >= w12_deadline {
+            return Err("w12 queued burst did not start".into());
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    };
+    if !committed {
+        assert_eq!(
+            await_exec(&mut client, &binding, &burst_exec)
+                .await?
+                .termination,
+            "completed"
+        );
+    }
+    let burst_page = observe(&mut client, &binding, &burst_exec).await?;
+    assert_eq!(burst_page.phase, "terminal");
     assert!(
         burst_page.gap,
         "w12 byte budget must trigger observation gap"
@@ -165,7 +196,7 @@ pub(super) async fn run_secondary_witnesses(
     )
     .await?;
     let hold_a_exec = hold_a.execution.ok_or("hold_a")?;
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    wait_streaming(&mut client, &binding, &hold_a_exec).await?;
     assert_eq!(
         submit(
             &mut client,

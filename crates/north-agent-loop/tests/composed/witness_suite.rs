@@ -1,7 +1,7 @@
 //! Real composed-daemon witnesses W02, W03, W04, W05, W08, W09, and W10.
 use super::loop_client::{
     MediaSourceInput, PartInput, attach, await_exec, cancel_exec, connect, connect_with_token,
-    observe, reattach, remove_pending, run_multimodal, submit,
+    observe, reattach, remove_pending, run_multimodal, submit, wait_streaming,
 };
 use super::loop_e2e::entries;
 use super::support::R;
@@ -107,23 +107,7 @@ pub(super) async fn run_primary_witnesses(
     let repeat = "w03-slow-stream";
     let w03 = submit(&mut c2, &b2, conv_b, repeat, None, None, Some(&id)).await?;
     let w03_exec = w03.execution.ok_or("w03 execution")?;
-    let deadline = Instant::now()
-        .checked_add(Duration::from_secs(10))
-        .ok_or("deadline")?;
-    loop {
-        let page = observe(&mut c2, &b2, &w03_exec).await?;
-        if page
-            .events
-            .iter()
-            .any(|e| e.event == "provisional-text-delta")
-        {
-            break;
-        }
-        if Instant::now() >= deadline {
-            return Err("w03 never started streaming".into());
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
+    wait_streaming(&mut c2, &b2, &w03_exec).await?;
     let active = submit(&mut c2, &b2, conv_b, repeat, None, None, Some(&id)).await?;
     assert_eq!(active.disposition, "duplicate-active");
     assert_eq!(active.execution.as_ref(), Some(&w03_exec));
@@ -248,7 +232,7 @@ pub(super) async fn run_primary_witnesses(
 
     let w05_int_target = submit(&mut c2, &b2, conv_b, "w03-slow-stream", None, None, None).await?;
     let w05_target_exec = w05_int_target.execution.ok_or("target")?;
-    tokio::time::sleep(Duration::from_millis(80)).await;
+    wait_streaming(&mut c2, &b2, &w05_target_exec).await?;
     let interrupted = submit(
         &mut c2,
         &b2,
