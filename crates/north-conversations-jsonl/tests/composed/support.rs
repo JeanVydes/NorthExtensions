@@ -20,7 +20,7 @@ use std::str::FromStr;
 pub(super) type R<T = ()> = Result<T, Box<dyn Error>>;
 
 /// North revision carrying the Conversations standard domain (D.1).
-pub(super) const NORTH_REV: &str = "8b01ee9591ea3f6a61b331b196b662c0e7e7886a";
+pub(super) const NORTH_REV: &str = "785f0c8fa5f1a873aa526d7c9111f05a3938572f";
 /// Fixture-only daemon bearer credential.
 pub(super) const TOKEN: &str = "north-fixture-only-control-secret-00001";
 
