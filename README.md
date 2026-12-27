@@ -24,8 +24,9 @@ configured through North's `[agents] directory` and resolved by North against
 each consumer's authorized model catalog and tool snapshot, without a second
 agent implementation in this workspace.
 
-Stable public client contracts for the official extension operations live in
-per-extension contract crates; see [contracts](docs/contracts.md). A reproducible
+Stable public client contracts for the official extension operations live as
+`contract` / `wire_contract` modules directly inside their owning crates (no
+separate `*-contract` crates); see [contracts](docs/contracts.md). A reproducible
 official composition and start-up recipe is in [production](docs/production.md).
 
 See the [first live evidence and reproduction](docs/first-vertical.md).

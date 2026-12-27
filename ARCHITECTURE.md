@@ -1,18 +1,17 @@
 # Architecture
 
-NorthExtensions is a separate consumer workspace. The dependency direction is explicit composition → agent loop + public North runtime/host + public Norte SDK and RAEP. North has no dependency back to this project. Extension provenance, packaging, installation, activation and permission are independent.
+NorthExtensions is a separate consumer workspace. The dependency direction is explicit composition → optional extensions → public North core contracts/runtime/host + public Norte SDK and RAEP. North has no dependency back to this project. Extension provenance, packaging, installation, activation and permission are independent.
 
 | Owner | Responsibilities |
 | --- | --- |
-| Agent loop | Build typed generation requests, consume native results, decide when to continue, call explicitly granted tools, preserve the context needed for the next inference, and produce a bounded final result. |
-| Conversations | Own persisted conversational content behind the `ConversationStore` trait: typed identities, commit-grouped JSONL segments, snapshots, fork/revert, deletion, and corruption isolation. It is published to other extensions as a typed service by the native extension host; it never executes agents or inferences and stores no agent configuration. See [conversations](docs/conversations.md). |
-| Agents | Own declarative agent definitions, instruction content, the `AgentRegistry` service contract and consumer-scoped resolution against a consumer's authorized model catalog and authenticated tool snapshot. Definitions are inert data; Agents performs no inference, executes no tool and owns no conversation, history or execution. See [agents](docs/agents.md). |
-| [Filesystem](docs/filesystem.md) | Share one SDK LocalFileSystem and publish native declarations through north.tools.provider. The search root does not confine file access. |
-| North host and runtime | Authenticate callers, authorize scoped actions, admit work, supervise owned executions, observe committed state, and settle outcomes. No automatic agent policy. |
-| Norte SDK | Model bindings, native generation/continuity and provider transports. No parallel SDK wire or tool event model. |
+| Agent loop (`north-agent-loop`) | Optional native extension. Build typed generation requests, consume native results, decide when to continue, call explicitly granted tools, preserve continuity needed for the next inference, and expose `wire_contract` behind the `wire-contract` feature. |
+| Conversations JSONL (`north-conversations-jsonl`) | Transactional JSONL persistence backend implementing North core's canonical `ConversationStore` contract: snapshots, fork/revert, deletion, bounded closed-segment cache, and corruption isolation. |
+| Filesystem (`north-filesystem`) | Share one SDK `LocalFileSystem` and publish native Read, Write, Edit, and Search declarations through North core's `north.tools.provider` contract. Host OS permissions apply without sandbox isolation. |
+| Shell (`north-shell`) | Supervised foreground/background/PTY shell job extension built on Norte SDK `ShellTool`, contributing `contract` DTOs and publishing tools through `north.tools.provider`. |
+| Compaction (`north-compaction`) | Optional context-budget and compaction extension consuming North core's `ConversationStore` contract without owning conversation history or persistence. |
+| North core (`north-agents`, `north-conversations`, `north-tools`, host, runtime) | Own canonical Agents, Conversations, and Tools domain contracts, authentication, scoped authorization, supervision, observation, and settlement. No built-in agent loop or product plugins. |
+| Norte SDK | Model bindings, native generation/continuity, filesystem/shell primitives, and provider transports. No parallel SDK wire or tool event model. |
 | RAEP | Official control plane and remote wire. Register typed handlers once through its existing registry; do not duplicate discovery or dispatch. |
-
-The first tool is signed integer multiplication with checked, typed input and an exact result. It has no external effects and checks an explicitly delivered capability at use. Revocation of a tool capability does not automatically cancel an execution. A read capability does not confer administration, and a remote client is not a host operator.
 
 Norte Code PR #39 is read-only evidence. Reuse its native replay-selection rules and adapt its bounded generation loop and tool-call ID correlation. Do not import its Service, scheduler, domain ledger, session facade or speculative Finish fallback. This workspace owns no universal agent or workflow service; conversational persistence belongs specifically to the composable Conversations capability above, not to the runtime core.
 

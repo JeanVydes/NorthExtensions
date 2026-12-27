@@ -64,6 +64,37 @@ def verify(info, identities):
                 raise SystemExit(f"{name}: multiple RAEP identities")
 
 
+def check_optional_deps_in_native(loop):
+    loop_features = loop.get("features", {})
+    if loop_features.get("default") != ["native"]:
+        raise SystemExit("north-agent-loop: default feature must be native")
+    activated_features = set()
+    activated_deps = set()
+    pending = ["native"]
+    while pending:
+        feat = pending.pop()
+        if feat in activated_features:
+            continue
+        activated_features.add(feat)
+        for entry in loop_features.get(feat, []):
+            if entry.startswith("dep:"):
+                activated_deps.add(entry.removeprefix("dep:"))
+            elif "/" in entry:
+                target = entry.split("/", 1)[0]
+                if not target.endswith("?"):
+                    activated_deps.add(target)
+            elif entry in loop_features:
+                pending.append(entry)
+    for edge in loop["dependencies"]:
+        if edge["kind"] is not None or not edge["optional"]:
+            continue
+        key = edge.get("rename") or edge["name"]
+        if key not in activated_deps:
+            raise SystemExit(
+                f"north-agent-loop: optional dependency outside native: {key}"
+            )
+
+
 def production(info):
     packages = {pkg["id"]: pkg for pkg in info["packages"]}
     nodes = {node["id"]: node for node in info["resolve"]["nodes"]}
@@ -224,25 +255,7 @@ def production(info):
         "north-agents", "north-conversations", "north-tools", "north-domain",
     } <= set(loop_normal):
         raise SystemExit("north-agent-loop: missing public contract dependency")
-    loop_features = loop.get("features", {})
-    if loop_features.get("default") != ["native"]:
-        raise SystemExit("north-agent-loop: default feature must be native")
-    native = set()
-    pending = ["native"]
-    while pending:
-        feat = pending.pop()
-        for entry in loop_features.get(feat, []):
-            if entry not in native:
-                native.add(entry)
-                if entry in loop_features:
-                    pending.append(entry)
-    for edge in loop["dependencies"]:
-        if edge["kind"] is not None or not edge["optional"]:
-            continue
-        if f"dep:{edge['name']}" not in native:
-            raise SystemExit(
-                f"north-agent-loop: optional dependency outside native: {edge['name']}"
-            )
+    check_optional_deps_in_native(loop)
 
     # JSONL is only a Conversations backend implementation. It consumes North's
     # public standard contract and must not link runtime/daemon/agent code.
