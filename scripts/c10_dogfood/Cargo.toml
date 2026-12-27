@@ -1,0 +1,10 @@
+[package]
+name = "c10-dogfood-builder"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+north-agents = { git = "https://github.com/JeanVydes/North", rev = "ac36236b7cb8e4eadbd21aa605fb8a87fcbf2966" }
+north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "ac36236b7cb8e4eadbd21aa605fb8a87fcbf2966" }
+north-inference-api = { git = "https://github.com/JeanVydes/North", rev = "ac36236b7cb8e4eadbd21aa605fb8a87fcbf2966" }
+north-operation-api = { git = "https://github.com/JeanVydes/North", rev = "ac36236b7cb8e4eadbd21aa605fb8a87fcbf2966" }
