@@ -227,7 +227,15 @@ def production(info):
     loop_features = loop.get("features", {})
     if loop_features.get("default") != ["native"]:
         raise SystemExit("north-agent-loop: default feature must be native")
-    native = set(loop_features.get("native", []))
+    native = set()
+    pending = ["native"]
+    while pending:
+        feat = pending.pop()
+        for entry in loop_features.get(feat, []):
+            if entry not in native:
+                native.add(entry)
+                if entry in loop_features:
+                    pending.append(entry)
     for edge in loop["dependencies"]:
         if edge["kind"] is not None or not edge["optional"]:
             continue

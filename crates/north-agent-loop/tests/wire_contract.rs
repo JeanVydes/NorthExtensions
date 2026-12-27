@@ -1,5 +1,5 @@
 //! Contract identity, serde shape and derived schema of the Agent Loop wire DTOs.
-#![cfg(feature = "native")]
+#![cfg(feature = "wire-contract")]
 use north_agent_loop::wire_contract::{
     EXECUTE_NAME, EXECUTE_VERSION, WireCommand, WireResponse, execute_input_schema,
     execute_output_schema,

@@ -53,7 +53,7 @@ mod retry;
 mod ring;
 #[cfg(feature = "native")]
 mod service;
-#[cfg(feature = "native")]
+#[cfg(feature = "wire-contract")]
 pub mod wire_contract;
 
 #[cfg(feature = "native")]

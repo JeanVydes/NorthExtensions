@@ -8,10 +8,10 @@ description = "Native agent loop extension composing agents, conversations, tool
 
 [features]
 default = ["native"]
+wire-contract = ["dep:schemars", "dep:serde"]
 native = [
+    "wire-contract",
     "dep:north-operation-api",
-    "dep:schemars",
-    "dep:serde",
     "dep:serde_ignored",
     "dep:sha2",
     "dep:tokio",

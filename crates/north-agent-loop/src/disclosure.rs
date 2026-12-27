@@ -32,7 +32,7 @@ pub(crate) fn result(
         }
     }
     if let Some(structured) = &native.structured {
-        check_json_depth(structured, 0)?;
+        check_json_depth(structured)?;
     }
     let result = ToolResultPart {
         call_id,
@@ -45,34 +45,64 @@ pub(crate) fn result(
     Ok(result)
 }
 
-/// Iteratively verifies JSON nesting depth without risking stack overflow.
+#[allow(
+    clippy::disallowed_types,
+    reason = "iterator frame validates nesting depth of native SDK ToolOutput::structured JSON"
+)]
+enum JsonFrame<'a> {
+    Array(std::slice::Iter<'a, serde_json::Value>),
+    Object(serde_json::map::Values<'a>),
+}
+
+/// Iteratively verifies JSON nesting depth using `O(MAX_JSON_DEPTH)` memory
+/// regardless of object or array width (`D3-R07`, `H38-02`).
 #[allow(
     clippy::disallowed_types,
     reason = "validates nesting depth of native SDK ToolOutput::structured JSON"
 )]
-fn check_json_depth(root: &serde_json::Value, start_depth: usize) -> Result<(), LoopError> {
-    let mut stack = vec![(root, start_depth)];
-    while let Some((value, depth)) = stack.pop() {
-        if depth > MAX_JSON_DEPTH {
-            return Err(LoopError::RequestLimit);
-        }
-        let next = depth.checked_add(1).ok_or(LoopError::RequestLimit)?;
-        match value {
-            serde_json::Value::Array(items) => {
-                for item in items {
-                    stack.push((item, next));
-                }
+fn check_json_depth(root: &serde_json::Value) -> Result<(), LoopError> {
+    let mut stack: Vec<JsonFrame<'_>> = Vec::new();
+    push_frame(root, &mut stack)?;
+    while let Some(frame) = stack.last_mut() {
+        let next = match frame {
+            JsonFrame::Array(iter) => iter.next(),
+            JsonFrame::Object(iter) => iter.next(),
+        };
+        match next {
+            Some(child) => push_frame(child, &mut stack)?,
+            None => {
+                let _ = stack.pop();
             }
-            serde_json::Value::Object(map) => {
-                for item in map.values() {
-                    stack.push((item, next));
-                }
-            }
-            serde_json::Value::Null
-            | serde_json::Value::Bool(_)
-            | serde_json::Value::Number(_)
-            | serde_json::Value::String(_) => {}
         }
+    }
+    Ok(())
+}
+
+#[allow(
+    clippy::disallowed_types,
+    reason = "validates nesting depth of native SDK ToolOutput::structured JSON"
+)]
+fn push_frame<'a>(
+    value: &'a serde_json::Value,
+    stack: &mut Vec<JsonFrame<'a>>,
+) -> Result<(), LoopError> {
+    match value {
+        serde_json::Value::Array(items) => {
+            if stack.len() >= MAX_JSON_DEPTH {
+                return Err(LoopError::RequestLimit);
+            }
+            stack.push(JsonFrame::Array(items.iter()));
+        }
+        serde_json::Value::Object(map) => {
+            if stack.len() >= MAX_JSON_DEPTH {
+                return Err(LoopError::RequestLimit);
+            }
+            stack.push(JsonFrame::Object(map.values()));
+        }
+        serde_json::Value::Null
+        | serde_json::Value::Bool(_)
+        | serde_json::Value::Number(_)
+        | serde_json::Value::String(_) => {}
     }
     Ok(())
 }
