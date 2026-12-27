@@ -62,7 +62,7 @@ raep-net = { git = "https://github.com/JeanVydes/RAEP", rev = "e465f121023047a83
 raep-types = { git = "https://github.com/JeanVydes/RAEP", rev = "e465f121023047a83b54970cef5dfe6a4d163579", version = "=0.2.0" }
 rustix = { version = "=1.1.6", features = ["fs"] }
 north-conversations-jsonl = { path = "../north-conversations-jsonl", version = "=0.1.0" }
-north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "474ff0584555546145fdfd9e8e9dd49c2de62dc0", version = "=0.1.0" }
+north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "6196749e60b986a1135af22bf4daaca56662e5eb", version = "=0.1.0" }
 north-inference-api = { workspace = true }
 north-operation-api = { workspace = true }
 north-runtime = { workspace = true }
