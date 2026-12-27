@@ -3,10 +3,9 @@
 //! This module owns the stable request, response, and observation-event DTOs
 //! and their exact contract identity behind the `wire-contract` feature (which
 //! `native` enables). Enabling `wire-contract` with `default-features = false`
-//! avoids enabling `native` and `north-agent-loop`'s own optional runtime
-//! dependencies (`north-operation-api`, `serde_ignored`, `sha2`, `tokio`,
-//! `toml`); note that unconditional dependencies of `north-agent-loop`
-//! (`north-conversations`, `norte-core`, etc.) remain in the transitive graph.
+//! resolves only `schemars` and `serde` — with zero `tokio`, `tokio-util`,
+//! `north-*`, `norte-*`, or `raep-*` dependencies in the resolved normal graph
+//! (enforced by `scripts/architecture.py`).
 //!
 //! The schemas used by RAEP are derived from these exact Rust types by
 //! `schemars` at operation registration, so the server and every client share

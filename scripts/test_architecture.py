@@ -82,5 +82,19 @@ class OptionalDepsInNativeTests(unittest.TestCase):
         architecture.check_optional_deps_in_native(pkg)
 
 
+class WireContractIsolationTests(unittest.TestCase):
+    def test_accepts_pure_schema_and_serde_graph(self):
+        architecture.check_wire_contract_deps(
+            {"north-agent-loop", "schemars", "serde", "serde_json", "dyn-clone"}
+        )
+
+    def test_rejects_tokio_and_runtime_deps(self):
+        for bad in ("tokio", "tokio-util", "north-conversations", "norte-core", "raep-server"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(SystemExit) as ctx:
+                    architecture.check_wire_contract_deps({"north-agent-loop", "serde", bad})
+                self.assertIn(bad, str(ctx.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

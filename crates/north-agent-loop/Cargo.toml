@@ -9,7 +9,22 @@ description = "Native agent loop extension composing agents, conversations, tool
 [features]
 default = ["native"]
 wire-contract = ["dep:schemars", "dep:serde"]
+contract = [
+    "dep:async-trait",
+    "dep:north-agents",
+    "dep:north-conversations",
+    "dep:north-domain",
+    "dep:north-extension-api",
+    "dep:north-inference-api",
+    "dep:north-tools",
+    "dep:norte-core",
+    "dep:serde_json",
+    "dep:thiserror",
+    "dep:tokio-util",
+    "dep:uuid",
+]
 native = [
+    "contract",
     "wire-contract",
     "dep:north-operation-api",
     "dep:serde_ignored",
@@ -19,19 +34,19 @@ native = [
 ]
 
 [dependencies]
-async-trait = { workspace = true }
-north-agents.workspace = true
-north-conversations.workspace = true
-north-domain.workspace = true
-north-extension-api = { workspace = true }
-north-inference-api = { workspace = true }
+async-trait = { workspace = true, optional = true }
+north-agents = { workspace = true, optional = true }
+north-conversations = { workspace = true, optional = true }
+north-domain = { workspace = true, optional = true }
+north-extension-api = { workspace = true, optional = true }
+north-inference-api = { workspace = true, optional = true }
 north-operation-api = { workspace = true, optional = true }
-north-tools.workspace = true
-norte-core = { workspace = true }
-serde_json = { workspace = true }
-thiserror = { workspace = true }
-tokio-util = { workspace = true }
-uuid = { workspace = true }
+north-tools = { workspace = true, optional = true }
+norte-core = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+thiserror = { workspace = true, optional = true }
+tokio-util = { workspace = true, optional = true }
+uuid = { workspace = true, optional = true }
 
 schemars = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"], optional = true }

@@ -287,12 +287,61 @@ def production(info):
         )
 
 
+def check_wire_contract_deps(crate_names):
+    """Ensure `north-agent-loop --no-default-features --features wire-contract`
+    resolves no async runtime or North/Norte/RAEP dependencies."""
+    forbidden = sorted(
+        name
+        for name in crate_names
+        if name != "north-agent-loop"
+        and (
+            name in {"tokio", "tokio-util"}
+            or name.startswith(("north-", "norte-", "raep-"))
+        )
+    )
+    if forbidden:
+        raise SystemExit(
+            "north-agent-loop wire-contract pulls forbidden runtime/domain deps: "
+            + ", ".join(forbidden)
+        )
+
+
+def verify_wire_contract_isolated(directory):
+    output = subprocess.check_output(
+        [
+            "cargo",
+            "tree",
+            "-p",
+            "north-agent-loop",
+            "--locked",
+            "--no-default-features",
+            "--features",
+            "wire-contract",
+            "--edges",
+            "normal",
+            "--prefix",
+            "none",
+            "--format",
+            "{p}",
+        ],
+        cwd=directory,
+        text=True,
+    )
+    names = {
+        line.split()[0]
+        for line in output.splitlines()
+        if line.strip()
+    }
+    check_wire_contract_deps(names)
+
+
 if __name__ == "__main__":
     identities = {}
     for mode in ((), ("--all-features",), ("--no-default-features",)):
         workspace = metadata(ROOT, mode)
         production(workspace)
         verify(workspace, identities)
+    verify_wire_contract_isolated(ROOT)
     if "norte-core" not in identities:
         raise SystemExit("Missing Norte SDK contracts")
     for path in (ROOT / "crates").rglob("*.rs"):
