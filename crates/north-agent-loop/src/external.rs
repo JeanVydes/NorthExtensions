@@ -73,6 +73,7 @@ impl ExternalInput for ScopedExternalInput {
                 request.delivery,
                 request.wake,
                 false,
+                None,
             )
             .await?
             .receipt)

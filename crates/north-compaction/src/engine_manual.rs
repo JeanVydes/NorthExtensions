@@ -4,7 +4,7 @@
 use crate::candidate::strip_message_continuity;
 use crate::engine::CompactionEngine;
 pub use crate::engine_manual_io::ManualOutcome;
-use crate::engine_manual_io::{AcquireOutcome, read_all_blocking};
+use crate::engine_manual_io::{AcquireOutcome, read_all_blocking, release_writer};
 use crate::error::CompactionError;
 use crate::infer::resolve_binding;
 use crate::observe::CompactionEvent;
@@ -217,66 +217,76 @@ impl CompactionEngine {
     ) -> Result<north_agent_loop::ContextBudgetSnapshot, CompactionError> {
         let store = Arc::clone(&self.store);
         let cfg_digest = self.config.policy_digest;
+        let budget = candidate.budget;
         let task = {
             let _guard = self
                 .state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             if self.shutdown.is_cancelled() {
-                let _ = store.release_writer(writer);
+                release_writer(store.as_ref(), writer);
                 return Err(CompactionError::ShuttingDown);
             }
             self.tasks.spawn_blocking(move || {
-                let head = store
-                    .head(conversation, &wait)
-                    .map_err(|_| CompactionError::Storage("head failed".into()))?
-                    .ok_or_else(|| CompactionError::Storage("missing head".into()))?;
-                let (items, messages, provenances, evidence) =
-                    read_all_blocking(&store, &head, &wait)?;
-                candidate.validate_against(
-                    conversation,
-                    head.segment_id,
-                    &items,
-                    &messages,
-                    &provenances,
-                    &evidence,
-                    None,
-                    cfg_digest,
-                )?;
-                let mut new_messages = candidate.replacement;
-                for idx in candidate.covered_prefix_len..messages.len() {
-                    let (Some(id), Some(orig_msg), Some(orig_prov), Some(orig_ev)) = (
-                        items.get(idx),
-                        messages.get(idx),
-                        provenances.get(idx),
-                        evidence.get(idx),
-                    ) else {
-                        return Err(CompactionError::CandidateStale);
-                    };
-                    let mut msg = orig_msg.clone();
-                    strip_message_continuity(&mut msg);
-                    new_messages.push(NewMessage {
-                        id: *id,
-                        message: msg,
-                        provenance: orig_prov.clone(),
-                        evidence: MessageEvidence {
-                            continuity: None,
-                            disclosures: orig_ev.disclosures.clone(),
-                        },
-                    });
-                }
-                let tx = TransitionConversation {
-                    operation_id: candidate.operation_id,
-                    expected: head.version.content_revision,
-                    successor: candidate.successor,
-                    messages: new_messages,
+                let prepared = (|| -> Result<TransitionConversation, CompactionError> {
+                    let head = store
+                        .head(conversation, &wait)
+                        .map_err(|_| CompactionError::Storage("head failed".into()))?
+                        .ok_or_else(|| CompactionError::Storage("missing head".into()))?;
+                    let (items, messages, provenances, evidence) =
+                        read_all_blocking(&store, &head, &wait)?;
+                    candidate.validate_against(
+                        conversation,
+                        head.segment_id,
+                        &items,
+                        &messages,
+                        &provenances,
+                        &evidence,
+                        None,
+                        cfg_digest,
+                    )?;
+                    let mut new_messages = candidate.replacement;
+                    for idx in candidate.covered_prefix_len..messages.len() {
+                        let (Some(id), Some(orig_msg), Some(orig_prov), Some(orig_ev)) = (
+                            items.get(idx),
+                            messages.get(idx),
+                            provenances.get(idx),
+                            evidence.get(idx),
+                        ) else {
+                            return Err(CompactionError::CandidateStale);
+                        };
+                        let mut msg = orig_msg.clone();
+                        strip_message_continuity(&mut msg);
+                        new_messages.push(NewMessage {
+                            id: *id,
+                            message: msg,
+                            provenance: orig_prov.clone(),
+                            evidence: MessageEvidence {
+                                continuity: None,
+                                disclosures: orig_ev.disclosures.clone(),
+                            },
+                        });
+                    }
+                    Ok(TransitionConversation {
+                        operation_id: candidate.operation_id,
+                        expected: head.version.content_revision,
+                        successor: candidate.successor,
+                        messages: new_messages,
+                    })
+                })();
+                let tx = match prepared {
+                    Ok(tx) => tx,
+                    Err(error) => {
+                        release_writer(store.as_ref(), writer);
+                        return Err(error);
+                    }
                 };
                 let res = store.transition(&mut writer, tx, &wait);
-                // Always attempt writer release; once `transition` has durably
+                // Always release the writer; once `transition` has durably
                 // committed, never report failure or skip applied cleanup.
-                let _ = store.release_writer(writer);
+                release_writer(store.as_ref(), writer);
                 res.map_err(|_| CompactionError::Storage("transition failed".into()))?;
-                Ok::<_, CompactionError>(candidate.budget)
+                Ok(budget)
             })
         };
         task.await

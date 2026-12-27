@@ -4,12 +4,13 @@ use super::shell_client::{
     JobResponseWire, ProjectionWire, ShellInput, TerminalPayload, call_shell_op, decode_response,
 };
 use super::support::R;
+use north_domain::NorthDomain;
+use north_domain::{Attachment, ResourceRef};
 use raep_client::Client;
 use raep_net::NetworkCarrier;
-use raep_types::{Attachment, ResourceRef};
 
 pub(super) async fn read_until(
-    client: &mut Client<NetworkCarrier>,
+    client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>,
     binding: &Attachment,
     job_id: &str,
     cursor: &mut u64,
@@ -59,7 +60,7 @@ pub(super) async fn read_until(
 }
 
 pub(super) async fn write_pty(
-    client: &mut Client<NetworkCarrier>,
+    client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>,
     binding: &Attachment,
     job_id: &str,
     text: &str,

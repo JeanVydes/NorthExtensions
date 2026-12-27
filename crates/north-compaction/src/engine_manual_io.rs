@@ -53,6 +53,17 @@ pub(super) type HistoryColumns = (
     Vec<MessageEvidence>,
 );
 
+/// Releases a held writer, reporting a secondary failure without hiding the
+/// primary operation result.
+pub(super) fn release_writer(
+    store: &dyn ConversationStore<Writer = ConversationWriter>,
+    writer: ConversationWriter,
+) {
+    if let Err(error) = store.release_writer(writer) {
+        eprintln!("north: conversation writer release failed: {error}");
+    }
+}
+
 pub(super) fn read_all_blocking(
     store: &Arc<dyn ConversationStore<Writer = ConversationWriter>>,
     head: &ConversationSnapshot,

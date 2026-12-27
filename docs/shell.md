@@ -8,6 +8,10 @@ permissions. Only enable `north.shell` for trusted workloads.
 
 ## Contracts
 
+The stable wire DTOs, exact operation names/versions and schema helpers live in
+`north-shell-contract`, which does not link the shell implementation or Norte
+SDK tool code. See [contracts](contracts.md).
+
 Provides:
 - `north.tools.provider` `1.0.0` (group `shell`):
   - `shell` — uses the native flat `norte_tools::ShellRequest` schema (including
@@ -33,14 +37,17 @@ Provides:
 Requires:
 - `north.operations.contribute` `0.1.0` (host-provided) to expose two RAEP
   operations on `ResourceRef::Session` for the single-principal daemon host
-  (RAEP `5c42b87a` binds all `Request::Invoke` operations to a session
+  (RAEP `90440d05` binds all `Request::Invoke` operations to a session
   attachment):
   - `north.shell.query` `0.1.0` (`SideEffect::ReadOnly`, registered via
     `register_read_only`) for `status`, `output`, `read`, and `list` without
     consuming supervisor admission slots.
   - `north.shell.jobs` `0.1.0` (`SideEffect::Mutating`, registered via
-    `register_supervised`, `Idempotency::RequestId`) for `wait_output`, `write`,
-    `send_key`, `interrupt`, `resize`, `wait`, `detach`, and `cancel`.
+    `register_retained` with a 64 KiB reservation and 60-second lifetime,
+    `Idempotency::RequestId`) for `wait_output`, `write`, `send_key`,
+    `interrupt`, `resize`, `wait`, `detach`, and `cancel`. The retained value is
+    the original operation response; see
+    [retained delivery](retained-delivery.md).
 
 `north.shell` has no dependency on `north-agent-loop`, `north-conversations`,
 or `north-filesystem`, avoiding extension initialization cycles.
@@ -138,24 +145,20 @@ pass through Norte SDK's `Redactor` before entering `Captured`, `CursorRing`,
 - No durable survival across daemon restarts or crashes.
 - `north.shell.query` uses `register_read_only` and consumes zero
   `north-runtime::Supervisor` / `Memory::admit()` execution slots; however,
-  `RAEP` `5c42b87a` still retains one `OperationReceipt` per `Request::Invoke`
+  `RAEP` `90440d05` still retains one `OperationReceipt` per `Request::Invoke`
   (regardless of `SideEffect::ReadOnly`), bounded by `north-daemon`'s
   `receipts_per_session = 128` (`wire.rs:48`). Polling past 128 calls requires
   opening a new session attachment.
-- **Upstream `RAEP` `5c42b87a` scope limitation (C8-R16):** `raep-server`'s
+- **Upstream `RAEP` `90440d05` scope limitation (C8-R16):** `raep-server`'s
   `dispatch_bound` rejects `Request::Invoke` targeting `ResourceRef::Server`,
   so `north.shell.query` and `north.shell.jobs` are currently bound to
   `ResourceRef::Session` while controlling daemon-owned jobs across sessions
   in the single-principal host. Multi-client deployments require resolving
   server-scoped `Request::Invoke` in `RAEP` before granting independent
   principals access to `north.shell.*`.
-- **Upstream `North` manifest validation limitation (C8-R19):**
-  `north-daemon/src/service/operations.rs:176-184` requires contributed
-  operations to appear in `[provides]`, while
-  `north-extension-host/src/registry_lifecycle.rs:135-146` requires every
-  `[provides]` entry to publish an in-process service. Consequently
-  `north-shell` currently publishes empty `ShellQueryContract` /
-  `ShellJobsContract` markers until `North` separates operation declarations
-  from in-process service contracts.
+- **Resolved historical limitation (C8-R19):** contributed RAEP operations no
+  longer have to appear in `[provides]`; the generic North operation
+  contribution host supports multiple operations per source without synthetic
+  in-process service markers.
 - On `Extension::shutdown()`, all active jobs (foreground and detached) are
   cancelled, their process groups terminated, and all helper tasks drained.

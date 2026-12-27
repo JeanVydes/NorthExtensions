@@ -128,6 +128,14 @@ impl ToolProvider for Provider {
         name.as_str() == self.tool && self.grant.as_ref().is_none_or(|gate| !gate.revoked())
     }
 
+    fn permits_disclosure(&self, name: &ToolName) -> bool {
+        self.permits(name)
+            && self
+                .grant
+                .as_ref()
+                .is_none_or(|gate| !gate.disclosure_revoked())
+    }
+
     async fn tools(&self) -> Result<Vec<ToolContribution>, ToolProviderError> {
         let mut record = std::fs::OpenOptions::new()
             .create(true)

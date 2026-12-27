@@ -99,8 +99,7 @@ fn build_request(
 ) -> ContextPrepareRequest {
     let definition = resolved.definition();
     let instructions_bytes = definition.instructions.as_str().len();
-    let tools_bytes =
-        serde_json::to_vec(&resolved.tools().registry().specs()).map_or(0, |bytes| bytes.len());
+    let tools_bytes = north_domain::encoded_len(&resolved.tools().registry().specs()).unwrap_or(0);
     // Derive observed usage directly from the latest committed assistant
     // message freshly generated on the active segment (skipping messages
     // seeded during a compaction transition) matching both the current model

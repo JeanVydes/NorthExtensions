@@ -27,10 +27,9 @@ package = "north-filesystem"
         repo.display()
     )?;
     write(config_path, &config)?;
-    let agents = plugin_dir(instance, "north.agents")?;
-    write(&agents.join("config.toml"), "default = \"shared\"\n")?;
-    write(
-        &agents.join("agents/shared.toml"),
+    config::install_agent(
+        config_path,
+        "shared",
         r#"id = "shared"
 name = "Shared"
 [instructions]

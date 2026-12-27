@@ -1,8 +1,8 @@
 //! Typed multimodal wire-to-native user message decoding and strict base64
 //! validation for the RAEP operation boundary.
 
-use super::wire::{WireInputPart, WireMediaKind, WireMediaSource};
 use norte_core::{BlobId, MediaKind, MediaPart, MediaSource, Message, MimeType, Part, Role};
+use north_agent_loop_contract::{WireInputPart, WireMediaKind, WireMediaSource};
 use north_operation_api::RuntimeError;
 use std::str::FromStr;
 

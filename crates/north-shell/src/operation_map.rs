@@ -1,8 +1,9 @@
 //! Pure mappings between RAEP operation DTOs/errors and `north-shell` types.
 
-use crate::types::ShellError;
-use crate::types_terminal::{JobAction, JobControl, JobQuery};
+use crate::action::JobAction;
 use north_operation_api::RuntimeError;
+use north_shell_contract::ShellError;
+use north_shell_contract::{JobControl, JobQuery};
 
 pub(super) fn map_query(input: &JobQuery) -> JobAction {
     match *input {
@@ -63,17 +64,17 @@ pub(super) fn map_error(error: &ShellError) -> RuntimeError {
         ShellError::PtyDisabled => RuntimeError::Denied {
             reason: "pty_disabled".to_owned(),
         },
-        ShellError::WriteTooLarge { .. } | ShellError::ShuttingDown | ShellError::Internal => {
-            RuntimeError::Failed {
-                message: error.to_string(),
-                retryable: false,
-            }
-        }
-        ShellError::Backpressure | ShellError::TimedOut | ShellError::Cancelled => {
-            RuntimeError::Failed {
-                message: error.to_string(),
-                retryable: true,
-            }
-        }
+        ShellError::WriteTooLarge { .. }
+        | ShellError::ShuttingDown
+        | ShellError::Internal
+        | ShellError::TimedOut
+        | ShellError::Cancelled => RuntimeError::Failed {
+            message: error.to_string(),
+            retryable: false,
+        },
+        ShellError::Backpressure => RuntimeError::Failed {
+            message: error.to_string(),
+            retryable: true,
+        },
     }
 }

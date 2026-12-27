@@ -13,12 +13,6 @@ version = "1.0.0"
 [provides."north.tools.notifications"]
 version = "0.1.0"
 
-[provides."north.shell.query"]
-version = "0.1.0"
-
-[provides."north.shell.jobs"]
-version = "0.1.0"
-
 [requires."north.operations.contribute"]
 version = "0.1.0"
 cardinality = "exactly-one"

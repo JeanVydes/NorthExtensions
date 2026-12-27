@@ -28,6 +28,8 @@ mod shell_client;
 mod shell_pty;
 #[path = "composed/shell_pty_ops.rs"]
 mod shell_pty_ops;
+#[path = "composed/shell_wait.rs"]
+mod shell_wait;
 #[path = "composed/support.rs"]
 mod support;
 

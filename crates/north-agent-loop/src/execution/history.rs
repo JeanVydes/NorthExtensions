@@ -2,9 +2,9 @@
 //! commits.
 
 use super::RunState;
+use super::history_budget::{check_history_budget, encoded_size};
 use crate::LoopError;
 use crate::coordinator::AdmittedInput;
-use crate::limits::LoopLimits;
 use crate::observe::ObservationEvent;
 use crate::persistence::Storage;
 use crate::service::{LoopService, RunContext};
@@ -22,40 +22,31 @@ pub(super) fn loop_provenance() -> Result<MessageProvenance, LoopError> {
         .map_err(|_| LoopError::InvalidInput)
 }
 
-/// Computes serialized size of one native message for aggregate history bounds.
-pub(super) fn encoded_size(message: &Message) -> Result<usize, LoopError> {
-    serde_json::to_vec(message)
-        .map(|bytes| bytes.len())
-        .map_err(|_| LoopError::InvalidHistory)
-}
-
-/// Checks whether appending `message` stays within configured aggregate history
-/// limits (`max_messages` and `max_history_bytes`).
-pub(super) fn check_history_budget(
-    state: &RunState,
-    message: &Message,
-    limits: &LoopLimits,
-) -> Result<usize, LoopError> {
-    if state.messages.len() >= limits.max_messages.get() {
-        return Err(LoopError::HistoryLimit);
-    }
-    let size = encoded_size(message)?;
-    let next = state
-        .history_bytes
-        .checked_add(size)
-        .ok_or(LoopError::HistoryLimit)?;
-    if next > limits.max_history_bytes.get() {
-        return Err(LoopError::HistoryLimit);
-    }
-    Ok(size)
-}
-
 /// Loads every page of the active segment through one immutable snapshot.
+///
+/// The acquired writer is retained only on success. Every load failure
+/// explicitly releases it through the asynchronous storage boundary, while
+/// preserving the original load error if release also fails.
 pub(super) async fn load(
     service: &LoopService,
     storage: &Storage,
     input: &AdmittedInput,
     writer: ConversationWriter,
+    wait: &Wait,
+) -> Result<RunState, LoopError> {
+    match load_state(service, storage, input, wait).await {
+        Ok(mut state) => {
+            state.writer = Some(writer);
+            Ok(state)
+        }
+        Err(error) => storage.release_after(writer, Err(error)).await,
+    }
+}
+
+async fn load_state(
+    service: &LoopService,
+    storage: &Storage,
+    input: &AdmittedInput,
     wait: &Wait,
 ) -> Result<RunState, LoopError> {
     let limits = &service.inner.limits;
@@ -112,7 +103,7 @@ pub(super) async fn load(
         return Err(LoopError::AlreadySubmitted);
     }
     Ok(RunState {
-        writer: Some(writer),
+        writer: None,
         revision: snapshot.version.content_revision,
         snapshot,
         messages,

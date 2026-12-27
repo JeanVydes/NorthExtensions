@@ -7,9 +7,9 @@
 
 use super::support::R;
 use north_conversations::{
-    ConversationId, ConversationStore, MessageProvenance, PageLimit, ReadRequest, StorageBackend,
-    StorageConfig, Wait, storage::jsonl::JsonlStore,
+    ConversationId, ConversationStore, MessageProvenance, PageLimit, ReadRequest, Wait,
 };
+use north_conversations_jsonl::{StorageBackend, StorageConfig, storage::jsonl::JsonlStore};
 use north_extension_api::ExtensionId;
 use north_extension_host::InstanceRoot;
 use serde::Deserialize;

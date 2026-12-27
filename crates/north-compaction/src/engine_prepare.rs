@@ -57,9 +57,8 @@ impl CompactionEngine {
             .iter()
             .filter(|m| !matches!(m.role, Role::System | Role::Developer))
             .collect();
-        let covered_bytes = serde_json::to_vec(&summarizable)
-            .map_err(|_| CompactionError::InvalidSummary("encode prefix".into()))?
-            .len();
+        let covered_bytes = north_domain::encoded_len(&summarizable)
+            .map_err(|_| CompactionError::InvalidSummary("encode prefix".into()))?;
         let binding = resolve_binding(&self.models, &self.config, Some(&request.binding))?;
         let summary = match summarize_prefix(
             &self.inference,
@@ -111,7 +110,7 @@ impl CompactionEngine {
             {
                 let mut clean = msg.clone();
                 strip_message_continuity(&mut clean);
-                let msg_bytes = serde_json::to_vec(&clean).map_or(256, |b| b.len());
+                let msg_bytes = north_domain::encoded_len(&clean).unwrap_or(256);
                 retained_bytes = retained_bytes.saturating_add(msg_bytes);
                 replacement.push(NewMessage {
                     id: *id,

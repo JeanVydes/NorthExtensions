@@ -10,6 +10,7 @@ use super::loop_e2e::entries;
 use super::support::{R, write};
 use norte_core::{MediaKind, MediaSource, Part, Role};
 use north_conversations::MessageProvenance;
+use north_domain::NorthDomain;
 use north_extension_api::ExtensionId;
 use north_extension_host::InstanceRoot;
 use raep_client::Client;
@@ -21,7 +22,7 @@ use std::time::{Duration, Instant};
 /// W08 (transient HTTP 503 retry + usage + permanent quota no-retry) and W09
 /// (pre-seeded orphaned tool-call recovery without re-executing the tool).
 pub(super) async fn run_retries_and_recovery(
-    client: &mut Client<NetworkCarrier>,
+    client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>,
     binding: &Attachment,
     conversations: &Path,
     tool_dir: &Path,

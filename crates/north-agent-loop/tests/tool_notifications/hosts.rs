@@ -13,7 +13,7 @@ use north_extension_host::{
     initialize_all,
 };
 use north_inference_api::{InferenceContract, ModelCatalogContract};
-use north_operation_api::OperationContract;
+use north_operation_api::{OperationContract, SessionBindingContract};
 use north_tools::{ToolNotificationContract, ToolProviderContract, ToolSelector};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -97,11 +97,11 @@ fn build_registrations() -> R<Vec<Registration>> {
     Ok(vec![
         Registration::new(
             north_extension_host::manifest::parse(include_bytes!(
-                "../../../north-conversations/extension.toml"
+                "../../../north-conversations-jsonl/extension.toml"
             ))?,
             None,
             digest.clone(),
-            north_conversations::extension,
+            north_conversations_jsonl::extension,
         ),
         Registration::new(
             north_extension_host::manifest::parse(include_bytes!("../../extension.toml"))?,
@@ -200,6 +200,10 @@ pub async fn boot_host(temp: &tempfile::TempDir) -> R<(RunningExtensions, PathBu
         (
             "operations",
             HostServiceDeclaration::new::<OperationContract>()?,
+        ),
+        (
+            "session_binding",
+            HostServiceDeclaration::new::<SessionBindingContract>()?,
         ),
     ]);
     let host_services = super::support::services::HostServices {

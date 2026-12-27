@@ -22,6 +22,8 @@ mod loop_client_dto;
 mod loop_e2e;
 #[path = "composed/loop_setup.rs"]
 mod loop_setup;
+#[path = "composed/shell_witness.rs"]
+mod shell_witness;
 #[path = "composed/support.rs"]
 mod support;
 #[path = "composed/witness_suite.rs"]

@@ -11,9 +11,9 @@
 mod support;
 
 use norte_core::{Cancellation, CorrelationId, ToolContext};
-use norte_tools::{PtySize, ShellControlKey, ShellMode, ShellProjection, TerminalView};
 use north_extension_api::{ExtensionContext, ExtensionDirectory};
 use north_shell::{JobAction, JobId, JobPhase, JobResponse, TerminalInput};
+use north_shell_contract::{PtySize, ShellControlKey, ShellMode, ShellProjection, TerminalView};
 use std::str::FromStr;
 use std::time::Duration;
 use support::{Harness, R, TestAccess, call_tool, empty_ops, init_shell, job_id_of};

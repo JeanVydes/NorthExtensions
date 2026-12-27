@@ -341,7 +341,8 @@ The loop is not part of this cut.
 
 ## Contract-only use
 
-The crate has two modes:
+`north-agents` is a standard North domain (in the North repository). The crate
+has two modes:
 
 ```bash
 cargo check -p north-agents --no-default-features --locked
@@ -349,7 +350,9 @@ cargo check -p north-agents --no-default-features --locked
 
 keeps identities, definitions, instructions, the registry trait, the service
 contract, resolved values, resolution and domain errors. The `native` feature
-(default) adds TOML loading and the official extension lifecycle.
+(default) adds TOML loading and the official extension lifecycle. North's
+daemon loads this registry from `[agents] directory`; it is not an installed
+extension in NorthExtensions.
 
 ## Lifecycle and limits
 

@@ -3,9 +3,10 @@
 
 use super::JobRegistry;
 use super::table::{JobEntry, JobState, TerminalSnapshot};
-use crate::types::{CancelOutcome, DetachOutcome, JobId, JobSummary, JobView, ShellError};
-use crate::types_terminal::{JobAction, JobResponse};
+use crate::action::JobAction;
 use norte_core::{Cancellation, CorrelationId};
+use north_shell_contract::JobResponse;
+use north_shell_contract::{CancelOutcome, DetachOutcome, JobId, JobSummary, JobView, ShellError};
 use std::time::Duration;
 use tokio::sync::watch;
 
@@ -254,7 +255,7 @@ impl JobRegistry {
                     .ok_or(ShellError::Internal)?
             }
         };
-        Ok(JobView::from_terminal(id, &snap))
+        Ok(super::view::from_terminal(id, &snap))
     }
 
     /// Stops accepting new jobs, cancels all running jobs, drops subscribers, and awaits full drain.

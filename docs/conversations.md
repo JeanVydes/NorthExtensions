@@ -5,11 +5,12 @@ agents or inferences, choose models, manage tool grants, or own execution
 lifecycle. Those remain with the agent behavior, North supervision, and the
 Norte SDK respectively (see [architecture](../ARCHITECTURE.md)).
 
-One production package implements this capability: `north-conversations`.
-Its modules separate the public contract, the JSONL storage backend and the
-native extension lifecycle; the `jsonl` Cargo feature (enabled by default)
-selects the backend and the concrete extension. The contract alone is usable
-with `default-features = false`.
+The standard domain and its public contract are owned by North as
+`north-conversations`. This repository supplies the optional native extension
+and JSONL backend in `north-conversations-jsonl`: it implements the standard
+`ConversationStore` through North's backend-independent `StoreAdapter` and
+registers the standard domain operations. Consumers depend only on the North
+contract; the backend is replaceable.
 
 Consumers declare the service requirement in their manifest:
 
@@ -41,8 +42,7 @@ let _ = receipt;
 
 Consumers never open the backend, read its configuration or decide its
 filesystem location. The JSONL backend remains available for explicit
-standalone use as `north_conversations::storage::jsonl::JsonlStore` when the
-feature is enabled.
+standalone use as `north_conversations_jsonl::storage::jsonl::JsonlStore`.
 
 An asynchronous consumer runs these blocking operations as owned blocking
 work and waits for completion; cancelling the caller is not proof that an
@@ -61,7 +61,7 @@ Declare the package in the North configuration with an exact Git revision:
 [extensions.conversations]
 git = "https://github.com/JeanVydes/NorthExtensions"
 rev = "EXACT_40_CHARACTER_COMMIT"
-package = "north-conversations"
+package = "north-conversations-jsonl"
 disabled = false
 ```
 
@@ -88,7 +88,10 @@ process: this is not a sandbox.
 represents actually acquired logical ownership; the service adapter validates
 that a handle belongs to the issuing instance and rejects foreign handles with
 `InvalidWriter` before touching history. Releasing or deleting consumes the
-writer. Dropping it releases the underlying resources.
+writer. Explicit release returns the backend result; the adapter also invokes
+the backend release path from `Drop` as a safety net so no path can retain the
+writer indefinitely. A secondary release failure is diagnosed without
+replacing a committed receipt or a primary operation error.
 
 ## Identities and revisions
 
@@ -297,3 +300,43 @@ Agent Loop, Compaction, Multiagent and other extensions consume the same
 typed service: they decide when to compact or which messages remain operative
 and call `transition` with the replacement history they prepared. Conversations
 performs no summarization, model selection or agent decisions.
+
+## RAEP operations
+
+The native extension also contributes three session-scoped RAEP operations
+through `north.operations.contribute`:
+
+- `north.conversations.create` `0.1.0` (`Mutating`, `Idempotency::RequestId`):
+  input `{"name": "..."}`; output `{"conversation":"<id>","name":"..."}`. The
+  conversation and logical operation identities are derived deterministically
+  from the exact RAEP invocation, so an exact retry reuses the original stored
+  receipt or reports a conflict for different content. They are never derived
+  from the RAEP session identity.
+- `north.conversations.list` `0.1.0` (`ReadOnly`, `Idempotency::Natural`):
+  input `{"after"?: "<conversation-id>", "limit"?: N}`; output
+  `{"conversations":[{"conversation":"<id>","name":"...","unavailable":false}],"next"?: "<id>"}`.
+  `limit` defaults to 64 and is bounded to `1..=256`.
+- `north.conversations.read` `0.1.0` (`ReadOnly`, `Idempotency::Natural`):
+  input `{"conversation":"<id>","after"?: <sequence>,"limit"?: N}`; output one
+  bounded page of committed entries with `sequence`, `role`, `provenance`,
+  optional `extension`, `text`, `tool_calls` (`call_id`, `name`, `arguments`),
+  `tool_results` (`call_id`, `is_error`, `text`), `truncated`, and `next` when
+  more remain. Reads use one consistent snapshot, are non-destructive and may
+  run concurrently. Only text parts and tool call/result projections are
+  returned; reasoning, media bytes and continuity material are not exposed.
+
+Bytes and quantities are bounded: `limit` is `1..=256` (default 64), each
+projected field is capped at 64 KiB, and one read page is capped at 256 KiB of
+encoded cost. A shortened field sets `truncated: true`; when the page budget
+stops the page, `next` resumes after the last returned entry.
+Unknown conversations fail with `NotFound`; unreadable listings are isolated
+with `unavailable: true`; storage failures map to typed RAEP errors without
+leaking paths or payloads.
+
+Authority is the host's single authenticated owner and session scope.
+Conversation identity is independent of RAEP `SessionId` and `AttachmentId`:
+any authorized session of the host owner can create, list or read the same
+persisted conversations. There is no per-conversation ACL and no new
+conversation/history system. The stable wire DTOs and exact operation names
+live in `north-conversations-contract`; the extension registers those exact
+types so RAEP derives the schemas from the same contractual source.

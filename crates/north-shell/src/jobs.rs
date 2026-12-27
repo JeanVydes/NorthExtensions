@@ -10,9 +10,9 @@ mod terminal;
 mod view;
 
 use crate::config::ShellConfig;
-use crate::types::{DetachOutcome, JobId, JobView, ShellError};
 use norte_core::{Cancellation, CorrelationId, ToolContext, ToolOutput};
 use norte_tools::{ShellHandle, ShellMode, ShellRequest, ShellStart, ShellTool};
+use north_shell_contract::{DetachOutcome, JobId, JobView, ShellError};
 pub(crate) use notify::NotificationHandle;
 use notify::Subscriber;
 use render::{render_detached_view, render_with_job};
@@ -219,7 +219,7 @@ impl JobRegistry {
             return Ok(view);
         }
         let snap = done_rx.borrow().clone().ok_or(ShellError::NotFound)?;
-        Ok(JobView::from_terminal(id, &snap))
+        Ok(view::from_terminal(id, &snap))
     }
 
     fn finish_hot_detach(

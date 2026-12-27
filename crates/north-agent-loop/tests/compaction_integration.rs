@@ -16,8 +16,9 @@ use north_agent_loop::{
 };
 use north_conversations::{
     ConversationStore, ItemId, MessageEvidence, MessageProvenance, NewMessage, OperationId,
-    SegmentId, Wait, storage::jsonl::JsonlStore,
+    SegmentId, Wait,
 };
+use north_conversations_jsonl::storage::jsonl::JsonlStore;
 use north_extension_api::ExtensionId;
 use std::time::Duration;
 use support::{R, agents, host, inference, models};

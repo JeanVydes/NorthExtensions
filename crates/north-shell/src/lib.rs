@@ -6,15 +6,18 @@
 //! until explicit cancellation, timeout, or extension shutdown. There is no
 //! sandbox: commands execute under the host OS permissions.
 
+mod action;
+mod bridge;
 mod config;
 mod jobs;
 mod operation;
 mod tools;
-mod types;
-mod types_terminal;
 
-pub use types::{CancelOutcome, DetachOutcome, JobId, JobPhase, JobSummary, JobView, ShellError};
-pub use types_terminal::{JobAction, JobControl, JobQuery, JobResponse, TerminalInput};
+pub use action::JobAction;
+pub use north_shell_contract::{
+    CancelOutcome, DetachOutcome, JobControl, JobId, JobPhase, JobQuery, JobResponse, JobSummary,
+    JobView, ShellError, TerminalInput,
+};
 
 use jobs::JobRegistry;
 use norte_tools::ShellTool;
@@ -53,8 +56,6 @@ impl Extension for ShellExtension {
         context.publish::<ToolNotificationContract>(Arc::new(jobs::NotificationHandle(
             Arc::clone(&registry),
         )))?;
-        context.publish::<operation::ShellQueryContract>(registry.clone())?;
-        context.publish::<operation::ShellJobsContract>(registry.clone())?;
         self.registry = Some(registry);
         Ok(())
     }

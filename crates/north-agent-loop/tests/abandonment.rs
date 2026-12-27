@@ -298,3 +298,46 @@ async fn revoked_tool_results_are_never_disclosed_or_reexecuted() -> R {
     setup.fixture.stop().await?;
     Ok(())
 }
+
+#[tokio::test]
+async fn disclosure_revocation_alone_blocks_result_after_physical_execution() -> R {
+    let setup = Setup::new().await?;
+    let caller = setup.start().await?;
+    let execution = setup
+        .service
+        .active_execution(setup.conversation)
+        .await?
+        .ok_or("missing execution")?;
+    setup.gate.revoke_disclosure();
+    assert!(setup.gate.disclosure_revoked());
+    assert!(!setup.gate.revoked());
+    setup.gate.release()?;
+    let result = tokio::time::timeout(Duration::from_secs(10), caller).await??;
+    assert!(matches!(result, Err(LoopError::DisclosureDenied)));
+    let page = setup
+        .service
+        .observe(north_agent_loop::ObserveRequest {
+            execution,
+            after: None,
+            limit: 128,
+        })
+        .await?;
+    assert!(
+        page.events.iter().any(|record| matches!(
+            record.event,
+            north_agent_loop::ObservationEvent::ToolSettled {
+                status: north_agent_loop::ToolSettlementKind::DisclosureDenied,
+                ..
+            }
+        )),
+        "expected ToolSettlementKind::DisclosureDenied event, got {:?}",
+        page.events
+    );
+    assert_eq!(
+        tools::calls(&setup.fixture.root, "example.tool-provider-a")?,
+        vec!["payload"],
+        "physical effect remained recorded even though disclosure was denied"
+    );
+    setup.fixture.stop().await?;
+    Ok(())
+}

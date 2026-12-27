@@ -5,7 +5,8 @@ use super::manifests::{consumer_manifest, declarations, digest, storage, tool_ma
 use super::operations::Operations;
 use super::services::HostServices;
 use super::{R, agents, consumer, models, tools};
-use north_conversations::{ConversationStore, storage::jsonl::JsonlStore};
+use north_conversations::ConversationStore;
+use north_conversations_jsonl::storage::jsonl::JsonlStore;
 use north_extension_api::ExtensionId;
 use north_extension_host::{InstanceRoot, Registration, RunningExtensions, initialize_all};
 use std::path::{Path, PathBuf};
@@ -169,13 +170,13 @@ impl Fixture {
         }
         if options.conversations {
             let conversations_manifest = north_extension_host::manifest::parse(include_bytes!(
-                "../../../north-conversations/extension.toml"
+                "../../../north-conversations-jsonl/extension.toml"
             ))?;
             registrations.push(Registration::new(
                 conversations_manifest,
                 None,
                 digest()?,
-                north_conversations::extension,
+                north_conversations_jsonl::extension,
             ));
         }
         let running = initialize_all(registrations, &root, &services).await?;

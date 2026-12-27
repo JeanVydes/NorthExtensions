@@ -8,8 +8,9 @@ use norte_core::{Message, Role};
 use north_agent_loop::{ContextStrategyKind, ContextTransition, InputId, LoopError};
 use north_conversations::{
     ConversationStore, ItemId, MessageEvidence, MessageProvenance, NewMessage, OperationId,
-    PageLimit, ReadRequest, SegmentId, Wait, storage::jsonl::JsonlStore,
+    PageLimit, ReadRequest, SegmentId, Wait,
 };
+use north_conversations_jsonl::storage::jsonl::JsonlStore;
 use north_extension_api::ExtensionId;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;

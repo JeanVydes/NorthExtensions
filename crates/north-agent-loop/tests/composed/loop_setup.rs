@@ -6,7 +6,7 @@ use std::io::{BufRead, BufReader};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use support::{R, write};
+use support::R;
 
 #[derive(Deserialize)]
 pub(super) struct ProviderRequest {
@@ -115,11 +115,6 @@ pub(super) fn provider_config(path: &Path, registry: &Path, witness: SocketAddr)
             r#"
 [daemon.text]
 binding = "primary"
-[daemon.text.descriptor]
-id = "north"
-name = "North"
-description = "Fixture session"
-resources = []
 
 [inference]
 default_binding = "primary"
@@ -162,11 +157,17 @@ pub(super) fn prepare() -> R<(
     let config_path = dir.join("north.toml");
     config::write_loop_config(&config_path, &repo, &rev)?;
     install_providers(&config_path, &repo, &rev)?;
+    append(
+        &config_path,
+        &format!(
+            "\n[extensions.shell]\ngit = \"file://{}\"\nrev = \"{rev}\"\npackage = \"north-shell\"\n",
+            repo.display()
+        ),
+    )?;
     let instance = support::root(&config_path)?;
-    let agents = instance.extension_dir(&north_extension_api::ExtensionId::new("north.agents")?);
-    write(&agents.join("config.toml"), "default = \"shared\"\n")?;
-    write(
-        &agents.join("agents/shared.toml"),
+    config::install_agent(
+        &config_path,
+        "shared",
         r#"id = "shared"
 name = "Shared"
 [instructions]

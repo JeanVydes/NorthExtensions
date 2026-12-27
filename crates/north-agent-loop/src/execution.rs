@@ -5,6 +5,7 @@ mod compaction;
 mod compaction_validate;
 mod hard_bounds;
 mod history;
+mod history_budget;
 mod inference;
 mod recovery;
 mod resolve;
@@ -113,8 +114,13 @@ enum Finished {
 }
 
 async fn release_writer(storage: &Storage, state: &mut RunState) {
-    if let Some(writer) = state.writer.take() {
-        let _ = storage.release_writer(writer).await;
+    if let Some(writer) = state.writer.take()
+        && let Err(error) = storage.release_writer(writer).await
+    {
+        // A committed run outcome or an earlier failure remains authoritative.
+        // Report the secondary release failure without turning committed work
+        // into an apparently unexecuted request.
+        eprintln!("north: conversation writer release failed: {error}");
     }
 }
 

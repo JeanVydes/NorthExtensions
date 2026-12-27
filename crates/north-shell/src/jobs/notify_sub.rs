@@ -1,8 +1,8 @@
 //! Per-subscriber queue, in-transit correlation tracking, and RAII ack handle.
 
 use super::JobRegistry;
-use crate::types::JobId;
 use norte_core::CorrelationId;
+use north_shell_contract::JobId;
 use north_tools::{NotificationAck, ToolNotification};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Weak};

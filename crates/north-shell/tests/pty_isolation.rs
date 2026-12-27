@@ -11,8 +11,8 @@
 mod support;
 
 use norte_core::{CorrelationId, ToolContext};
-use norte_tools::{ShellMode, TerminalView};
 use north_shell::{DetachOutcome, JobAction, JobId, JobPhase, JobResponse, TerminalInput};
+use north_shell_contract::{ShellMode, TerminalView};
 use std::str::FromStr;
 use std::time::Duration;
 use support::{Harness, R, call_tool, init_shell, job_id_of};

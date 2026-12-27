@@ -11,8 +11,8 @@ use sub::SubscriberAck;
 
 use super::JobRegistry;
 use super::render::format_completion;
-use crate::types::JobId;
 use norte_core::{CorrelationId, Message};
+use north_shell_contract::JobId;
 use north_tools::{DEFAULT_NOTIFICATION_CAPACITY, NotificationAck, ToolNotification};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;

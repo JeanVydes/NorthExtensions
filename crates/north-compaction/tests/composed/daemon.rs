@@ -104,9 +104,9 @@ pub(super) fn seed_conversation(
     id: north_conversations::ConversationId,
 ) -> R {
     use north_conversations::{
-        ConversationName, ConversationStore, CreateConversation, OperationId, StorageBackend,
-        StorageConfig, Wait, storage::jsonl::JsonlStore,
+        ConversationName, ConversationStore, CreateConversation, OperationId, Wait,
     };
+    use north_conversations_jsonl::{StorageBackend, StorageConfig, storage::jsonl::JsonlStore};
     use std::num::{NonZeroU64, NonZeroUsize};
     let dir = instance.extension_dir(&north_extension_api::ExtensionId::new(
         "north.conversations",

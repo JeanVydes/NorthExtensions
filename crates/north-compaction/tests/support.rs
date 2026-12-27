@@ -18,6 +18,9 @@ use north_extension_host::{
     ManifestDigest, Registration, RunningExtensions, initialize_all, manifest,
 };
 use north_inference_api::{BindingDescriptor, ModelCatalog, ModelSelection, SelectionError};
+use north_operation_api::{
+    OperationContract, OperationContributor, OperationError, OperationSource,
+};
 use north_selection::BindingAlias;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -95,15 +98,29 @@ fn capture_factory() -> Box<dyn Extension> {
     Box::new(CaptureStoreExt)
 }
 
+struct EmptyOperations;
+
+impl OperationContributor for EmptyOperations {
+    fn contribute(&self, _source: Arc<dyn OperationSource>) -> Result<(), OperationError> {
+        Ok(())
+    }
+}
+
 struct EmptyHost;
 
 impl HostServiceSource for EmptyHost {
     fn provided(&self) -> std::collections::BTreeSet<HostServiceDeclaration> {
-        std::collections::BTreeSet::new()
+        let mut services = std::collections::BTreeSet::new();
+        if let Ok(declaration) = HostServiceDeclaration::new::<OperationContract>() {
+            services.insert(declaration);
+        }
+        services
     }
 
     fn services_for(&self, _extension: &ExtensionId) -> Result<HostServiceSet, HostError> {
-        Ok(HostServiceSet::new())
+        let mut set = HostServiceSet::new();
+        set.provide::<OperationContract>(Arc::new(EmptyOperations))?;
+        Ok(set)
     }
 }
 
@@ -145,8 +162,9 @@ pub async fn open_store() -> R<TestStore> {
     let root = InstanceRoot::for_config(&cfg)?;
     root.ensure_layout()?;
     let digest = ManifestDigest::parse_hex("ab".repeat(32))?;
-    let conv_manifest =
-        manifest::parse(include_bytes!("../../north-conversations/extension.toml"))?;
+    let conv_manifest = manifest::parse(include_bytes!(
+        "../../north-conversations-jsonl/extension.toml"
+    ))?;
     let cap_manifest = manifest::parse(
         br#"[extension]
 id = "example.capture"
@@ -165,7 +183,7 @@ cardinality = "exactly-one"
             conv_manifest,
             None,
             digest.clone(),
-            north_conversations::extension,
+            north_conversations_jsonl::extension,
         ),
         Registration::new(cap_manifest, None, digest, capture_factory),
     ];
