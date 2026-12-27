@@ -30,7 +30,7 @@ mod support;
 
 use conversations::{ReadInput, ReadOutput};
 use norte_core::{Part, Role};
-use north_conversations_contract::MessageProvenanceWire;
+use north_conversations::contract::MessageProvenanceWire;
 use north_extension_host::commands::SyncOutcome;
 use north_extension_host::{artifact, lockfile};
 use production::{

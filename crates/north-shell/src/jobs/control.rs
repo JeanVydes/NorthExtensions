@@ -4,9 +4,9 @@
 use super::JobRegistry;
 use super::table::{JobEntry, JobState, TerminalSnapshot};
 use crate::action::JobAction;
+use crate::contract::JobResponse;
+use crate::contract::{CancelOutcome, DetachOutcome, JobId, JobSummary, JobView, ShellError};
 use norte_core::{Cancellation, CorrelationId};
-use north_shell_contract::JobResponse;
-use north_shell_contract::{CancelOutcome, DetachOutcome, JobId, JobSummary, JobView, ShellError};
 use std::time::Duration;
 use tokio::sync::watch;
 

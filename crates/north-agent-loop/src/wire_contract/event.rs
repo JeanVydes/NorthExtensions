@@ -7,7 +7,7 @@
     reason = "Schemars generates the wire schema for typed boundary DTOs"
 )]
 
-use crate::{WireOutcome, WireReference, WireUsage};
+use super::{WireOutcome, WireReference, WireUsage};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 

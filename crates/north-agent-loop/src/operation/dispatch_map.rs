@@ -1,7 +1,7 @@
 //! Error and policy conversions for Agent Loop RAEP dispatch.
 
+use crate::wire_contract::{WireDelivery, WireWake};
 use crate::{DeliveryPolicy, LoopError, WakePolicy};
-use north_agent_loop_contract::{WireDelivery, WireWake};
 use north_operation_api::RuntimeError;
 
 pub(super) fn failure(error: LoopError) -> RuntimeError {

@@ -22,7 +22,7 @@ pub(super) const TOOL_CANCELLED: &str = "The tool execution was cancelled before
 
 /// Honest explanation committed when tool disclosure was denied by revocation.
 pub(super) const TOOL_DISCLOSURE_DENIED: &str =
-    "The tool output was not authorized for disclosure.";
+    "The tool executed, but its output was not authorized for disclosure.";
 
 /// Honest explanation committed when a committed tool call was never started.
 pub(super) const TOOL_NOT_EXECUTED_CANCELLED: &str =

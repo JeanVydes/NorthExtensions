@@ -10,7 +10,7 @@
     reason = "Schemars generates the wire schema for typed boundary DTOs"
 )]
 
-use north_shell_contract::{JobId, PtySize, ShellControlKey, TerminalInput, TerminalView};
+use crate::contract::{JobId, PtySize, ShellControlKey, TerminalInput, TerminalView};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 

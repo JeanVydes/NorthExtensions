@@ -9,6 +9,10 @@
 #[path = "operation_map.rs"]
 mod map;
 
+use crate::contract::{
+    JOBS_NAME, JOBS_VERSION, JobControl, JobQuery, JobResponse, QUERY_NAME, QUERY_VERSION,
+    jobs_input_schema, output_schema, query_input_schema,
+};
 use crate::jobs::JobRegistry;
 use map::{map_control, map_error, map_query};
 use norte_core::Cancellation;
@@ -18,10 +22,6 @@ use north_operation_api::{
     OperationError, OperationHandler, OperationRegistrar, OperationSource, OperationSpec,
     ResourceKind, ResourceRef, RetentionSpec, RuntimeError, RuntimeFuture, Scope, ScopeCheck,
     SideEffect, StandardScope, SupervisedWork,
-};
-use north_shell_contract::{
-    JOBS_NAME, JOBS_VERSION, JobControl, JobQuery, JobResponse, QUERY_NAME, QUERY_VERSION,
-    jobs_input_schema, output_schema, query_input_schema,
 };
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::sync::Arc;

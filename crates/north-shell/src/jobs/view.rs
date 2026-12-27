@@ -2,8 +2,8 @@
 
 use super::table::{JobEntry, JobState, TerminalSnapshot};
 use crate::bridge::{code_to_wire, mode_to_wire};
+use crate::contract::{JobId, JobPhase, JobSummary, JobView};
 use norte_tools::{ShellCode, ShellMode, ShellOutput, ShellSnapshot};
-use north_shell_contract::{JobId, JobPhase, JobSummary, JobView};
 
 pub(super) fn running(
     id: JobId,

@@ -1,13 +1,13 @@
 //! Typed domain-to-wire projections for the Agent Loop RAEP operation.
 
 use super::names::{phase_name, termination_name};
+use crate::wire_contract::{
+    WireAttempt, WireCancel, WireObservationPage, WireOutcome, WireReceipt, WireReference,
+    WireUsage,
+};
 use crate::{
     AttemptStatus, CancelOutcome, ObservationCursor, ObservationPage, ReconciliationState,
     RemovePendingOutcome, RunOutcome, SubmitDisposition, SubmitReceipt,
-};
-use north_agent_loop_contract::{
-    WireAttempt, WireCancel, WireObservationPage, WireOutcome, WireReceipt, WireReference,
-    WireUsage,
 };
 
 pub(super) fn project_outcome(outcome: &RunOutcome) -> WireOutcome {

@@ -223,4 +223,4 @@ pub(super) struct ListedConversation {
 pub(super) struct ReadInput<'a> {
     pub(super) conversation: &'a str,
 }
-pub(super) use north_conversations_contract::ReadConversationOutput as ReadOutput;
+pub(super) use north_conversations::contract::ReadConversationOutput as ReadOutput;

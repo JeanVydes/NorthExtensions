@@ -7,17 +7,14 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 NEUTRAL = {"norte-core", "norte-types", "norte-macros", "norte-tools"}
 NORTE_REV = "95bfe9b5372b59f4d1dd6dadec898fbe987f56bd"
-NORTH_REV = "a36b96ef1680ce4dec8019e1cf9ce24467e8562f"
+NORTH_REV = "474ff0584555546145fdfd9e8e9dd49c2de62dc0"
 RAEP_REV = "e465f121023047a83b54970cef5dfe6a4d163579"
 LOCAL_EXTENSIONS = {
     "north-agent-loop",
-    "north-agent-loop-contract",
     "north-compaction",
-    "north-compaction-contract",
     "north-conversations-jsonl",
     "north-filesystem",
     "north-shell",
-    "north-shell-contract",
 }
 
 
@@ -105,7 +102,7 @@ def production(info):
         "north-domain", "north-runtime", "north-extension-api",
         "north-inference-api", "north-operation-api", "north-selection",
         "north-agents", "north-tools", "north-conversations",
-        "north-conversations-contract", "north-extension-host", "north-daemon",
+        "north-extension-host", "north-daemon",
         "north-store-memory", "north-store-sql",
     ):
         if name in by_name and by_name[name]["source"] is None:
@@ -113,7 +110,7 @@ def production(info):
 
     loop_packages = sorted(
         name for name in by_name
-        if name.startswith("north-agent-loop") and name != "north-agent-loop-contract"
+        if name.startswith("north-agent-loop")
     )
     if loop_packages != ["north-agent-loop"]:
         raise SystemExit(
@@ -157,25 +154,15 @@ def production(info):
         if "north-shell" in normal_edges(by_name[owner]):
             raise SystemExit(f"{owner} must discover shell through contracts")
 
-    contracts = {
-        "north-agent-loop-contract": {"allowed": {"schemars", "serde"}},
-        "north-compaction-contract": {"allowed": {"schemars", "serde"}},
-        "north-shell-contract": {
-            "allowed": {"schemars", "serde", "thiserror", "uuid"},
-        },
-    }
-    for contract_name, spec in contracts.items():
-        package = by_name[contract_name]
-        contract_direct = set(normal_edges(package))
-        if contract_direct - spec["allowed"]:
-            raise SystemExit(
-                f"{contract_name}: unexpected production dependencies: "
-                + ", ".join(sorted(contract_direct - spec["allowed"]))
-            )
+    fragmented = sorted(name for name in by_name if name.endswith("-contract"))
+    if fragmented:
+        raise SystemExit(
+            "Fragmented contract-only crates are forbidden: " + ", ".join(fragmented)
+        )
 
     compaction_packages = sorted(
         name for name in by_name
-        if name.startswith("north-compaction") and name != "north-compaction-contract"
+        if name.startswith("north-compaction")
     )
     if compaction_packages != ["north-compaction"]:
         raise SystemExit(

@@ -10,7 +10,7 @@ mod project_event;
 mod wire_event;
 
 use crate::service::LoopService;
-use north_agent_loop_contract::{
+use crate::wire_contract::{
     EXECUTE_NAME, EXECUTE_VERSION, WireCommand, WireResponse, execute_input_schema,
     execute_output_schema,
 };

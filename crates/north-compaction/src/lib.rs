@@ -18,6 +18,7 @@ mod candidate;
 mod config;
 mod config_io;
 mod config_parse;
+pub mod contract;
 mod engine;
 mod engine_manual;
 mod engine_manual_io;

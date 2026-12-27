@@ -1,6 +1,6 @@
 //! Session-agent authority check for RAEP dispatch.
 
-use north_agent_loop_contract::WireCommand;
+use crate::wire_contract::WireCommand;
 use north_operation_api::{InvocationView, ResourceRef, RuntimeError, SessionBinding};
 
 pub(super) async fn verify_session_agent(

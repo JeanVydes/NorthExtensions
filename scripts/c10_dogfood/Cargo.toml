@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-north-agents = { git = "https://github.com/JeanVydes/North", rev = "a36b96ef1680ce4dec8019e1cf9ce24467e8562f" }
-north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "a36b96ef1680ce4dec8019e1cf9ce24467e8562f" }
-north-inference-api = { git = "https://github.com/JeanVydes/North", rev = "a36b96ef1680ce4dec8019e1cf9ce24467e8562f" }
-north-operation-api = { git = "https://github.com/JeanVydes/North", rev = "a36b96ef1680ce4dec8019e1cf9ce24467e8562f" }
+north-agents = { git = "https://github.com/JeanVydes/North", rev = "474ff0584555546145fdfd9e8e9dd49c2de62dc0" }
+north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "474ff0584555546145fdfd9e8e9dd49c2de62dc0" }
+north-inference-api = { git = "https://github.com/JeanVydes/North", rev = "474ff0584555546145fdfd9e8e9dd49c2de62dc0" }
+north-operation-api = { git = "https://github.com/JeanVydes/North", rev = "474ff0584555546145fdfd9e8e9dd49c2de62dc0" }

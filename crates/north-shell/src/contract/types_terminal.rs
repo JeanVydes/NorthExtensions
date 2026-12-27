@@ -7,8 +7,8 @@
     reason = "Schemars generates the wire schema for typed boundary DTOs"
 )]
 
-use crate::pty::{PtySize, ShellControlKey, ShellProjection, TerminalView};
-use crate::types::{CancelOutcome, DetachOutcome, JobId, JobSummary, JobView};
+use super::pty::{PtySize, ShellControlKey, ShellProjection, TerminalView};
+use super::types::{CancelOutcome, DetachOutcome, JobId, JobSummary, JobView};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 

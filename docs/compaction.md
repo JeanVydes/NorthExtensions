@@ -8,7 +8,7 @@ and continuity bounds across `Norte`, `North`, `north-conversations`,
 ## Architecture and Ownership
 
 The stable wire DTOs and exact operation identities are owned by
-`north-compaction-contract` (no server implementation or store dependency);
+`north_compaction::contract` (directly inside `north-compaction`);
 see [contracts](contracts.md).
 
 - **`north-agents`**: provides immutable, deterministic `Instructions::append`

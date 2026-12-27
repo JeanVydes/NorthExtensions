@@ -1,10 +1,10 @@
 //! Conversions between the stable shell wire contract and Norte SDK types.
+use crate::contract::{
+    PtySize, ShellCode, ShellControlKey, ShellMode, ShellProjection, TerminalView,
+};
 use norte_tools::{
     PtySize as SdkPtySize, ShellCode as SdkCode, ShellControlKey as SdkKey, ShellMode as SdkMode,
     ShellProjection as SdkProjection, TerminalView as SdkView,
-};
-use north_shell_contract::{
-    PtySize, ShellCode, ShellControlKey, ShellMode, ShellProjection, TerminalView,
 };
 
 pub(super) fn mode_to_wire(value: SdkMode) -> ShellMode {

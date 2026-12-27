@@ -7,7 +7,7 @@
     reason = "Schemars generates the wire schema for typed boundary DTOs"
 )]
 
-use crate::pty::{ShellCode, ShellMode};
+use super::pty::{ShellCode, ShellMode};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::fmt;

@@ -8,11 +8,11 @@ use super::project::{
     project_cancel, project_outcome, project_page, project_receipt, project_remove,
 };
 use crate::service::{LoopService, OperationAuthority};
+use crate::wire_contract::{WireCommand, WireDelivery, WireInputPart, WireResponse, WireWake};
 use crate::{
     CancelTarget, DeliveryPolicy, InputId, LoopExecutionId, ObservationCursor, ObserveRequest,
     SubmitRequest, WakePolicy,
 };
-use north_agent_loop_contract::{WireCommand, WireDelivery, WireInputPart, WireResponse, WireWake};
 use north_agents::AgentId;
 use north_conversations::{ConversationId, ItemId, OperationId};
 use north_operation_api::{InvocationView, RuntimeError, SessionBinding};

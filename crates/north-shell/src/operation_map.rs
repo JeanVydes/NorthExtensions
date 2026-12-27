@@ -1,9 +1,9 @@
 //! Pure mappings between RAEP operation DTOs/errors and `north-shell` types.
 
 use crate::action::JobAction;
+use crate::contract::ShellError;
+use crate::contract::{JobControl, JobQuery};
 use north_operation_api::RuntimeError;
-use north_shell_contract::ShellError;
-use north_shell_contract::{JobControl, JobQuery};
 
 pub(super) fn map_query(input: &JobQuery) -> JobAction {
     match *input {

@@ -9,15 +9,16 @@
 mod action;
 mod bridge;
 mod config;
+pub mod contract;
 mod jobs;
 mod operation;
 mod tools;
 
-pub use action::JobAction;
-pub use north_shell_contract::{
+pub use crate::contract::{
     CancelOutcome, DetachOutcome, JobControl, JobId, JobPhase, JobQuery, JobResponse, JobSummary,
     JobView, ShellError, TerminalInput,
 };
+pub use action::JobAction;
 
 use jobs::JobRegistry;
 use norte_tools::ShellTool;

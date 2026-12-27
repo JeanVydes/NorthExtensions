@@ -53,6 +53,8 @@ mod retry;
 mod ring;
 #[cfg(feature = "native")]
 mod service;
+#[cfg(feature = "native")]
+pub mod wire_contract;
 
 #[cfg(feature = "native")]
 pub use extension::extension;
