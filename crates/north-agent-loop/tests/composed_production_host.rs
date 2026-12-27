@@ -7,6 +7,8 @@
     reason = "shares composed/ test helper modules with composed_host"
 )]
 
+#[path = "composed/agent_binding.rs"]
+mod agent_binding;
 #[path = "composed/config.rs"]
 mod config;
 #[path = "composed/conversations.rs"]
@@ -175,8 +177,32 @@ async fn composed_production_composition_exercises_official_extensions() -> R {
     )
     .await?;
     assert_eq!(status.compactions_applied, 0);
+    let compacted: production::CompactOutput = returned(
+        &mut client,
+        &binding,
+        "north.compaction.compact",
+        "0.1.0",
+        production::CompactInput {
+            conversation: &conversation,
+        },
+    )
+    .await?;
+    assert_eq!(compacted.status, "applied");
+    let status_after: production::CompactionStatus = returned(
+        &mut client,
+        &binding,
+        "north.compaction.status",
+        "0.1.0",
+        Empty {},
+    )
+    .await?;
+    assert_eq!(status_after.compactions_applied, 1);
 
     client.shutdown().await?;
+
+    // End-to-end session agent-binding checks against the same composed daemon.
+    agent_binding::verify(address, &dir).await?;
+
     let exit = process.terminate()?;
     assert!(exit.success(), "daemon exit status: {exit}");
     Ok(())

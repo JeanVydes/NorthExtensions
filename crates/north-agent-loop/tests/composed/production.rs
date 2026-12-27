@@ -18,7 +18,14 @@ use std::path::Path;
 pub(super) async fn connect(
     address: std::net::SocketAddr,
 ) -> R<Client<NorthDomain, NetworkCarrier<NorthDomain>>> {
-    let endpoint = Endpoint::new(&format!("http://{address}"), TOKEN)?;
+    connect_with_token(address, TOKEN).await
+}
+
+pub(super) async fn connect_with_token(
+    address: std::net::SocketAddr,
+    token: &str,
+) -> R<Client<NorthDomain, NetworkCarrier<NorthDomain>>> {
+    let endpoint = Endpoint::new(&format!("http://{address}"), token)?;
     let offer = Negotiate {
         client: ClientId::generate(),
         domain: NorthDomain::identity()?,
@@ -104,7 +111,11 @@ pub(super) fn extension_configs(instance: &InstanceRoot, dir: &Path) -> R {
     write(&agents.join("config.toml"), "default = \"developer\"\n")?;
     write(
         &agents.join("agents/developer.toml"),
-        "id = \"developer\"\nname = \"Developer\"\n[instructions]\ntext = \"Use the filesystem and shell tools.\"\n[[tools.include]]\nextension = \"north.filesystem\"\n[[tools.include]]\nextension = \"north.shell\"\n",
+        "id = \"developer\"\nname = \"Developer\"\n[instructions]\ntext = \"DEVELOPER_SENTINEL Use the filesystem and shell tools.\"\n[[tools.include]]\nextension = \"north.filesystem\"\n[[tools.include]]\nextension = \"north.shell\"\n",
+    )?;
+    write(
+        &agents.join("agents/reviewer.toml"),
+        "id = \"reviewer\"\nname = \"Reviewer\"\n[instructions]\ntext = \"REVIEWER_SENTINEL Review changes concisely.\"\n",
     )?;
     let filesystem = instance.extension_dir(&ExtensionId::new("north.filesystem")?);
     write(
@@ -239,6 +250,14 @@ pub(super) struct ShellList {
 }
 #[derive(Deserialize)]
 pub(super) struct ShellJob {}
+#[derive(Serialize)]
+pub(super) struct CompactInput<'a> {
+    pub(super) conversation: &'a str,
+}
+#[derive(Deserialize, Debug)]
+pub(super) struct CompactOutput {
+    pub(super) status: String,
+}
 #[derive(Deserialize)]
 pub(super) struct CompactionStatus {
     pub(super) compactions_applied: u64,
