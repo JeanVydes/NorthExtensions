@@ -9,8 +9,8 @@
 use super::RunState;
 use super::history::{commit_message_with, loop_provenance};
 use super::settlement::{
-    TOOL_CANCELLED, TOOL_DISCLOSURE_DENIED, TOOL_NOT_EXECUTED_ABORTED, TOOL_NOT_EXECUTED_CANCELLED,
-    TOOL_NOT_EXECUTED_DEADLINE, TOOL_NOT_EXECUTED_LIMIT, settle_calls, settle_one, settlement_wait,
+    TOOL_CANCELLED, TOOL_NOT_EXECUTED_CANCELLED, TOOL_NOT_EXECUTED_DEADLINE,
+    TOOL_NOT_EXECUTED_LIMIT, disclosure_denied_call, settle_calls, settle_one, settlement_wait,
 };
 use super::tool_authority;
 use super::tool_progress::RingProgressSink;
@@ -147,27 +147,8 @@ pub(super) async fn execute(
                 };
                 if !resolved.tools().permits_disclosure(&call.name) {
                     drop(settled);
-                    state.tool_calls = state.tool_calls.saturating_add(1);
-                    settle_one(
-                        service,
-                        storage,
-                        state,
-                        call_id,
-                        TOOL_DISCLOSURE_DENIED,
-                        ToolSettlementKind::DisclosureDenied,
-                        context,
-                    )
-                    .await?;
-                    settle_calls(
-                        service,
-                        storage,
-                        state,
-                        after_this,
-                        TOOL_NOT_EXECUTED_ABORTED,
-                        ToolSettlementKind::NotExecuted,
-                        context,
-                    )
-                    .await?;
+                    disclosure_denied_call(service, storage, state, call_id, after_this, context)
+                        .await?;
                     return Err(LoopError::DisclosureDenied);
                 }
                 match settled {
@@ -181,6 +162,13 @@ pub(super) async fn execute(
                                     ToolSettlementKind::Completed
                                 };
                                 (part, status)
+                            }
+                            Err(err @ LoopError::DisclosureDenied) => {
+                                disclosure_denied_call(
+                                    service, storage, state, call_id, after_this, context,
+                                )
+                                .await?;
+                                return Err(err);
                             }
                             Err(err) => {
                                 super::settlement::failed_call(

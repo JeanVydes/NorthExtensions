@@ -2,14 +2,15 @@
 //! for the Agent Loop RAEP operation.
 
 use super::dispatch_auth::verify_session_agent;
+use super::dispatch_map::failure;
 use super::input::decode_user_message;
 use super::project::{
     project_cancel, project_outcome, project_page, project_receipt, project_remove,
 };
 use crate::service::{LoopService, OperationAuthority};
 use crate::{
-    CancelTarget, DeliveryPolicy, InputId, LoopError, LoopExecutionId, ObservationCursor,
-    ObserveRequest, SubmitRequest, WakePolicy,
+    CancelTarget, DeliveryPolicy, InputId, LoopExecutionId, ObservationCursor, ObserveRequest,
+    SubmitRequest, WakePolicy,
 };
 use north_agent_loop_contract::{WireCommand, WireDelivery, WireInputPart, WireResponse, WireWake};
 use north_agents::AgentId;
@@ -262,41 +263,4 @@ fn derive_uuid(domain: &[u8], seed: &[u8]) -> Uuid {
         }
     }
     Uuid::from_bytes(bytes)
-}
-
-fn failure(error: LoopError) -> RuntimeError {
-    match error {
-        LoopError::UnknownAgent
-        | LoopError::ConversationNotFound
-        | LoopError::ExecutionNotFound => RuntimeError::NotFound,
-        LoopError::OutcomeUnknown => RuntimeError::OutcomeUnknown {
-            message: "the agent loop outcome is unknown".to_owned(),
-        },
-        LoopError::Unauthorized => RuntimeError::Denied {
-            reason: "unauthorized".to_owned(),
-        },
-        other => RuntimeError::Failed {
-            message: other.to_string(),
-            retryable: false,
-        },
-    }
-}
-
-impl From<WireDelivery> for DeliveryPolicy {
-    fn from(value: WireDelivery) -> Self {
-        match value {
-            WireDelivery::Submit => Self::Submit,
-            WireDelivery::Steer => Self::Steer,
-            WireDelivery::Enqueue => Self::Enqueue,
-            WireDelivery::Interrupt => Self::Interrupt,
-        }
-    }
-}
-impl From<WireWake> for WakePolicy {
-    fn from(value: WireWake) -> Self {
-        match value {
-            WireWake::None => Self::None,
-            WireWake::WakeIfIdle => Self::WakeIfIdle,
-        }
-    }
 }

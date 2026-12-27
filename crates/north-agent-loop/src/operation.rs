@@ -2,6 +2,7 @@
 
 mod dispatch;
 mod dispatch_auth;
+mod dispatch_map;
 mod input;
 mod names;
 mod project;
