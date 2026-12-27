@@ -177,7 +177,7 @@ fn format_untrusted_transcript(prefix: &[Message]) -> Result<String, CompactionE
             .parts
             .into_iter()
             .map(|part| redact_inline_media(part, 0))
-            .collect();
+            .collect::<Result<Vec<_>, _>>()?;
         let role = match copy.role {
             Role::User => "user",
             Role::Assistant => "assistant",
@@ -194,27 +194,29 @@ fn format_untrusted_transcript(prefix: &[Message]) -> Result<String, CompactionE
     Ok(out)
 }
 
-fn redact_inline_media(part: Part, depth: usize) -> Part {
+fn redact_inline_media(part: Part, depth: usize) -> Result<Part, CompactionError> {
     if depth > 64 {
-        return part;
+        return Err(CompactionError::InvalidSummary(
+            "tool result nesting depth exceeded".into(),
+        ));
     }
     match part {
         Part::Media(media) if matches!(media.source, MediaSource::Inline(_)) => {
-            Part::text(format!(
+            Ok(Part::text(format!(
                 "[inline media: {}, {} bytes]",
                 media.mime.as_str(),
                 media.inline_len()
-            ))
+            )))
         }
         Part::ToolResult(mut result) => {
             result.parts = result
                 .parts
                 .into_iter()
                 .map(|nested| redact_inline_media(nested, depth.saturating_add(1)))
-                .collect();
-            Part::ToolResult(result)
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(Part::ToolResult(result))
         }
-        other => other,
+        other => Ok(other),
     }
 }
 

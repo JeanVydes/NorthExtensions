@@ -9,7 +9,7 @@ permissions. Only enable `north.shell` for trusted workloads.
 ## Contracts
 
 The stable wire DTOs, exact operation names/versions and schema helpers live in
-`north-shell-contract`, which does not link the shell implementation or Norte
+`north_shell::contract`, directly inside `north-shell`, keeping server internals private.
 SDK tool code. See [contracts](contracts.md).
 
 Provides:

@@ -8,11 +8,25 @@ description = "Native agent loop extension composing agents, conversations, tool
 
 [features]
 default = ["native"]
+wire-contract = ["dep:schemars", "dep:serde"]
+contract = [
+    "dep:async-trait",
+    "dep:north-agents",
+    "dep:north-conversations",
+    "dep:north-domain",
+    "dep:north-extension-api",
+    "dep:north-inference-api",
+    "dep:north-tools",
+    "dep:norte-core",
+    "dep:serde_json",
+    "dep:thiserror",
+    "dep:tokio-util",
+    "dep:uuid",
+]
 native = [
-    "dep:north-agent-loop-contract",
+    "contract",
+    "wire-contract",
     "dep:north-operation-api",
-    "dep:schemars",
-    "dep:serde",
     "dep:serde_ignored",
     "dep:sha2",
     "dep:tokio",
@@ -20,20 +34,19 @@ native = [
 ]
 
 [dependencies]
-async-trait = { workspace = true }
-north-agents.workspace = true
-north-conversations.workspace = true
-north-domain.workspace = true
-north-extension-api = { workspace = true }
-north-inference-api = { workspace = true }
-north-agent-loop-contract = { path = "../north-agent-loop-contract", version = "=0.1.0", optional = true }
+async-trait = { workspace = true, optional = true }
+north-agents = { workspace = true, optional = true }
+north-conversations = { workspace = true, optional = true }
+north-domain = { workspace = true, optional = true }
+north-extension-api = { workspace = true, optional = true }
+north-inference-api = { workspace = true, optional = true }
 north-operation-api = { workspace = true, optional = true }
-north-tools.workspace = true
-norte-core = { workspace = true }
-serde_json = { workspace = true }
-thiserror = { workspace = true }
-tokio-util = { workspace = true }
-uuid = { workspace = true }
+north-tools = { workspace = true, optional = true }
+norte-core = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+thiserror = { workspace = true, optional = true }
+tokio-util = { workspace = true, optional = true }
+uuid = { workspace = true, optional = true }
 
 schemars = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"], optional = true }
@@ -43,14 +56,13 @@ tokio = { workspace = true, features = ["sync", "time"], optional = true }
 toml = { workspace = true, optional = true }
 
 [dev-dependencies]
-north-conversations-contract = { git = "https://github.com/JeanVydes/North", rev = "a36b96ef1680ce4dec8019e1cf9ce24467e8562f", version = "=0.1.0" }
 norte-tools.workspace = true
 raep-client = { git = "https://github.com/JeanVydes/RAEP", rev = "e465f121023047a83b54970cef5dfe6a4d163579", version = "=0.2.0" }
 raep-net = { git = "https://github.com/JeanVydes/RAEP", rev = "e465f121023047a83b54970cef5dfe6a4d163579", version = "=0.2.0" }
 raep-types = { git = "https://github.com/JeanVydes/RAEP", rev = "e465f121023047a83b54970cef5dfe6a4d163579", version = "=0.2.0" }
 rustix = { version = "=1.1.6", features = ["fs"] }
 north-conversations-jsonl = { path = "../north-conversations-jsonl", version = "=0.1.0" }
-north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "a36b96ef1680ce4dec8019e1cf9ce24467e8562f", version = "=0.1.0" }
+north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "6196749e60b986a1135af22bf4daaca56662e5eb", version = "=0.1.0" }
 north-inference-api = { workspace = true }
 north-operation-api = { workspace = true }
 north-runtime = { workspace = true }

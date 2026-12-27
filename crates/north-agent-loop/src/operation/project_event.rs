@@ -2,8 +2,8 @@
 
 use super::names::{phase_name, retry_name, settlement_name};
 use super::project::{project_outcome, reference, usage};
+use crate::wire_contract::{WireEvent, WireObservation};
 use crate::{ObservationEvent, ObservationRecord};
-use north_agent_loop_contract::{WireEvent, WireObservation};
 
 #[allow(
     clippy::too_many_lines,

@@ -1,4 +1,5 @@
 //! Public loop contract values.
+#![cfg(feature = "contract")]
 
 use norte_core::{Message, Role};
 use north_agent_loop::{

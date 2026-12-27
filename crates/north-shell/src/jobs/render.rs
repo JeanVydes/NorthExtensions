@@ -1,9 +1,9 @@
 //! Formatting and rendering helpers for `north-shell` job outputs and
 //! completion notifications, reusing Norte SDK's [`PlainShellRenderer`].
 
+use crate::contract::{JobId, JobView, ShellError};
 use norte_core::{Part, ToolOutput};
 use norte_tools::{PlainShellRenderer, ShellCode as SdkCode, ShellOutput, ShellRenderer};
-use north_shell_contract::{JobId, JobView, ShellError};
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -26,14 +26,11 @@ fn encode_structured(value: &impl Serialize) -> Result<serde_json::Value, ShellE
 
 pub(super) fn render_detached_view(id: JobId, view: &JobView) -> Result<ToolOutput, ShellError> {
     let structured = encode_structured(view)?;
-    let finished = view.phase == north_shell_contract::JobPhase::Finished;
+    let finished = view.phase == crate::contract::JobPhase::Finished;
     let is_error = finished
         && !matches!(
             view.code,
-            Some(
-                north_shell_contract::ShellCode::Success
-                    | north_shell_contract::ShellCode::Detached
-            )
+            Some(crate::contract::ShellCode::Success | crate::contract::ShellCode::Detached)
         );
     let mut text = if finished {
         match view.code {

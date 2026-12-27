@@ -8,8 +8,7 @@ description = "Optional production context-budget and compaction extension over 
 
 [dependencies]
 async-trait = { workspace = true }
-north-agent-loop = { path = "../north-agent-loop", default-features = false, version = "=0.1.0" }
-north-compaction-contract = { path = "../north-compaction-contract", version = "=0.1.0" }
+north-agent-loop = { path = "../north-agent-loop", default-features = false, features = ["contract"], version = "=0.1.0" }
 north-conversations.workspace = true
 north-domain.workspace = true
 north-extension-api = { workspace = true }
@@ -29,7 +28,7 @@ toml = { workspace = true }
 [dev-dependencies]
 north-agents.workspace = true
 north-conversations-jsonl = { path = "../north-conversations-jsonl", version = "=0.1.0" }
-north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "a36b96ef1680ce4dec8019e1cf9ce24467e8562f", version = "=0.1.0" }
+north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "6196749e60b986a1135af22bf4daaca56662e5eb", version = "=0.1.0" }
 north-runtime = { workspace = true }
 north-selection = { workspace = true }
 raep-client = { git = "https://github.com/JeanVydes/RAEP", rev = "e465f121023047a83b54970cef5dfe6a4d163579", version = "=0.2.0" }

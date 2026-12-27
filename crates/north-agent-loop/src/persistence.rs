@@ -46,29 +46,21 @@ impl Storage {
         .map_err(storage)
     }
 
-    /// Releases a writer without modifying history.
-    pub(crate) async fn release_writer(&self, writer: ConversationWriter) -> Result<(), LoopError> {
-        let store = Arc::clone(&self.store);
-        let capacity = Arc::clone(&self.capacity);
-        tokio::task::spawn_blocking(move || {
-            let _capacity = capacity;
-            store.release_writer(writer)
-        })
-        .await
-        .map_err(|_| LoopError::OutcomeUnknown)?
-        .map_err(storage)
-    }
-
     /// Releases a writer after a primary operation result, preserving that
-    /// result while reporting a secondary release failure.
+    /// result while delegating release diagnostics to the canonical
+    /// `north_conversations::release_after` helper.
     pub(crate) async fn release_after<T>(
         &self,
         writer: ConversationWriter,
         primary: Result<T, LoopError>,
     ) -> Result<T, LoopError> {
-        if let Err(error) = self.release_writer(writer).await {
-            eprintln!("north: conversation writer release failed: {error}");
-        }
+        let store = Arc::clone(&self.store);
+        let capacity = Arc::clone(&self.capacity);
+        let _ = tokio::task::spawn_blocking(move || {
+            let _capacity = capacity;
+            north_conversations::release_after(store.as_ref(), writer, Ok(()))
+        })
+        .await;
         primary
     }
 

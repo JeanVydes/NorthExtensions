@@ -7,12 +7,10 @@
 //! identifies a client attachment rather than a per-conversation tenant claim,
 //! so explicit conversation/global-status grants govern access.
 
+pub use crate::contract::{CompactWireInput, CompactWireOutput, StatusWireInput, StatusWireOutput};
 use crate::engine::CompactionEngine;
 use crate::engine_manual::ManualOutcome;
 use crate::operation_wire::safe_wire_error;
-pub use north_compaction_contract::{
-    CompactWireInput, CompactWireOutput, StatusWireInput, StatusWireOutput,
-};
 use north_conversations::ConversationId;
 use north_operation_api::{
     CapabilitySet, ContractVersion, ExtensionName, Idempotency, InvocationMode, InvocationOutcome,
@@ -60,8 +58,8 @@ impl CompactionOperationSource {
             engine,
             kind: OperationKind::Compact,
             id: op_id(
-                north_compaction_contract::COMPACT_NAME,
-                north_compaction_contract::COMPACT_VERSION,
+                crate::contract::COMPACT_NAME,
+                crate::contract::COMPACT_VERSION,
             )?,
         }))
     }
@@ -77,8 +75,8 @@ impl CompactionOperationSource {
             engine,
             kind: OperationKind::Status,
             id: op_id(
-                north_compaction_contract::STATUS_NAME,
-                north_compaction_contract::STATUS_VERSION,
+                crate::contract::STATUS_NAME,
+                crate::contract::STATUS_VERSION,
             )?,
         }))
     }

@@ -61,6 +61,53 @@ pub(crate) fn check_transaction(
     Ok(())
 }
 
+struct CountWriter(u64);
+
+impl std::io::Write for CountWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let add = u64::try_from(buf.len())
+            .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "length overflow"))?;
+        self.0 = self.0.checked_add(add).ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::InvalidData, "length overflow")
+        })?;
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+struct HashWriter<'a>(&'a mut Sha256);
+
+impl std::io::Write for HashWriter<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.update(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Streams canonical JSON into a length-prefixed SHA-256 frame without
+/// buffering the serialized bytes in a heap `Vec<u8>`.
+fn frame_json<T: serde::Serialize>(hasher: &mut Sha256, value: &T) -> Result<(), StoreError> {
+    let map_err = |error: serde_json::Error| {
+        StoreError::Backend(BackendFailure {
+            operation: StorageOperation::Write,
+            source: Box::new(error),
+        })
+    };
+    let mut counter = CountWriter(0);
+    serde_json::to_writer(&mut counter, value).map_err(map_err)?;
+    hasher.update(counter.0.to_le_bytes());
+    let mut writer = HashWriter(hasher);
+    serde_json::to_writer(&mut writer, value).map_err(map_err)?;
+    Ok(())
+}
+
 fn frame_message(
     hasher: &mut Sha256,
     id: ItemId,
@@ -69,33 +116,15 @@ fn frame_message(
     evidence: &north_conversations::MessageEvidence,
 ) -> Result<(), StoreError> {
     frame(hasher, id.as_uuid().as_bytes());
-    let bytes = serde_json::to_vec(message).map_err(|error| {
-        StoreError::Backend(BackendFailure {
-            operation: StorageOperation::Write,
-            source: Box::new(error),
-        })
-    })?;
-    frame(hasher, &bytes);
+    frame_json(hasher, message)?;
     frame(hasher, b"north:message-provenance:v1");
-    let provenance_bytes = serde_json::to_vec(
+    frame_json(
+        hasher,
         &crate::storage::jsonl::codec::record::ProvenanceWire::from_provenance(provenance),
-    )
-    .map_err(|error| {
-        StoreError::Backend(BackendFailure {
-            operation: StorageOperation::Write,
-            source: Box::new(error),
-        })
-    })?;
-    frame(hasher, &provenance_bytes);
+    )?;
     if !evidence.is_empty() {
         frame(hasher, b"north:message-evidence:v1");
-        let encoded = serde_json::to_vec(evidence).map_err(|error| {
-            StoreError::Backend(BackendFailure {
-                operation: StorageOperation::Write,
-                source: Box::new(error),
-            })
-        })?;
-        frame(hasher, &encoded);
+        frame_json(hasher, evidence)?;
     }
     Ok(())
 }

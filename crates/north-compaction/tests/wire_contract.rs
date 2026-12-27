@@ -1,5 +1,5 @@
 //! Contract identity, serde shape and derived schema of compaction wire DTOs.
-use north_compaction_contract::{
+use north_compaction::contract::{
     COMPACT_NAME, COMPACT_VERSION, CompactWireInput, STATUS_NAME, STATUS_VERSION, StatusWireInput,
     compact_input_schema, compact_output_schema, status_input_schema, status_output_schema,
 };

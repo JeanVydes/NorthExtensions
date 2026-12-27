@@ -5,11 +5,9 @@ use super::super::bridge::{key_to_sdk, projection_to_wire, pty_size_to_sdk, view
 use super::JobRegistry;
 use super::control::visible;
 use super::table::JobState;
+use crate::contract::{JobId, PtySize, ShellControlKey, ShellError, ShellProjection, TerminalView};
 use norte_core::{Cancellation, CorrelationId};
 use norte_tools::TerminalControlError;
-use north_shell_contract::{
-    JobId, PtySize, ShellControlKey, ShellError, ShellProjection, TerminalView,
-};
 use std::time::Duration;
 
 fn map_control_error(error: &TerminalControlError) -> ShellError {

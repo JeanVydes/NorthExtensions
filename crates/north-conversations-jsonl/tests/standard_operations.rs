@@ -23,19 +23,19 @@ use norte_core::{
     Role, TextPart, ToolCallPart, ToolResultPart, WireFamily, no_continuity::NoContinuity,
 };
 use north_agents::empty_registry;
-use north_conversations::{
-    ContentRevision, ConversationId, ConversationName, ConversationOperationSource,
-    ConversationStore, ConversationWriter, CreateConversation, ItemId, MessageEvidence,
-    MessageProvenance, NewMessage, OperationId, SegmentId, TransitionConversation, Wait,
-    service::adapter::StoreAdapter,
-};
-use north_conversations_contract::{
+use north_conversations::contract::{
     CreateConversationInput, CreateConversationOutput, DeleteConversationInput,
     DeleteConversationOutput, ForkConversationInput, ForkConversationOutput, GetConversationInput,
     GetConversationOutput, ListConversationsInput, ListConversationsOutput, MessageBoundaryWire,
     ReadConversationInput, ReadConversationOutput, RenameConversationInput,
     RenameConversationOutput, ResolveConversationInput, ResolveConversationOutput,
     RevertConversationInput, RevertConversationOutput,
+};
+use north_conversations::{
+    ContentRevision, ConversationId, ConversationName, ConversationOperationSource,
+    ConversationStore, ConversationWriter, CreateConversation, ItemId, MessageEvidence,
+    MessageProvenance, NewMessage, OperationId, SegmentId, TransitionConversation, Wait,
+    service::adapter::StoreAdapter,
 };
 use north_conversations_jsonl::{StorageConfig, storage::jsonl::JsonlStore};
 use north_daemon::{RuntimeSettings, run};
@@ -313,7 +313,7 @@ async fn invoke<O: DeserializeOwned, I: Serialize>(
     Ok(serde_json::from_slice(&serde_json::to_vec(&value)?)?)
 }
 
-fn assert_rich(entry: &north_conversations_contract::EntryWire) -> Check {
+fn assert_rich(entry: &north_conversations::contract::EntryWire) -> Check {
     let expected_args: serde_json::Value = serde_json::from_str("{\"n\":2}")?;
     let expected_structured: serde_json::Value = serde_json::from_str("{\"ok\":true}")?;
     let message = &entry.message;
@@ -489,7 +489,7 @@ async fn exercise(
     let rich_entry = second_page.entries.first().ok_or("missing rich")?;
     assert_eq!(
         rich_entry.provenance,
-        north_conversations_contract::MessageProvenanceWire::Model
+        north_conversations::contract::MessageProvenanceWire::Model
     );
     assert_rich(rich_entry)?;
     assert!(matches!(

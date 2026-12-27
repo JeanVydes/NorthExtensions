@@ -338,5 +338,5 @@ Conversation identity is independent of RAEP `SessionId` and `AttachmentId`:
 any authorized session of the host owner can create, list or read the same
 persisted conversations. There is no per-conversation ACL and no new
 conversation/history system. The stable wire DTOs and exact operation names
-live in `north-conversations-contract`; the extension registers those exact
+live in `north_conversations::contract` (North core); the extension registers those exact
 types so RAEP derives the schemas from the same contractual source.

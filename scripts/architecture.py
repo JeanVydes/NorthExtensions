@@ -7,17 +7,14 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 NEUTRAL = {"norte-core", "norte-types", "norte-macros", "norte-tools"}
 NORTE_REV = "95bfe9b5372b59f4d1dd6dadec898fbe987f56bd"
-NORTH_REV = "a36b96ef1680ce4dec8019e1cf9ce24467e8562f"
+NORTH_REV = "6196749e60b986a1135af22bf4daaca56662e5eb"
 RAEP_REV = "e465f121023047a83b54970cef5dfe6a4d163579"
 LOCAL_EXTENSIONS = {
     "north-agent-loop",
-    "north-agent-loop-contract",
     "north-compaction",
-    "north-compaction-contract",
     "north-conversations-jsonl",
     "north-filesystem",
     "north-shell",
-    "north-shell-contract",
 }
 
 
@@ -67,6 +64,37 @@ def verify(info, identities):
                 raise SystemExit(f"{name}: multiple RAEP identities")
 
 
+def check_optional_deps_in_native(loop):
+    loop_features = loop.get("features", {})
+    if loop_features.get("default") != ["native"]:
+        raise SystemExit("north-agent-loop: default feature must be native")
+    activated_features = set()
+    activated_deps = set()
+    pending = ["native"]
+    while pending:
+        feat = pending.pop()
+        if feat in activated_features:
+            continue
+        activated_features.add(feat)
+        for entry in loop_features.get(feat, []):
+            if entry.startswith("dep:"):
+                activated_deps.add(entry.removeprefix("dep:"))
+            elif "/" in entry:
+                target = entry.split("/", 1)[0]
+                if not target.endswith("?"):
+                    activated_deps.add(target)
+            elif entry in loop_features:
+                pending.append(entry)
+    for edge in loop["dependencies"]:
+        if edge["kind"] is not None or not edge["optional"]:
+            continue
+        key = edge.get("rename") or edge["name"]
+        if key not in activated_deps:
+            raise SystemExit(
+                f"north-agent-loop: optional dependency outside native: {key}"
+            )
+
+
 def production(info):
     packages = {pkg["id"]: pkg for pkg in info["packages"]}
     nodes = {node["id"]: node for node in info["resolve"]["nodes"]}
@@ -105,7 +133,7 @@ def production(info):
         "north-domain", "north-runtime", "north-extension-api",
         "north-inference-api", "north-operation-api", "north-selection",
         "north-agents", "north-tools", "north-conversations",
-        "north-conversations-contract", "north-extension-host", "north-daemon",
+        "north-extension-host", "north-daemon",
         "north-store-memory", "north-store-sql",
     ):
         if name in by_name and by_name[name]["source"] is None:
@@ -113,7 +141,7 @@ def production(info):
 
     loop_packages = sorted(
         name for name in by_name
-        if name.startswith("north-agent-loop") and name != "north-agent-loop-contract"
+        if name.startswith("north-agent-loop")
     )
     if loop_packages != ["north-agent-loop"]:
         raise SystemExit(
@@ -157,25 +185,15 @@ def production(info):
         if "north-shell" in normal_edges(by_name[owner]):
             raise SystemExit(f"{owner} must discover shell through contracts")
 
-    contracts = {
-        "north-agent-loop-contract": {"allowed": {"schemars", "serde"}},
-        "north-compaction-contract": {"allowed": {"schemars", "serde"}},
-        "north-shell-contract": {
-            "allowed": {"schemars", "serde", "thiserror", "uuid"},
-        },
-    }
-    for contract_name, spec in contracts.items():
-        package = by_name[contract_name]
-        contract_direct = set(normal_edges(package))
-        if contract_direct - spec["allowed"]:
-            raise SystemExit(
-                f"{contract_name}: unexpected production dependencies: "
-                + ", ".join(sorted(contract_direct - spec["allowed"]))
-            )
+    fragmented = sorted(name for name in by_name if name.endswith("-contract"))
+    if fragmented:
+        raise SystemExit(
+            "Fragmented contract-only crates are forbidden: " + ", ".join(fragmented)
+        )
 
     compaction_packages = sorted(
         name for name in by_name
-        if name.startswith("north-compaction") and name != "north-compaction-contract"
+        if name.startswith("north-compaction")
     )
     if compaction_packages != ["north-compaction"]:
         raise SystemExit(
@@ -237,17 +255,7 @@ def production(info):
         "north-agents", "north-conversations", "north-tools", "north-domain",
     } <= set(loop_normal):
         raise SystemExit("north-agent-loop: missing public contract dependency")
-    loop_features = loop.get("features", {})
-    if loop_features.get("default") != ["native"]:
-        raise SystemExit("north-agent-loop: default feature must be native")
-    native = set(loop_features.get("native", []))
-    for edge in loop["dependencies"]:
-        if edge["kind"] is not None or not edge["optional"]:
-            continue
-        if f"dep:{edge['name']}" not in native:
-            raise SystemExit(
-                f"north-agent-loop: optional dependency outside native: {edge['name']}"
-            )
+    check_optional_deps_in_native(loop)
 
     # JSONL is only a Conversations backend implementation. It consumes North's
     # public standard contract and must not link runtime/daemon/agent code.
@@ -279,12 +287,61 @@ def production(info):
         )
 
 
+def check_wire_contract_deps(crate_names):
+    """Ensure `north-agent-loop --no-default-features --features wire-contract`
+    resolves no async runtime or North/Norte/RAEP dependencies."""
+    forbidden = sorted(
+        name
+        for name in crate_names
+        if name != "north-agent-loop"
+        and (
+            name in {"tokio", "tokio-util"}
+            or name.startswith(("north-", "norte-", "raep-"))
+        )
+    )
+    if forbidden:
+        raise SystemExit(
+            "north-agent-loop wire-contract pulls forbidden runtime/domain deps: "
+            + ", ".join(forbidden)
+        )
+
+
+def verify_wire_contract_isolated(directory):
+    output = subprocess.check_output(
+        [
+            "cargo",
+            "tree",
+            "-p",
+            "north-agent-loop",
+            "--locked",
+            "--no-default-features",
+            "--features",
+            "wire-contract",
+            "--edges",
+            "normal",
+            "--prefix",
+            "none",
+            "--format",
+            "{p}",
+        ],
+        cwd=directory,
+        text=True,
+    )
+    names = {
+        line.split()[0]
+        for line in output.splitlines()
+        if line.strip()
+    }
+    check_wire_contract_deps(names)
+
+
 if __name__ == "__main__":
     identities = {}
     for mode in ((), ("--all-features",), ("--no-default-features",)):
         workspace = metadata(ROOT, mode)
         production(workspace)
         verify(workspace, identities)
+    verify_wire_contract_isolated(ROOT)
     if "norte-core" not in identities:
         raise SystemExit("Missing Norte SDK contracts")
     for path in (ROOT / "crates").rglob("*.rs"):

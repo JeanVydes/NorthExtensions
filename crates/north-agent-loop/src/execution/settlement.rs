@@ -22,7 +22,7 @@ pub(super) const TOOL_CANCELLED: &str = "The tool execution was cancelled before
 
 /// Honest explanation committed when tool disclosure was denied by revocation.
 pub(super) const TOOL_DISCLOSURE_DENIED: &str =
-    "The tool output was not authorized for disclosure.";
+    "The tool executed, but its output was not authorized for disclosure.";
 
 /// Honest explanation committed when a committed tool call was never started.
 pub(super) const TOOL_NOT_EXECUTED_CANCELLED: &str =
@@ -73,27 +73,27 @@ pub(super) fn settle(
     clippy::too_many_arguments,
     reason = "settles a committed tool batch atomically without re-executing tools"
 )]
-pub(super) async fn settle_calls(
+async fn commit_settlement(
     service: &LoopService,
     storage: &Storage,
     state: &mut RunState,
-    calls: &[ToolCallPart],
+    call_ids: &[CallId],
     reason: &str,
     kind: ToolSettlementKind,
     context: &RunContext,
 ) -> Result<(), LoopError> {
-    if calls.is_empty() {
+    if call_ids.is_empty() {
         return Ok(());
     }
     context.record.set_phase(ExecutionPhase::Settling);
-    let results: Vec<ToolResultPart> = calls
+    let results: Vec<ToolResultPart> = call_ids
         .iter()
-        .map(|call| ToolResultPart::error(call.call_id, reason))
+        .map(|call_id| ToolResultPart::error(*call_id, reason))
         .collect();
-    let disclosures: Vec<ToolDisclosure> = calls
+    let disclosures: Vec<ToolDisclosure> = call_ids
         .iter()
-        .map(|call| ToolDisclosure {
-            call: call.call_id,
+        .map(|call_id| ToolDisclosure {
+            call: *call_id,
             tool: None,
         })
         .collect();
@@ -115,13 +115,32 @@ pub(super) async fn settle_calls(
         false,
     )
     .await?;
-    for call in calls {
+    for call_id in call_ids {
         context.record.emit(ObservationEvent::ToolSettled {
-            call_id: call.call_id,
+            call_id: *call_id,
             status: kind,
         });
     }
     Ok(())
+}
+
+/// Commits honest terminal error results for one or more committed tool calls
+/// using the bounded settlement `Wait`.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "settles a committed tool batch atomically without re-executing tools"
+)]
+pub(super) async fn settle_calls(
+    service: &LoopService,
+    storage: &Storage,
+    state: &mut RunState,
+    calls: &[ToolCallPart],
+    reason: &str,
+    kind: ToolSettlementKind,
+    context: &RunContext,
+) -> Result<(), LoopError> {
+    let ids: Vec<CallId> = calls.iter().map(|call| call.call_id).collect();
+    commit_settlement(service, storage, state, &ids, reason, kind, context).await
 }
 
 /// Commits one settled error result for a single tool call using the bounded
@@ -139,33 +158,16 @@ pub(super) async fn settle_one(
     kind: ToolSettlementKind,
     context: &RunContext,
 ) -> Result<(), LoopError> {
-    context.record.set_phase(ExecutionPhase::Settling);
-    let evidence = MessageEvidence {
-        continuity: None,
-        disclosures: ToolDisclosures::try_from(vec![ToolDisclosure {
-            call: call_id,
-            tool: None,
-        }])
-        .map_err(|_| LoopError::InvalidHistory)?,
-    };
-    let wait = settlement_wait(service, context);
-    commit_message_with(
+    commit_settlement(
         service,
         storage,
         state,
-        Message::tool(vec![ToolResultPart::error(call_id, reason)]),
-        loop_provenance()?,
-        evidence,
-        &wait,
+        std::slice::from_ref(&call_id),
+        reason,
+        kind,
         context,
-        false,
     )
-    .await?;
-    context.record.emit(ObservationEvent::ToolSettled {
-        call_id,
-        status: kind,
-    });
-    Ok(())
+    .await
 }
 
 pub(super) async fn disclosure_denied_call(

@@ -1,6 +1,6 @@
 //! Domain-to-wire projection for compaction observation events.
+use crate::wire_contract::{WireEvent, WireUsage};
 use norte_core::Usage;
-use north_agent_loop_contract::{WireEvent, WireUsage};
 use north_conversations::SegmentId;
 
 pub(super) fn project_compacted(
