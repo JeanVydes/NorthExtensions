@@ -1,5 +1,5 @@
 //! End-to-end session agent-binding checks across Client -> RAEP -> daemon ->
-//! Memory -> SessionBinding -> Agent Loop -> Inference.
+//! Memory -> `SessionBinding` -> Agent Loop -> Inference.
 use super::production::{
     Outcome, connect, connect_with_token, invoke, invoke_with, returned, returned_with,
 };
@@ -150,7 +150,7 @@ pub(super) async fn verify(address: SocketAddr, dir: &Path) -> R {
     .await?;
     assert_eq!(correct.termination, "completed");
     let after_correct = raw_requests(dir)?;
-    assert_eq!(after_correct.len(), before + 1);
+    assert_eq!(after_correct.len(), before.saturating_add(1));
     assert!(
         after_correct
             .last()
@@ -173,7 +173,7 @@ pub(super) async fn verify(address: SocketAddr, dir: &Path) -> R {
         },
     )
     .await?;
-    assert_eq!(raw_requests(dir)?.len(), before + 1);
+    assert_eq!(raw_requests(dir)?.len(), before.saturating_add(1));
     assert_eq!(replayed.execution, correct.execution);
     assert_eq!(replayed.termination, "completed");
 
@@ -197,7 +197,7 @@ pub(super) async fn verify(address: SocketAddr, dir: &Path) -> R {
         matches!(conflict, Response::Rejected(_)),
         "expected conflict rejection, got {conflict:?}"
     );
-    assert_eq!(raw_requests(dir)?.len(), before + 1);
+    assert_eq!(raw_requests(dir)?.len(), before.saturating_add(1));
 
     // 3b. Conflicting InputId with fresh InvocationId is rejected without executing.
     let input_conflict = invoke(
@@ -221,7 +221,7 @@ pub(super) async fn verify(address: SocketAddr, dir: &Path) -> R {
         ),
         "conflicting InputId must be rejected: {input_conflict:?}"
     );
-    assert_eq!(raw_requests(dir)?.len(), before + 1);
+    assert_eq!(raw_requests(dir)?.len(), before.saturating_add(1));
 
     // 4. Mismatched explicit agent rejected (fail closed).
     let mismatch = invoke(
@@ -281,7 +281,7 @@ pub(super) async fn verify(address: SocketAddr, dir: &Path) -> R {
     .await?;
     assert_eq!(omitted.termination, "completed");
     let after_omit = raw_requests(dir)?;
-    assert_eq!(after_omit.len(), before_omit + 1);
+    assert_eq!(after_omit.len(), before_omit.saturating_add(1));
     assert!(
         after_omit
             .last()
@@ -341,7 +341,7 @@ pub(super) async fn verify(address: SocketAddr, dir: &Path) -> R {
     .await?;
     assert_eq!(rev_out.termination, "completed");
     let after_rev = raw_requests(dir)?;
-    assert_eq!(after_rev.len(), before_rev + 1);
+    assert_eq!(after_rev.len(), before_rev.saturating_add(1));
     let last_rev = after_rev.last().ok_or("missing reviewer request")?;
     assert!(last_rev.contains("REVIEWER_SENTINEL"));
     assert!(!last_rev.contains("DEVELOPER_SENTINEL"));
@@ -386,7 +386,7 @@ pub(super) async fn verify(address: SocketAddr, dir: &Path) -> R {
     .await?;
     assert_eq!(recon_out.termination, "completed");
     let after_recon = raw_requests(dir)?;
-    assert_eq!(after_recon.len(), before_recon + 1);
+    assert_eq!(after_recon.len(), before_recon.saturating_add(1));
     let last_recon = after_recon.last().ok_or("missing reconnect request")?;
     assert!(last_recon.contains("REVIEWER_SENTINEL"));
     assert!(!last_recon.contains("DEVELOPER_SENTINEL"));
