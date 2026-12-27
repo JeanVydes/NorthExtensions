@@ -14,6 +14,7 @@ use raep_client::Client;
 use raep_net::{Endpoint, NetworkCarrier};
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
+use std::time::{Duration, Instant};
 
 pub(super) use super::loop_client_dto::{MediaSourceInput, PartInput};
 
@@ -102,6 +103,17 @@ pub(super) async fn reattach(
     }
 }
 
+#[derive(Deserialize)]
+struct ActionOnly<'a> {
+    action: &'a str,
+}
+
+#[derive(Deserialize)]
+struct Peek<'a> {
+    #[serde(borrow)]
+    input: ActionOnly<'a>,
+}
+
 pub(super) async fn call_raw<I: Serialize, O: for<'de> Deserialize<'de>>(
     client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>,
     binding: &Attachment,
@@ -118,10 +130,14 @@ pub(super) async fn call_raw<I: Serialize, O: for<'de> Deserialize<'de>>(
         resource: ResourceRef::Session(binding.session.clone()),
         input,
     };
-    let request: InvokeRequest = serde_json::from_slice(&serde_json::to_vec(&invocation)?)?;
+    let payload = serde_json::to_vec(&invocation)?;
+    let action = serde_json::from_slice::<Peek<'_>>(&payload)
+        .map_or("unknown", |peek| peek.input.action)
+        .to_owned();
+    let request: InvokeRequest = serde_json::from_slice(&payload)?;
     match exchange(client, Request::Invoke(request)).await? {
         Response::Invoked(InvocationOutcome::Returned(value)) => Ok(O::deserialize(value)?),
-        other => Err(format!("invocation failed: {other:?}").into()),
+        other => Err(format!("invocation failed ({action}): {other:?}").into()),
     }
 }
 
@@ -237,4 +253,28 @@ pub(super) async fn active(
         conversation,
     };
     call_raw(client, binding, InvocationId::generate(), input).await
+}
+
+pub(super) async fn wait_streaming(
+    client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>,
+    binding: &Attachment,
+    execution: &str,
+) -> R {
+    let deadline = Instant::now()
+        .checked_add(Duration::from_secs(10))
+        .ok_or("deadline")?;
+    loop {
+        let page = observe(client, binding, execution).await?;
+        if page
+            .events
+            .iter()
+            .any(|e| e.event == "provisional-text-delta")
+        {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err(format!("execution {execution} never started streaming").into());
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
 }
