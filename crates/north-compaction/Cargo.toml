@@ -28,12 +28,12 @@ toml = { workspace = true }
 [dev-dependencies]
 north-agents.workspace = true
 north-conversations-jsonl = { path = "../north-conversations-jsonl", version = "=0.1.0" }
-north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "cd5969b3a599f9a499dcdb6da9df59942a39bf35", version = "=0.1.0" }
+north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "c39476df68950a16ee305990b5710d77554c803b", version = "=0.1.0" }
 north-runtime = { workspace = true }
 north-selection = { workspace = true }
-raep-client = { git = "https://github.com/JeanVydes/RAEP", rev = "7cd44fcd61a0c5eef5947d3859ceac7e2beec274", version = "=0.2.0" }
-raep-net = { git = "https://github.com/JeanVydes/RAEP", rev = "7cd44fcd61a0c5eef5947d3859ceac7e2beec274", version = "=0.2.0" }
-raep-types = { git = "https://github.com/JeanVydes/RAEP", rev = "7cd44fcd61a0c5eef5947d3859ceac7e2beec274", version = "=0.2.0" }
+raep-client = { git = "https://github.com/JeanVydes/RAEP", rev = "eefb8b4852f9e251e3e5087d79175af035d79415", version = "=0.2.0" }
+raep-net = { git = "https://github.com/JeanVydes/RAEP", rev = "eefb8b4852f9e251e3e5087d79175af035d79415", version = "=0.2.0" }
+raep-types = { git = "https://github.com/JeanVydes/RAEP", rev = "eefb8b4852f9e251e3e5087d79175af035d79415", version = "=0.2.0" }
 semver = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
