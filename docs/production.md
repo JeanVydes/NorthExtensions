@@ -211,8 +211,8 @@ session open so a later command can reattach.
 | --- | --- |
 | Norte | `95bfe9b5372b59f4d1dd6dadec898fbe987f56bd` |
 | ICR | `76ddc5d3b00b5104485d37567eaef8adf52c8ae5` |
-| RAEP | `eefb8b4852f9e251e3e5087d79175af035d79415` |
-| North | `c39476df68950a16ee305990b5710d77554c803b` |
+| RAEP | `431789e63a08ce81c03c59f4d57a1fb0addc1c8f` |
+| North | `911938e641e843dc46281875d5d3ea136af9aaf5` |
 
 End-to-end verification in `scripts/c10_dogfood/run.py` uses a deterministic
 local provider fixture rather than a live billed upstream API.

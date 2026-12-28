@@ -26,20 +26,20 @@ uuid.workspace = true
 async-trait = { workspace = true }
 futures-util = "0.3"
 north-agents.workspace = true
-north-daemon = { git = "https://github.com/JeanVydes/North", rev = "c39476df68950a16ee305990b5710d77554c803b", version = "=0.1.0" }
-north-domain = { git = "https://github.com/JeanVydes/North", rev = "c39476df68950a16ee305990b5710d77554c803b", version = "=0.1.0" }
+north-daemon = { git = "https://github.com/JeanVydes/North", rev = "911938e641e843dc46281875d5d3ea136af9aaf5", version = "=0.1.0" }
+north-domain = { git = "https://github.com/JeanVydes/North", rev = "911938e641e843dc46281875d5d3ea136af9aaf5", version = "=0.1.0" }
 north-operation-api.workspace = true
-north-runtime = { git = "https://github.com/JeanVydes/North", rev = "c39476df68950a16ee305990b5710d77554c803b", version = "=0.1.0" }
-north-store-memory = { git = "https://github.com/JeanVydes/North", rev = "c39476df68950a16ee305990b5710d77554c803b", version = "=0.1.0" }
-raep-client = { git = "https://github.com/JeanVydes/RAEP", rev = "eefb8b4852f9e251e3e5087d79175af035d79415", version = "=0.2.0" }
-raep-net = { git = "https://github.com/JeanVydes/RAEP", rev = "eefb8b4852f9e251e3e5087d79175af035d79415", version = "=0.2.0" }
-raep-ports = { git = "https://github.com/JeanVydes/RAEP", rev = "eefb8b4852f9e251e3e5087d79175af035d79415", version = "=0.2.0" }
+north-runtime = { git = "https://github.com/JeanVydes/North", rev = "911938e641e843dc46281875d5d3ea136af9aaf5", version = "=0.1.0" }
+north-store-memory = { git = "https://github.com/JeanVydes/North", rev = "911938e641e843dc46281875d5d3ea136af9aaf5", version = "=0.1.0" }
+raep-client = { git = "https://github.com/JeanVydes/RAEP", rev = "431789e63a08ce81c03c59f4d57a1fb0addc1c8f", version = "=0.2.0" }
+raep-net = { git = "https://github.com/JeanVydes/RAEP", rev = "431789e63a08ce81c03c59f4d57a1fb0addc1c8f", version = "=0.2.0" }
+raep-ports = { git = "https://github.com/JeanVydes/RAEP", rev = "431789e63a08ce81c03c59f4d57a1fb0addc1c8f", version = "=0.2.0" }
 serde = { workspace = true, features = ["derive"] }
 tokio-util.workspace = true
 north-extension-api.workspace = true
 north-inference-api.workspace = true
 north-tools.workspace = true
-north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "c39476df68950a16ee305990b5710d77554c803b", version = "=0.1.0" }
+north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "911938e641e843dc46281875d5d3ea136af9aaf5", version = "=0.1.0" }
 norte-core.workspace = true
 semver.workspace = true
 serde_json.workspace = true
