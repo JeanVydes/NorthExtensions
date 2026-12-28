@@ -42,7 +42,7 @@ pub(super) async fn wait_for_shell_note(
     let settled_marker = consumer.join("note-settled.txt");
     let shell_ext = north_conversations::MessageProvenance::Extension {
         extension: ExtensionId::new("north.shell")?,
-        visibility: north_conversations::ExtensionVisibility::Internal,
+        visibility: north_conversations::ExtensionVisibility::UserVisible,
     };
     for _ in 0..200 {
         let entries = read_entries(&conv_dir, conversation)?;
