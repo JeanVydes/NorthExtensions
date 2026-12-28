@@ -89,7 +89,10 @@ async fn a_tool_batch_executes_and_feeds_the_next_inference() -> R {
         vec![
             &north_conversations::MessageProvenance::User,
             &north_conversations::MessageProvenance::Model,
-            &north_conversations::MessageProvenance::Extension(provider),
+            &north_conversations::MessageProvenance::Extension {
+                extension: provider,
+                visibility: north_conversations::ExtensionVisibility::Internal
+            },
             &north_conversations::MessageProvenance::Model,
         ]
     );
@@ -136,7 +139,10 @@ async fn an_unavailable_tool_is_closed_with_a_safe_result() -> R {
         vec![
             &north_conversations::MessageProvenance::User,
             &north_conversations::MessageProvenance::Model,
-            &north_conversations::MessageProvenance::Extension(loop_ext),
+            &north_conversations::MessageProvenance::Extension {
+                extension: loop_ext,
+                visibility: north_conversations::ExtensionVisibility::Internal
+            },
             &north_conversations::MessageProvenance::Model,
         ]
     );

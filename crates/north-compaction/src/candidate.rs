@@ -168,9 +168,17 @@ pub fn compute_prefix_digest(
         match prov {
             MessageProvenance::User => h.update([0_u8]),
             MessageProvenance::Model => h.update([1_u8]),
-            MessageProvenance::Extension(id) => {
+            MessageProvenance::Extension {
+                extension,
+                visibility,
+            } => {
                 h.update([2_u8]);
-                hash_bytes(&mut h, id.as_str().as_bytes());
+                hash_bytes(&mut h, extension.as_str().as_bytes());
+                h.update([match visibility {
+                    north_conversations::ExtensionVisibility::UserVisible => 1_u8,
+                    north_conversations::ExtensionVisibility::ActivityOnly => 2_u8,
+                    north_conversations::ExtensionVisibility::Internal => 0_u8,
+                }]);
             }
         }
         match &ev.continuity {

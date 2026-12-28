@@ -11,12 +11,12 @@ mod view;
 
 use crate::config::ShellConfig;
 use crate::contract::{DetachOutcome, JobId, JobView, ShellError};
-use norte_core::{Cancellation, CorrelationId, ToolContext, ToolOutput};
+use norte_core::{Cancellation, ToolContext, ToolOutput};
 use norte_tools::{ShellHandle, ShellMode, ShellRequest, ShellStart, ShellTool};
 pub(crate) use notify::NotificationHandle;
 use notify::Subscriber;
-use render::{render_detached_view, render_with_job};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use render::{bound_command, render_detached_view, render_with_job};
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex};
 use table::{JobEntry, JobState, JobTable, TerminalSnapshot};
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, watch};
@@ -62,6 +62,10 @@ impl JobRegistry {
     }
 
     /// Starts a shell job (foreground or background) under explicit ownership.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "keeps admission, handle start, registration, and detach handoff in one linear flow"
+    )]
     pub(crate) async fn execute_shell(
         self: &Arc<Self>,
         context: &ToolContext,
@@ -87,6 +91,8 @@ impl JobRegistry {
             }
             self.tasks.token()
         };
+        let call_id = context.call_id.map(|cid| cid.to_string());
+        let command = bound_command(&request.script);
         let handle = match self
             .tool
             .start(request, context, process_cancel.clone())
@@ -100,6 +106,8 @@ impl JobRegistry {
                     table.insert_failed(
                         job_id,
                         context.correlation,
+                        call_id,
+                        command,
                         request.mode,
                         Arc::clone(&shared),
                         &self.config,
@@ -130,6 +138,8 @@ impl JobRegistry {
                 let entry = JobEntry {
                     id,
                     correlation: context.correlation,
+                    call_id,
+                    command,
                     done_tx,
                     state: JobState::Running {
                         attached,
@@ -265,27 +275,5 @@ impl JobRegistry {
 
     fn lock_table(&self) -> Result<std::sync::MutexGuard<'_, JobTable>, ShellError> {
         self.table.lock().map_err(|_| ShellError::Internal)
-    }
-
-    pub(crate) fn is_correlation_active(&self, correlation: CorrelationId) -> bool {
-        // Hold `subscribers` across the `table` check (matching
-        // `finish_and_notify` and `flush_pending_notifications`) so eviction
-        // cannot open a false-negative window while a notification transitions
-        // from table retention into `pending` or `in_transit`.
-        let Ok(subs) = self.subscribers.lock() else {
-            return false;
-        };
-        if subs.iter().any(|s| s.pins_correlation(correlation)) {
-            return true;
-        }
-        let Ok(mut table) = self.lock_table() else {
-            return false;
-        };
-        table.evict(&self.config);
-        table.is_correlation_active(correlation)
-    }
-
-    pub(crate) fn dropped_count(&self) -> u64 {
-        self.dropped_notifications.load(Ordering::Relaxed)
     }
 }

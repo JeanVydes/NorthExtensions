@@ -30,7 +30,10 @@ fn role_independence_reopen_pagination_fork_revert_and_transition() -> Check {
     let first = item(Message::user("human"), MessageProvenance::User);
     let second = item(
         Message::user("external input"),
-        MessageProvenance::Extension(ext.clone()),
+        MessageProvenance::Extension {
+            extension: ext.clone(),
+            visibility: north_conversations::ExtensionVisibility::Internal,
+        },
     );
     let third = item(Message::assistant("reply"), MessageProvenance::Model);
     let (first_id, second_id, third_id) = (first.id, second.id, third.id);
@@ -87,7 +90,13 @@ fn role_independence_reopen_pagination_fork_revert_and_transition() -> Check {
     assert_eq!(e0.provenance, MessageProvenance::User);
     assert_eq!(e1.reference.item_id, second_id);
     assert_eq!(e1.message.role, Role::User);
-    assert_eq!(e1.provenance, MessageProvenance::Extension(ext.clone()));
+    assert_eq!(
+        e1.provenance,
+        MessageProvenance::Extension {
+            extension: ext.clone(),
+            visibility: north_conversations::ExtensionVisibility::Internal
+        }
+    );
     assert_eq!(e2.reference.item_id, third_id);
     assert_eq!(e2.provenance, MessageProvenance::Model);
     verify_fork_transition_revert(&reopened, conv, root, second_id, ext)
@@ -127,7 +136,10 @@ fn verify_fork_transition_revert(
     );
     assert_eq!(
         forked.get(1).ok_or("fork 1")?.provenance,
-        MessageProvenance::Extension(ext.clone())
+        MessageProvenance::Extension {
+            extension: ext.clone(),
+            visibility: north_conversations::ExtensionVisibility::Internal
+        }
     );
 
     // Transition keeps explicit provenance on new successor messages.
@@ -141,7 +153,10 @@ fn verify_fork_transition_revert(
             successor: transitioned,
             messages: vec![item(
                 Message::user("seeded"),
-                MessageProvenance::Extension(ext.clone()),
+                MessageProvenance::Extension {
+                    extension: ext.clone(),
+                    visibility: north_conversations::ExtensionVisibility::Internal,
+                },
             )],
         },
         &wait(),
@@ -149,7 +164,10 @@ fn verify_fork_transition_revert(
     let seeded = read_all(reopened, conv, transitioned)?;
     assert_eq!(
         seeded.first().ok_or("seed 0")?.provenance,
-        MessageProvenance::Extension(ext.clone())
+        MessageProvenance::Extension {
+            extension: ext.clone(),
+            visibility: north_conversations::ExtensionVisibility::Internal
+        }
     );
 
     // Revert preserves provenance of retained historical messages.
@@ -180,7 +198,10 @@ fn verify_fork_transition_revert(
     );
     assert_eq!(
         rev.get(1).ok_or("rev 1")?.provenance,
-        MessageProvenance::Extension(ext)
+        MessageProvenance::Extension {
+            extension: ext,
+            visibility: north_conversations::ExtensionVisibility::Internal
+        }
     );
     Ok(())
 }
@@ -225,7 +246,10 @@ fn idempotent_and_conflicting_retries_cover_provenance() -> Check {
             messages: vec![NewMessage {
                 id,
                 message: msg,
-                provenance: MessageProvenance::Extension(ExtensionId::new("example.other")?),
+                provenance: MessageProvenance::Extension {
+                    extension: ExtensionId::new("example.other")?,
+                    visibility: north_conversations::ExtensionVisibility::Internal,
+                },
                 evidence: MessageEvidence::default(),
             }],
         },

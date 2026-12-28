@@ -78,7 +78,10 @@ async fn an_interrupted_call_is_closed_without_invoking_the_executor() -> R {
     let loop_ext = north_extension_api::ExtensionId::new("north.agent-loop")?;
     assert_eq!(
         entries.get(2).ok_or("repaired entry")?.provenance,
-        north_conversations::MessageProvenance::Extension(loop_ext)
+        north_conversations::MessageProvenance::Extension {
+            extension: loop_ext,
+            visibility: north_conversations::ExtensionVisibility::Internal
+        }
     );
     let calls = support::tools::calls(&fixture.root, "example.tool-provider-a")?;
     assert_eq!(calls, Vec::<String>::new());
@@ -105,15 +108,17 @@ async fn a_committed_result_is_preserved_and_only_the_rest_is_repaired() -> R {
     let entries = fixture.entries()?;
     assert_eq!(
         entries.get(2).ok_or("committed entry")?.provenance,
-        north_conversations::MessageProvenance::Extension(north_extension_api::ExtensionId::new(
-            "example.tool-provider-a"
-        )?)
+        north_conversations::MessageProvenance::Extension {
+            extension: north_extension_api::ExtensionId::new("example.tool-provider-a")?,
+            visibility: north_conversations::ExtensionVisibility::Internal
+        }
     );
     assert_eq!(
         entries.get(3).ok_or("repaired entry")?.provenance,
-        north_conversations::MessageProvenance::Extension(north_extension_api::ExtensionId::new(
-            "north.agent-loop"
-        )?)
+        north_conversations::MessageProvenance::Extension {
+            extension: north_extension_api::ExtensionId::new("north.agent-loop")?,
+            visibility: north_conversations::ExtensionVisibility::Internal
+        }
     );
     let calls = support::tools::calls(&fixture.root, "example.tool-provider-a")?;
     assert_eq!(calls, Vec::<String>::new());

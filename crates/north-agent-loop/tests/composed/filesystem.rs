@@ -66,7 +66,10 @@ fn history(instance: &InstanceRoot, conversation: &str) -> R {
     for index in [2, 4, 6, 8] {
         assert_eq!(
             entries.get(index).ok_or("tool entry")?.provenance,
-            north_conversations::MessageProvenance::Extension(fs_ext.clone())
+            north_conversations::MessageProvenance::Extension {
+                extension: fs_ext.clone(),
+                visibility: north_conversations::ExtensionVisibility::Internal
+            }
         );
     }
     let calls = entries

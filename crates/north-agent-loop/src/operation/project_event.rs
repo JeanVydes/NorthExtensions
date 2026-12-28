@@ -2,15 +2,16 @@
 
 use super::names::{phase_name, retry_name, settlement_name};
 use super::project::{project_outcome, reference, usage};
-use crate::wire_contract::{WireEvent, WireObservation};
+use crate::observe::{BudgetConfidence, ToolStreamKind};
+use crate::wire_contract::{WireBudgetConfidence, WireEvent, WireObservation, WireToolStream};
 use crate::{ObservationEvent, ObservationRecord};
+use north_conversations::{ExtensionVisibility, MessageProvenance};
 
 #[allow(
     clippy::too_many_lines,
     reason = "exhaustive projection of ObservationEvent variants"
 )]
 pub(super) fn project_event(record: &ObservationRecord) -> WireObservation {
-    use north_conversations::MessageProvenance;
     let event = match &record.event {
         ObservationEvent::PhaseChanged { phase } => WireEvent::PhaseChanged {
             phase: phase_name(*phase).to_owned(),
@@ -63,11 +64,22 @@ pub(super) fn project_event(record: &ObservationRecord) -> WireObservation {
             provenance: match provenance {
                 MessageProvenance::User => "user",
                 MessageProvenance::Model => "model",
-                MessageProvenance::Extension(_) => "extension",
+                MessageProvenance::Extension { .. } => "extension",
             }
             .to_owned(),
             extension: match provenance {
-                MessageProvenance::Extension(id) => Some(id.to_string()),
+                MessageProvenance::Extension { extension, .. } => Some(extension.to_string()),
+                _ => None,
+            },
+            visibility: match provenance {
+                MessageProvenance::Extension { visibility, .. } => Some(
+                    match visibility {
+                        ExtensionVisibility::UserVisible => "user_visible",
+                        ExtensionVisibility::ActivityOnly => "activity_only",
+                        ExtensionVisibility::Internal => "internal",
+                    }
+                    .to_owned(),
+                ),
                 _ => None,
             },
         },
@@ -75,13 +87,26 @@ pub(super) fn project_event(record: &ObservationRecord) -> WireObservation {
             call_id: call_id.to_string(),
             name: name.as_str().to_owned(),
         },
-        ObservationEvent::ToolProgress { call_id, message } => WireEvent::ToolProgress {
+        ObservationEvent::ToolProgress {
+            call_id,
+            stream,
+            message,
+        } => WireEvent::ToolProgress {
             call_id: call_id.to_string(),
+            stream: match stream {
+                ToolStreamKind::Stdout => WireToolStream::Stdout,
+                ToolStreamKind::Stderr => WireToolStream::Stderr,
+            },
             message: message.clone(),
         },
-        ObservationEvent::ToolSettled { call_id, status } => WireEvent::ToolSettled {
+        ObservationEvent::ToolSettled {
+            call_id,
+            status,
+            duration_ms,
+        } => WireEvent::ToolSettled {
             call_id: call_id.to_string(),
             status: settlement_name(*status).to_owned(),
+            duration_ms: *duration_ms,
         },
         ObservationEvent::PendingInputConsumed { input, reference } => {
             WireEvent::PendingInputConsumed {
@@ -102,6 +127,25 @@ pub(super) fn project_event(record: &ObservationRecord) -> WireObservation {
             *strategy,
             compaction_usage.as_ref(),
         ),
+        ObservationEvent::ContextBudgetUpdated {
+            used_tokens,
+            limit_tokens,
+            remaining_tokens,
+            percent_used,
+            confidence,
+            source,
+        } => WireEvent::ContextBudgetUpdated {
+            used_tokens: *used_tokens,
+            limit_tokens: *limit_tokens,
+            remaining_tokens: *remaining_tokens,
+            percent_used: *percent_used,
+            confidence: match confidence {
+                BudgetConfidence::Exact => WireBudgetConfidence::Exact,
+                BudgetConfidence::Estimated => WireBudgetConfidence::Estimated,
+                BudgetConfidence::Unavailable => WireBudgetConfidence::Unavailable,
+            },
+            source: (*source).to_owned(),
+        },
         ObservationEvent::UsageUpdated { total } => WireEvent::UsageUpdated {
             total: usage(total),
         },

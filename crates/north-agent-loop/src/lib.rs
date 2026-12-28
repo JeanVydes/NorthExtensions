@@ -85,8 +85,8 @@ pub use error::LoopError;
 pub use identity::{InputId, LoopExecutionId, ObservationCursor};
 #[cfg(feature = "contract")]
 pub use observe::{
-    ObservationEvent, ObservationPage, ObservationRecord, ObserveRequest, RetryReason,
-    ToolSettlementKind,
+    BudgetConfidence, ObservationEvent, ObservationPage, ObservationRecord, ObserveRequest,
+    RetryReason, ToolSettlementKind, ToolStreamKind,
 };
 #[cfg(feature = "contract")]
 pub use outcome::{

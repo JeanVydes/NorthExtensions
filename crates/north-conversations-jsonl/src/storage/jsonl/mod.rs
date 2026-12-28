@@ -15,6 +15,7 @@ mod history;
 mod layout;
 mod listing;
 mod locking;
+mod migrate;
 mod navigation;
 mod prefix;
 mod recovery;

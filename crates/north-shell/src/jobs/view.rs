@@ -6,7 +6,7 @@ use crate::contract::{JobId, JobPhase, JobSummary, JobView};
 use norte_tools::{ShellCode, ShellMode, ShellOutput, ShellSnapshot};
 
 pub(super) fn running(
-    id: JobId,
+    entry: &JobEntry,
     attached: bool,
     detached: bool,
     mode: ShellMode,
@@ -14,7 +14,9 @@ pub(super) fn running(
     snap: ShellSnapshot,
 ) -> JobView {
     JobView {
-        job_id: id,
+        job_id: entry.id,
+        call_id: entry.call_id.clone(),
+        command: entry.command.clone(),
         phase: if attached {
             JobPhase::RunningAttached
         } else {
@@ -35,8 +37,14 @@ pub(super) fn running(
     }
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "projects every retained terminal job field and origin metadata into JobView"
+)]
 pub(super) fn finished(
     id: JobId,
+    call_id: Option<String>,
+    command: String,
     detached: bool,
     mode: ShellMode,
     pid: Option<u32>,
@@ -44,6 +52,8 @@ pub(super) fn finished(
 ) -> JobView {
     JobView {
         job_id: id,
+        call_id,
+        command,
         phase: JobPhase::Finished,
         mode: mode_to_wire(mode),
         pid,
@@ -61,7 +71,15 @@ pub(super) fn finished(
 }
 
 pub(super) fn from_terminal(id: JobId, snap: &TerminalSnapshot) -> JobView {
-    finished(id, snap.detached, snap.mode, snap.pid, &snap.output)
+    finished(
+        id,
+        snap.call_id.clone(),
+        snap.command.clone(),
+        snap.detached,
+        snap.mode,
+        snap.pid,
+        &snap.output,
+    )
 }
 
 impl JobEntry {
@@ -75,7 +93,7 @@ impl JobEntry {
                 reader,
                 ..
             } => running(
-                self.id,
+                self,
                 *attached,
                 *detached_ever,
                 *mode,
@@ -88,7 +106,15 @@ impl JobEntry {
                 mode,
                 pid,
                 ..
-            } => finished(self.id, *detached_ever, *mode, *pid, output),
+            } => finished(
+                self.id,
+                self.call_id.clone(),
+                self.command.clone(),
+                *detached_ever,
+                *mode,
+                *pid,
+                output,
+            ),
         }
     }
 
@@ -105,6 +131,8 @@ impl JobEntry {
                 let snap = reader.snapshot();
                 JobSummary {
                     job_id: self.id,
+                    call_id: self.call_id.clone(),
+                    command: self.command.clone(),
                     phase: if *attached {
                         JobPhase::RunningAttached
                     } else {
@@ -128,6 +156,8 @@ impl JobEntry {
                 ..
             } => JobSummary {
                 job_id: self.id,
+                call_id: self.call_id.clone(),
+                command: self.command.clone(),
                 phase: JobPhase::Finished,
                 mode: mode_to_wire(*mode),
                 pid: *pid,

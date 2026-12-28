@@ -111,6 +111,8 @@ impl Extension for LoopConsumer {
         let request = SubmitRequest {
             conversation,
             agent: None,
+            model_override: None,
+            reasoning_override: None,
             input: InputId::generate(),
             operation: OperationId::generate(),
             item: ItemId::generate(),
@@ -257,7 +259,7 @@ fn shell_note_count(
     };
     page.entries
         .iter()
-        .filter(|entry| entry.provenance == MessageProvenance::Extension(shell.clone()))
+        .filter(|entry| matches!(&entry.provenance, MessageProvenance::Extension { extension, .. } if extension == &shell))
         .count()
 }
 

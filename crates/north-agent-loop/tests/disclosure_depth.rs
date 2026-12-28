@@ -58,9 +58,9 @@ fn build_registrations() -> R<Vec<Registration>> {
                 "example.loop-consumer",
                 &[],
                 &[
-                    ("north.agent-loop.execute", "=0.2.0"),
+                    ("north.agent-loop.execute", "=0.3.0"),
                     ("north.agent-loop.external-input", "=0.1.0"),
-                    ("north.conversations.store", "=0.2.0"),
+                    ("north.conversations.store", "=0.3.0"),
                 ],
             )?,
             None,
@@ -178,6 +178,8 @@ async fn run_case(
             SubmitRequest {
                 conversation: conv_id,
                 agent: None,
+                model_override: None,
+                reasoning_override: None,
                 input: InputId::generate(),
                 operation: OperationId::generate(),
                 item: ItemId::generate(),

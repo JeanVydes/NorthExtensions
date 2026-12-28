@@ -121,7 +121,7 @@ pub(super) async fn verify(address: SocketAddr, dir: &Path) -> R {
         &mut dev_client,
         &dev_binding,
         "north.conversations.create",
-        "0.1.0",
+        "0.2.0",
         CreateConv {
             name: "agent-binding",
         },
@@ -137,7 +137,7 @@ pub(super) async fn verify(address: SocketAddr, dir: &Path) -> R {
         &mut dev_client,
         &dev_binding,
         "north.agent-loop.execute",
-        "0.2.0",
+        "0.3.0",
         replay_inv.clone(),
         AgentRunInput {
             action: "run",
@@ -162,7 +162,7 @@ pub(super) async fn verify(address: SocketAddr, dir: &Path) -> R {
         &mut dev_client,
         &dev_binding,
         "north.agent-loop.execute",
-        "0.2.0",
+        "0.3.0",
         replay_inv.clone(),
         AgentRunInput {
             action: "run",
@@ -182,7 +182,7 @@ pub(super) async fn verify(address: SocketAddr, dir: &Path) -> R {
         &mut dev_client,
         &dev_binding,
         "north.agent-loop.execute",
-        "0.2.0",
+        "0.3.0",
         replay_inv,
         AgentRunInput {
             action: "run",
@@ -204,7 +204,7 @@ pub(super) async fn verify(address: SocketAddr, dir: &Path) -> R {
         &mut dev_client,
         &dev_binding,
         "north.agent-loop.execute",
-        "0.2.0",
+        "0.3.0",
         AgentRunInput {
             action: "run",
             conversation: &conv_id,
@@ -228,7 +228,7 @@ pub(super) async fn verify(address: SocketAddr, dir: &Path) -> R {
         &mut dev_client,
         &dev_binding,
         "north.agent-loop.execute",
-        "0.2.0",
+        "0.3.0",
         AgentRunInput {
             action: "run",
             conversation: &conv_id,
@@ -248,7 +248,7 @@ pub(super) async fn verify(address: SocketAddr, dir: &Path) -> R {
         &mut dev_client,
         &dev_binding,
         "north.agent-loop.execute",
-        "0.2.0",
+        "0.3.0",
         AgentRunInput {
             action: "run",
             conversation: &conv_id,
@@ -269,7 +269,7 @@ pub(super) async fn verify(address: SocketAddr, dir: &Path) -> R {
         &mut dev_client,
         &dev_binding,
         "north.agent-loop.execute",
-        "0.2.0",
+        "0.3.0",
         AgentRunInput {
             action: "run",
             conversation: &conv_id,
@@ -300,7 +300,7 @@ pub(super) async fn verify(address: SocketAddr, dir: &Path) -> R {
         &mut svc_client,
         &svc_binding,
         "north.agent-loop.execute",
-        "0.2.0",
+        "0.3.0",
         AgentRunInput {
             action: "run",
             conversation: &conv_id,
@@ -329,7 +329,7 @@ pub(super) async fn verify(address: SocketAddr, dir: &Path) -> R {
         &mut rev_client,
         &rev_binding,
         "north.agent-loop.execute",
-        "0.2.0",
+        "0.3.0",
         AgentRunInput {
             action: "run",
             conversation: &conv_id,
@@ -355,7 +355,7 @@ pub(super) async fn verify(address: SocketAddr, dir: &Path) -> R {
         &mut recon_client,
         &recon_binding,
         "north.agent-loop.execute",
-        "0.2.0",
+        "0.3.0",
         AgentRunInput {
             action: "run",
             conversation: &conv_id,
@@ -374,7 +374,7 @@ pub(super) async fn verify(address: SocketAddr, dir: &Path) -> R {
         &mut recon_client,
         &recon_binding,
         "north.agent-loop.execute",
-        "0.2.0",
+        "0.3.0",
         AgentRunInput {
             action: "run",
             conversation: &conv_id,

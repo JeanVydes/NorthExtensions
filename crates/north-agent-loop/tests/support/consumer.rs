@@ -176,6 +176,8 @@ impl Extension for Consumer {
             let request = SubmitRequest {
                 conversation,
                 agent,
+                model_override: None,
+                reasoning_override: None,
                 input: InputId::generate(),
                 operation,
                 item,

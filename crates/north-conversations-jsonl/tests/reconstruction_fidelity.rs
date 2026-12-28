@@ -189,7 +189,10 @@ fn complex_messages() -> R<(Vec<NewMessage>, ItemId)> {
         second,
         new_msg(
             tool_msg,
-            MessageProvenance::Extension(ExtensionId::new("north.agent-loop")?),
+            MessageProvenance::Extension {
+                extension: ExtensionId::new("north.agent-loop")?,
+                visibility: north_conversations::ExtensionVisibility::Internal,
+            },
         ),
         new_msg(interrupted, MessageProvenance::Model),
         new_msg(ephemeral, MessageProvenance::User),
@@ -249,7 +252,10 @@ fn h01_h02_h03_h04_h05_exact_native_roundtrip_and_closed_cache_reopen() -> R {
             successor: SegmentId::generate(),
             messages: vec![new_msg(
                 Message::user("compacted summary"),
-                MessageProvenance::Extension(comp_ext),
+                MessageProvenance::Extension {
+                    extension: comp_ext,
+                    visibility: north_conversations::ExtensionVisibility::Internal,
+                },
             )],
         },
         &wait,

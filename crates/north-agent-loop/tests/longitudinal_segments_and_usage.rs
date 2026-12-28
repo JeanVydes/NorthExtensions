@@ -51,7 +51,10 @@ async fn h25_over_64_consecutive_segments_admits_and_reconciles_segment_0_item()
                 messages: vec![NewMessage {
                     id: ItemId::generate(),
                     message: Message::user(format!("summary-{seg_num}")),
-                    provenance: MessageProvenance::Extension(comp_ext.clone()),
+                    provenance: MessageProvenance::Extension {
+                        extension: comp_ext.clone(),
+                        visibility: north_conversations::ExtensionVisibility::Internal,
+                    },
                     evidence: MessageEvidence::default(),
                 }],
             },

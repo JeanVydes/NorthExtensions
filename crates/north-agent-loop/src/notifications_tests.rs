@@ -27,6 +27,8 @@ fn admitted(
     let (fingerprint, bytes) = InputFingerprint::compute(
         conv,
         Some(&agent),
+        None,
+        None,
         operation,
         item,
         &message,
@@ -40,6 +42,8 @@ fn admitted(
         bytes,
         conversation: conv,
         agent: Some(agent),
+        model_override: None,
+        reasoning_override: None,
         input,
         operation,
         item,
@@ -111,9 +115,10 @@ async fn c8_r17_steer_for_agent_a_does_not_enter_agent_b_active_turn() {
         .expect("admit b");
     let dispatch_b = dispatch_b.expect("dispatch b");
 
-    let ext = MessageProvenance::Extension(
-        north_extension_api::ExtensionId::new("north.shell").expect("ext id"),
-    );
+    let ext = MessageProvenance::Extension {
+        extension: north_extension_api::ExtensionId::new("north.shell").expect("ext id"),
+        visibility: north_conversations::ExtensionVisibility::Internal,
+    };
     let _ = coord
         .admit(
             admitted(

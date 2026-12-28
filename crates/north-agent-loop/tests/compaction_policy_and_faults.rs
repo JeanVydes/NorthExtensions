@@ -43,7 +43,10 @@ async fn c9_w12_preserves_developer_policy_messages_in_order_with_clean_evidence
                 NewMessage {
                     id: ItemId::generate(),
                     message: Message::user("[summary of non-policy turns]"),
-                    provenance: MessageProvenance::Extension(ext_id.clone()),
+                    provenance: MessageProvenance::Extension {
+                        extension: ext_id.clone(),
+                        visibility: north_conversations::ExtensionVisibility::Internal,
+                    },
                     evidence: MessageEvidence::default(),
                 },
             ],
@@ -102,7 +105,10 @@ async fn c9_w12_preserves_developer_policy_messages_in_order_with_clean_evidence
     assert!(page.entries[0].evidence.disclosures.iter().next().is_none());
     assert_eq!(
         page.entries[1].provenance,
-        MessageProvenance::Extension(ExtensionId::new("example.compaction")?)
+        MessageProvenance::Extension {
+            extension: ExtensionId::new("example.compaction")?,
+            visibility: north_conversations::ExtensionVisibility::Internal
+        }
     );
     h.stop().await
 }
@@ -121,7 +127,10 @@ async fn c9_w20_storage_transition_failure_leaves_prior_segment_intact() -> R {
             replacement: vec![NewMessage {
                 id: ItemId::generate(),
                 message: Message::user("[should fail commit]"),
-                provenance: MessageProvenance::Extension(ext_id.clone()),
+                provenance: MessageProvenance::Extension {
+                    extension: ext_id.clone(),
+                    visibility: north_conversations::ExtensionVisibility::Internal,
+                },
                 evidence: MessageEvidence::default(),
             }],
             compaction_usage: None,

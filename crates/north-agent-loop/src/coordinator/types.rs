@@ -44,6 +44,8 @@ impl InputFingerprint {
     pub(crate) fn compute(
         conversation: ConversationId,
         agent: Option<&AgentId>,
+        model_override: Option<&north_inference_api::ModelSelection>,
+        reasoning_override: Option<norte_core::ReasoningRequest>,
         operation: OperationId,
         item: ItemId,
         message: &Message,
@@ -52,7 +54,7 @@ impl InputFingerprint {
         wake: WakePolicy,
     ) -> Result<(Self, usize), LoopError> {
         let mut hasher = Sha256::new();
-        hasher.update(b"north.agent-loop.input-fingerprint/v1\0");
+        hasher.update(b"north.agent-loop.input-fingerprint/v2\0");
         feed(&mut hasher, conversation.to_string().as_bytes());
         match agent {
             Some(id) => {
@@ -61,14 +63,24 @@ impl InputFingerprint {
             }
             None => hasher.update([0_u8]),
         }
+        hash_model_override(&mut hasher, model_override);
+        hash_reasoning_override(&mut hasher, reasoning_override);
         feed(&mut hasher, operation.to_string().as_bytes());
         feed(&mut hasher, item.to_string().as_bytes());
         match provenance {
             MessageProvenance::User => hasher.update([1_u8]),
             MessageProvenance::Model => hasher.update([2_u8]),
-            MessageProvenance::Extension(id) => {
+            MessageProvenance::Extension {
+                extension,
+                visibility,
+            } => {
                 hasher.update([3_u8]);
-                feed(&mut hasher, id.as_str().as_bytes());
+                feed(&mut hasher, extension.as_str().as_bytes());
+                hasher.update([match visibility {
+                    north_conversations::ExtensionVisibility::Internal => 0_u8,
+                    north_conversations::ExtensionVisibility::UserVisible => 1_u8,
+                    north_conversations::ExtensionVisibility::ActivityOnly => 2_u8,
+                }]);
             }
         }
         hasher.update([match delivery {
@@ -95,6 +107,47 @@ fn feed(hasher: &mut Sha256, bytes: &[u8]) {
     hasher.update(bytes);
 }
 
+fn hash_model_override(hasher: &mut Sha256, value: Option<&north_inference_api::ModelSelection>) {
+    match value {
+        None => hasher.update([0_u8]),
+        Some(north_inference_api::ModelSelection::Binding(alias)) => {
+            hasher.update([1_u8]);
+            feed(hasher, alias.as_str().as_bytes());
+        }
+        Some(north_inference_api::ModelSelection::Model { provider, model }) => {
+            hasher.update([2_u8]);
+            feed(hasher, provider.as_str().as_bytes());
+            feed(hasher, model.as_str().as_bytes());
+        }
+    }
+}
+
+fn hash_reasoning_override(hasher: &mut Sha256, value: Option<norte_core::ReasoningRequest>) {
+    use norte_core::ReasoningRequest as R;
+    match value {
+        None => hasher.update([0_u8]),
+        Some(R::Automatic) => hasher.update([1_u8]),
+        Some(R::Disabled) => hasher.update([2_u8]),
+        Some(R::Effort(effort)) => {
+            hasher.update([3_u8]);
+            hasher.update([match effort {
+                norte_core::ReasoningEffort::Minimal => 1_u8,
+                norte_core::ReasoningEffort::Low => 2_u8,
+                norte_core::ReasoningEffort::Medium => 3_u8,
+                norte_core::ReasoningEffort::High => 4_u8,
+                norte_core::ReasoningEffort::XHigh => 5_u8,
+                norte_core::ReasoningEffort::Max => 6_u8,
+                _ => 255_u8,
+            }]);
+        }
+        Some(R::Budget(tokens)) => {
+            hasher.update([4_u8]);
+            hasher.update(tokens.to_le_bytes());
+        }
+        Some(_) => hasher.update([255_u8]),
+    }
+}
+
 /// One validated input carried through admission, queuing, and commit.
 #[derive(Clone)]
 pub(crate) struct AdmittedInput {
@@ -102,6 +155,8 @@ pub(crate) struct AdmittedInput {
     pub(crate) bytes: usize,
     pub(crate) conversation: ConversationId,
     pub(crate) agent: Option<AgentId>,
+    pub(crate) model_override: Option<north_inference_api::ModelSelection>,
+    pub(crate) reasoning_override: Option<norte_core::ReasoningRequest>,
     pub(crate) input: InputId,
     pub(crate) operation: OperationId,
     pub(crate) item: ItemId,

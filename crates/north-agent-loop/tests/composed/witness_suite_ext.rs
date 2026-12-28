@@ -44,7 +44,10 @@ pub(super) async fn run_retries_and_recovery(
     let w09 = invoke(client, binding, conv_rec, "w09-after-crash").await?;
     assert_eq!(w09.termination, "completed");
     assert!(!tool_dir.join("w04_never_run.txt").exists());
-    let loop_ext = MessageProvenance::Extension(ExtensionId::new("north.agent-loop")?);
+    let loop_ext = MessageProvenance::Extension {
+        extension: ExtensionId::new("north.agent-loop")?,
+        visibility: north_conversations::ExtensionVisibility::Internal,
+    };
     let rec_entries = entries(conversations, conv_rec)?;
     assert!(rec_entries.iter().any(|e| {
         e.provenance == loop_ext
@@ -122,7 +125,10 @@ pub(super) async fn run_secondary_witnesses(
     );
     let mut client = connect(address).await?;
     let binding = attach(&mut client).await?;
-    let consumer_prov = MessageProvenance::Extension(ExtensionId::new("example.loop-consumer")?);
+    let consumer_prov = MessageProvenance::Extension {
+        extension: ExtensionId::new("example.loop-consumer")?,
+        visibility: north_conversations::ExtensionVisibility::Internal,
+    };
     let ext_deadline = Instant::now()
         .checked_add(Duration::from_secs(10))
         .ok_or("deadline")?;

@@ -196,7 +196,10 @@ fn store_append_tool_results(
     writer: &mut north_conversations_jsonl::storage::jsonl::JsonlWriter,
     message: Message,
 ) -> Check {
-    let provenance = MessageProvenance::Extension("north.agent-loop".parse()?);
+    let provenance = MessageProvenance::Extension {
+        extension: "north.agent-loop".parse()?,
+        visibility: north_conversations::ExtensionVisibility::Internal,
+    };
     let (id, operation_id) = (ItemId::generate(), OperationId::generate());
     let messages = vec![NewMessage {
         evidence: MessageEvidence::default(),

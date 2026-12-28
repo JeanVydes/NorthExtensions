@@ -58,7 +58,10 @@ fn h42_same_length_same_mtime_corruption_invalidates_closed_cache() -> R {
             messages: vec![NewMessage {
                 id: ItemId::generate(),
                 message: Message::user("summary"),
-                provenance: MessageProvenance::Extension(ExtensionId::new("north.compaction")?),
+                provenance: MessageProvenance::Extension {
+                    extension: ExtensionId::new("north.compaction")?,
+                    visibility: north_conversations::ExtensionVisibility::Internal,
+                },
                 evidence: MessageEvidence::default(),
             }],
         },

@@ -79,6 +79,8 @@ impl Setup {
         SubmitRequest {
             conversation: self.conversation,
             agent: None,
+            model_override: None,
+            reasoning_override: None,
             operation: OperationId::generate(),
             item: ItemId::generate(),
             input: InputId::generate(),
@@ -202,6 +204,8 @@ async fn shutdown_drains_an_abandoned_run() -> R {
                     SubmitRequest {
                         conversation: request.conversation,
                         agent: request.agent.clone(),
+                        model_override: None,
+                        reasoning_override: None,
                         operation: request.operation,
                         item: request.item,
                         input: InputId::generate(),

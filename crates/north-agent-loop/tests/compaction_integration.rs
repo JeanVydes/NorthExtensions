@@ -70,7 +70,10 @@ async fn c9_w13_w14_w16_w25_longitudinal_idempotency_continuity_and_usage() -> R
             replacement: vec![NewMessage {
                 id: ItemId::generate(),
                 message: Message::user("[summary of old prefix]"),
-                provenance: MessageProvenance::Extension(ext_id.clone()),
+                provenance: MessageProvenance::Extension {
+                    extension: ext_id.clone(),
+                    visibility: north_conversations::ExtensionVisibility::Internal,
+                },
                 evidence: MessageEvidence::default(),
             }],
             compaction_usage: Some(comp_usage_copy.clone()),
@@ -178,7 +181,10 @@ async fn c9_w13_w14_w16_w25_longitudinal_idempotency_continuity_and_usage() -> R
     )?;
     assert_eq!(
         page.entries[0].provenance,
-        MessageProvenance::Extension(ExtensionId::new("example.compaction")?)
+        MessageProvenance::Extension {
+            extension: ExtensionId::new("example.compaction")?,
+            visibility: north_conversations::ExtensionVisibility::Internal
+        }
     );
     assert!(page.entries[0].evidence.continuity.is_none());
     // C9-W16: surviving suffix message had its opaque continuity token stripped.
@@ -234,7 +240,10 @@ async fn c9_w20_w30_rejects_spoofed_replacement_and_continues_tools_after_compac
             replacement: vec![NewMessage {
                 id: ItemId::generate(),
                 message: Message::user("[compacted]"),
-                provenance: MessageProvenance::Extension(ext_id.clone()),
+                provenance: MessageProvenance::Extension {
+                    extension: ext_id.clone(),
+                    visibility: north_conversations::ExtensionVisibility::Internal,
+                },
                 evidence: MessageEvidence::default(),
             }],
             compaction_usage: None,

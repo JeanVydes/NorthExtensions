@@ -80,6 +80,8 @@ async fn exercise(fault: Fault) -> R {
     let request = || SubmitRequest {
         conversation,
         agent: None,
+        model_override: None,
+        reasoning_override: None,
         operation: OperationId::generate(),
         item: ItemId::generate(),
         input: InputId::generate(),

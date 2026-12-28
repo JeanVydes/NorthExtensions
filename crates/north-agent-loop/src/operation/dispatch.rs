@@ -1,25 +1,19 @@
-//! Command decoding, deterministic identity derivation, and service dispatch
-//! for the Agent Loop RAEP operation.
+//! Command dispatch for `north.agent-loop.execute` (`0.3.0`).
 
 use super::dispatch_auth::verify_session_agent;
+use super::dispatch_decode::build_request;
 use super::dispatch_map::failure;
-use super::input::decode_user_message;
 use super::project::{
     project_cancel, project_outcome, project_page, project_receipt, project_remove,
 };
 use crate::service::{LoopService, OperationAuthority};
-use crate::wire_contract::{WireCommand, WireDelivery, WireInputPart, WireResponse, WireWake};
-use crate::{
-    CancelTarget, DeliveryPolicy, InputId, LoopExecutionId, ObservationCursor, ObserveRequest,
-    SubmitRequest, WakePolicy,
-};
-use north_agents::AgentId;
-use north_conversations::{ConversationId, ItemId, OperationId};
+use crate::wire_contract::{WireCommand, WireResponse};
+use crate::{CancelTarget, InputId, LoopExecutionId, ObservationCursor, ObserveRequest};
+use north_conversations::ConversationId;
 use north_operation_api::{InvocationView, RuntimeError, SessionBinding};
-use sha2::{Digest, Sha256};
 use std::str::FromStr;
 use tokio_util::sync::CancellationToken;
-use uuid::Uuid;
+
 pub(super) async fn dispatch(
     service: &LoopService,
     invocation: &InvocationView,
@@ -28,11 +22,19 @@ pub(super) async fn dispatch(
     session_binding: &dyn SessionBinding,
 ) -> Result<WireResponse, RuntimeError> {
     let authority = OperationAuthority::new(invocation).ok_or(RuntimeError::NotFound)?;
-    verify_session_agent(invocation, &mut command, session_binding).await?;
+    verify_session_agent(
+        invocation,
+        &mut command,
+        session_binding,
+        service.inner.services.agents.as_ref(),
+    )
+    .await?;
     match command {
         WireCommand::Run {
             conversation,
             agent,
+            model,
+            reasoning,
             task,
             parts,
             delivery,
@@ -43,12 +45,21 @@ pub(super) async fn dispatch(
                 invocation,
                 &conversation,
                 agent.as_deref(),
+                model,
+                reasoning,
                 task,
                 parts,
                 delivery,
                 wake,
                 input_id.as_deref(),
             )?;
+            crate::execution::prevalidate_override(
+                service,
+                req.agent.as_ref(),
+                req.model_override.as_ref(),
+                req.reasoning_override,
+            )
+            .map_err(failure)?;
             let outcome = service
                 .run_authorized(req, cancellation, Some(authority))
                 .await
@@ -58,6 +69,8 @@ pub(super) async fn dispatch(
         WireCommand::Submit {
             conversation,
             agent,
+            model,
+            reasoning,
             task,
             parts,
             delivery,
@@ -68,12 +81,21 @@ pub(super) async fn dispatch(
                 invocation,
                 &conversation,
                 agent.as_deref(),
+                model,
+                reasoning,
                 task,
                 parts,
                 delivery,
                 wake,
                 input_id.as_deref(),
             )?;
+            crate::execution::prevalidate_override(
+                service,
+                req.agent.as_ref(),
+                req.model_override.as_ref(),
+                req.reasoning_override,
+            )
+            .map_err(failure)?;
             let receipt = service
                 .submit_authorized(req, authority)
                 .await
@@ -166,101 +188,4 @@ async fn dispatch_control(
             Err(RuntimeError::InvalidIdentifier)
         }
     }
-}
-
-#[allow(
-    clippy::too_many_arguments,
-    reason = "decodes one complete RAEP Run or Submit command into a typed SubmitRequest"
-)]
-fn build_request(
-    context: &InvocationView,
-    conversation: &str,
-    agent: Option<&str>,
-    task: Option<String>,
-    parts: Option<Vec<WireInputPart>>,
-    delivery: Option<WireDelivery>,
-    wake: Option<WireWake>,
-    input_id: Option<&str>,
-) -> Result<SubmitRequest, RuntimeError> {
-    let message = decode_user_message(task, parts)?;
-    let conversation =
-        ConversationId::from_str(conversation).map_err(|_| RuntimeError::InvalidIdentifier)?;
-    let agent = agent
-        .map(AgentId::new)
-        .transpose()
-        .map_err(|_| RuntimeError::InvalidIdentifier)?;
-    let input = match input_id {
-        Some(raw) => InputId::from_str(raw).map_err(|_| RuntimeError::InvalidIdentifier)?,
-        None => InputId::from_uuid(derive_uuid(
-            b"north.agent-loop.input/v2",
-            &scoped_seed(context, context.invocation().as_str()),
-        )),
-    };
-    let input_seed = scoped_seed(context, &input.to_string());
-    Ok(SubmitRequest {
-        conversation,
-        agent,
-        input,
-        operation: OperationId::from_uuid(derive_uuid(
-            b"north.agent-loop.operation/v2",
-            &input_seed,
-        ))
-        .map_err(|_| RuntimeError::InvalidIdentifier)?,
-        item: ItemId::from_uuid(derive_uuid(b"north.agent-loop.item/v2", &input_seed))
-            .map_err(|_| RuntimeError::InvalidIdentifier)?,
-        message,
-        delivery: delivery.map_or(DeliveryPolicy::Submit, DeliveryPolicy::from),
-        wake: wake.map_or(WakePolicy::WakeIfIdle, WakePolicy::from),
-    })
-}
-
-fn scoped_seed(context: &InvocationView, seed: &str) -> [u8; 32] {
-    let mut hash = Sha256::new();
-    hash.update(b"north.agent-loop.operation-scope/v1");
-    let principal = context.principal();
-    let session = match context.resource() {
-        north_operation_api::ResourceRef::Session(id) => id.as_str(),
-        _ => "",
-    };
-    feed_scope(&mut hash, Some(principal.subject.as_str()));
-    match &principal.tenant {
-        Some(tenant) => feed_scope(&mut hash, Some(tenant.as_str())),
-        None => feed_scope(&mut hash, None),
-    }
-    feed_scope(&mut hash, Some(session));
-    feed_scope(&mut hash, Some(seed));
-    hash.finalize().into()
-}
-
-fn feed_scope(hash: &mut Sha256, field: Option<&str>) {
-    match field {
-        Some(value) => {
-            hash.update([1]);
-            hash.update(u64::try_from(value.len()).unwrap_or(u64::MAX).to_be_bytes());
-            hash.update(value.as_bytes());
-        }
-        None => hash.update([0]),
-    }
-}
-
-fn derive_uuid(domain: &[u8], seed: &[u8]) -> Uuid {
-    let mut hash = Sha256::new();
-    hash.update(domain);
-    hash.update(b"\0");
-    hash.update(seed);
-    let digest = hash.finalize();
-    let mut bytes = [0_u8; 16];
-    if let Some(head) = digest.get(..16) {
-        for (target, source) in bytes.iter_mut().zip(head) {
-            *target = *source;
-        }
-    }
-    for (index, byte) in bytes.iter_mut().enumerate() {
-        match index {
-            6 => *byte = (*byte & 0x0f) | 0x70,
-            8 => *byte = (*byte & 0x3f) | 0x80,
-            _ => {}
-        }
-    }
-    Uuid::from_bytes(bytes)
 }

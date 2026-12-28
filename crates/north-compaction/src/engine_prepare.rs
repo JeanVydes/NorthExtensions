@@ -127,7 +127,10 @@ impl CompactionEngine {
         replacement.push(NewMessage {
             id: ItemId::generate(),
             message: Message::user(summary.text),
-            provenance: MessageProvenance::Extension(self.origin.clone()),
+            provenance: MessageProvenance::Extension {
+                extension: self.origin.clone(),
+                visibility: north_conversations::ExtensionVisibility::Internal,
+            },
             evidence: MessageEvidence::default(),
         });
         let successor = SegmentId::generate();

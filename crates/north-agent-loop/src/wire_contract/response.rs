@@ -1,4 +1,4 @@
-//! Typed wire response DTOs for `north.agent-loop.execute` (`0.2.0`).
+//! Typed wire response DTOs for `north.agent-loop.execute` (`0.3.0`).
 
 #![expect(
     clippy::disallowed_macros,
@@ -11,7 +11,7 @@ use super::event::WireEvent;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// Tagged wire response returned by `north.agent-loop.execute` (`0.2.0`).
+/// Tagged wire response returned by `north.agent-loop.execute` (`0.3.0`).
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum WireResponse {

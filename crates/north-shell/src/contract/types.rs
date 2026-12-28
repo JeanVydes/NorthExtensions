@@ -112,6 +112,12 @@ pub enum JobPhase {
 /// Lightweight metadata view returned by `JobAction::List`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct JobSummary {
+    /// Originating native tool-call identifier, when started by a model tool call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call_id: Option<String>,
+    /// Bounded command string submitted to the shell interpreter.
+    #[serde(default)]
+    pub command: String,
     /// Stable job identity.
     pub job_id: JobId,
     /// Current lifecycle phase.
@@ -142,6 +148,12 @@ pub struct JobSummary {
 /// Canonical single-job view exposed by `shell`, `manage_jobs`, and `north.shell.jobs`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct JobView {
+    /// Originating native tool-call identifier, when started by a model tool call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call_id: Option<String>,
+    /// Bounded command string submitted to the shell interpreter.
+    #[serde(default)]
+    pub command: String,
     /// Stable job identity.
     pub job_id: JobId,
     /// Current lifecycle phase.

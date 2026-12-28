@@ -21,7 +21,7 @@ pub(super) fn storage() -> R<StorageConfig> {
     })
 }
 
-pub(super) fn digest() -> R<ManifestDigest> {
+pub fn digest() -> R<ManifestDigest> {
     Ok(ManifestDigest::parse_hex("ab".repeat(32))?)
 }
 
@@ -39,7 +39,7 @@ pub(super) fn consumer_manifest() -> R<ExtensionManifest> {
     requires.insert(
         ServiceId::new("north.agent-loop.execute")?,
         RequiredService::new(
-            semver::VersionReq::parse("=0.2.0")?,
+            semver::VersionReq::parse("=0.3.0")?,
             Cardinality::ExactlyOne,
         ),
     );
@@ -50,7 +50,7 @@ pub(super) fn consumer_manifest() -> R<ExtensionManifest> {
     requires.insert(
         ServiceId::new("north.conversations.store")?,
         RequiredService::new(
-            semver::VersionReq::parse("=0.2.0")?,
+            semver::VersionReq::parse("=0.3.0")?,
             Cardinality::ExactlyOne,
         ),
     );
@@ -62,8 +62,7 @@ pub(super) fn consumer_manifest() -> R<ExtensionManifest> {
     ))
 }
 
-pub(super) fn declarations() -> R<std::collections::BTreeMap<&'static str, HostServiceDeclaration>>
-{
+pub fn declarations() -> R<std::collections::BTreeMap<&'static str, HostServiceDeclaration>> {
     let mut map = std::collections::BTreeMap::new();
     map.insert("agents", HostServiceDeclaration::new::<AgentsContract>()?);
     map.insert(

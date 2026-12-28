@@ -52,6 +52,10 @@ pub struct SubmitRequest {
     pub conversation: ConversationId,
     /// Explicit agent identity; `None` uses the registry default.
     pub agent: Option<AgentId>,
+    /// Optional per-request model override (separate provider/model or alias).
+    pub model_override: Option<north_inference_api::ModelSelection>,
+    /// Optional per-request reasoning override.
+    pub reasoning_override: Option<norte_core::ReasoningRequest>,
     /// Stable input identity for deduplication, reconciliation, and removal.
     pub input: InputId,
     /// Stable identity of the conversation append operation.

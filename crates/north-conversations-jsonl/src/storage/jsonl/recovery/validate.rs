@@ -45,6 +45,8 @@ pub(crate) fn corrupt(
     })
 }
 
+pub(crate) const LEGACY_SCHEMA_VERSION_V2: u32 = 2;
+
 pub(crate) fn check_schema(
     metadata: &ConversationMetadata,
     state: &Partial,
@@ -53,7 +55,19 @@ pub(crate) fn check_schema(
     sequence: Sequence,
     group: &[Buffered],
 ) -> Result<(), StoreError> {
-    if metadata.schema_version == north_conversations::SCHEMA_VERSION {
+    let supported = metadata.schema_version == north_conversations::SCHEMA_VERSION
+        || metadata.schema_version == LEGACY_SCHEMA_VERSION_V2;
+    if supported {
+        if let Some(first) = &state.first
+            && first.schema_version != metadata.schema_version
+        {
+            return Err(corrupt(
+                conversation,
+                segment,
+                Some(sequence),
+                CorruptionReason::InvalidMetadata,
+            ));
+        }
         return Ok(());
     }
     if state.first.is_none() && group.is_empty() && state.operations.is_empty() {

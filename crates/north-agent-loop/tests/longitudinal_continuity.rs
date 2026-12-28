@@ -104,7 +104,10 @@ async fn h20_continuity_limit_blocks_oversized_request_without_compaction() -> R
         (
             ItemId::generate(),
             tool_msg,
-            MessageProvenance::Extension(ExtensionId::new("north.agent-loop")?),
+            MessageProvenance::Extension {
+                extension: ExtensionId::new("north.agent-loop")?,
+                visibility: north_conversations::ExtensionVisibility::Internal,
+            },
         ),
     ])?;
     let err = h_no_cmp
@@ -142,7 +145,10 @@ async fn h21_nested_continuity_counted_and_stripped_across_compaction() -> R {
             replacement: vec![NewMessage {
                 id: ItemId::generate(),
                 message: Message::user("[compacted continuity prefix]"),
-                provenance: MessageProvenance::Extension(comp_ext.clone()),
+                provenance: MessageProvenance::Extension {
+                    extension: comp_ext.clone(),
+                    visibility: north_conversations::ExtensionVisibility::Internal,
+                },
                 evidence: MessageEvidence::default(),
             }],
             compaction_usage: None,
@@ -182,7 +188,10 @@ async fn h21_nested_continuity_counted_and_stripped_across_compaction() -> R {
                 NewMessage {
                     id: ItemId::generate(),
                     message: tool_msg,
-                    provenance: MessageProvenance::Extension(ExtensionId::new("north.agent-loop")?),
+                    provenance: MessageProvenance::Extension {
+                        extension: ExtensionId::new("north.agent-loop")?,
+                        visibility: north_conversations::ExtensionVisibility::Internal,
+                    },
                     evidence: MessageEvidence {
                         continuity: None,
                         disclosures: north_conversations::ToolDisclosures::try_from(vec![

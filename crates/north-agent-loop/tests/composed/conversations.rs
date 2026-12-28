@@ -21,7 +21,7 @@ pub(super) async fn verify(
         client,
         binding,
         "north.conversations.create",
-        "0.1.0",
+        "0.2.0",
         CreateInput { name: "production" },
     )
     .await?;
@@ -31,7 +31,7 @@ pub(super) async fn verify(
         client,
         binding,
         "north.conversations.list",
-        "0.1.0",
+        "0.2.0",
         ListInput {
             after: None,
             limit: 8,
@@ -47,7 +47,7 @@ pub(super) async fn verify(
         client,
         binding,
         "north.conversations.read",
-        "0.1.0",
+        "0.2.0",
         ReadInput {
             conversation: &conversation,
         },
@@ -61,7 +61,7 @@ pub(super) async fn verify(
         client,
         binding,
         "north.conversations.create",
-        "0.1.0",
+        "0.2.0",
         CreateInput { name: "second" },
     )
     .await?;
@@ -69,7 +69,7 @@ pub(super) async fn verify(
         client,
         binding,
         "north.conversations.list",
-        "0.1.0",
+        "0.2.0",
         ListInput {
             after: None,
             limit: 1,
@@ -82,7 +82,7 @@ pub(super) async fn verify(
         client,
         binding,
         "north.conversations.list",
-        "0.1.0",
+        "0.2.0",
         ListInput {
             after: Some(cursor),
             limit: 1,
@@ -106,7 +106,7 @@ pub(super) async fn verify(
         client,
         binding,
         "north.conversations.create",
-        "0.1.0",
+        "0.2.0",
         invocation.clone(),
         CreateInput { name: "idempotent" },
     )
@@ -115,7 +115,7 @@ pub(super) async fn verify(
         client,
         binding,
         "north.conversations.create",
-        "0.1.0",
+        "0.2.0",
         invocation.clone(),
         CreateInput { name: "idempotent" },
     )
@@ -125,7 +125,7 @@ pub(super) async fn verify(
         client,
         binding,
         "north.conversations.create",
-        "0.1.0",
+        "0.2.0",
         invocation,
         CreateInput { name: "different" },
     )
@@ -138,7 +138,7 @@ pub(super) async fn verify(
         client,
         binding,
         "north.conversations.read",
-        "0.1.0",
+        "0.2.0",
         ReadInput {
             conversation: &missing_id,
         },
@@ -158,7 +158,7 @@ pub(super) async fn verify(
             &mut c1,
             &b1,
             "north.conversations.read",
-            "0.1.0",
+            "0.2.0",
             ReadInput {
                 conversation: &conversation
             },
@@ -167,7 +167,7 @@ pub(super) async fn verify(
             &mut c2,
             &b2,
             "north.conversations.read",
-            "0.1.0",
+            "0.2.0",
             ReadInput {
                 conversation: &conversation
             },
@@ -176,7 +176,7 @@ pub(super) async fn verify(
             &mut c3,
             &b3,
             "north.conversations.read",
-            "0.1.0",
+            "0.2.0",
             ReadInput {
                 conversation: &conversation
             },

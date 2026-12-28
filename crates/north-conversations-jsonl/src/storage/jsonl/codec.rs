@@ -151,11 +151,24 @@ pub(crate) fn encode_record(record: &ConversationRecord) -> Result<Vec<u8>, Code
 /// Decodes one line without its trailing LF into a validated record.
 ///
 /// The caller guarantees the line length bound; this function additionally
-/// proves canonical form by exact re-encoding.
+/// proves canonical form by exact re-encoding (accepting legacy v2 extension
+/// provenance records lacking `visibility` as fail-closed `Internal`).
 pub(crate) fn decode_line(line: &[u8]) -> Result<ConversationRecord, CodecError> {
     let wire: RecordWire = serde_json::from_slice(line).map_err(|_| CodecError::InvalidRecord)?;
+    let has_legacy_ext = matches!(
+        &wire.item,
+        record::ItemWire::Message(msg)
+            if matches!(msg.provenance, record::ProvenanceWire::Extension { visibility: None, .. })
+    );
     let record = ConversationRecord::try_from(wire)?;
-    let mut canonical = encode_record(&record)?;
+    let mut canonical = if has_legacy_ext {
+        let mut bytes = serde_json::to_vec(&RecordWire::from_record_legacy(&record))
+            .map_err(|_| CodecError::InvalidRecord)?;
+        bytes.push(b'\n');
+        bytes
+    } else {
+        encode_record(&record)?
+    };
     canonical.pop();
     if canonical != line {
         return Err(CodecError::NonCanonical);

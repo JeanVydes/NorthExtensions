@@ -71,7 +71,10 @@ fn build_80_segments(
                 messages: vec![NewMessage {
                     id: ItemId::generate(),
                     message: Message::user(format!("summary for segment {seg_idx}")),
-                    provenance: MessageProvenance::Extension(comp_ext.clone()),
+                    provenance: MessageProvenance::Extension {
+                        extension: comp_ext.clone(),
+                        visibility: north_conversations::ExtensionVisibility::Internal,
+                    },
                     evidence: MessageEvidence::default(),
                 }],
             },

@@ -33,12 +33,42 @@ pub(crate) struct MessageWire {
     pub evidence: Option<north_conversations::MessageEvidence>,
 }
 
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum VisibilityWire {
+    UserVisible,
+    ActivityOnly,
+    Internal,
+}
+
+impl VisibilityWire {
+    pub(crate) fn from_visibility(value: north_conversations::ExtensionVisibility) -> Self {
+        match value {
+            north_conversations::ExtensionVisibility::UserVisible => Self::UserVisible,
+            north_conversations::ExtensionVisibility::ActivityOnly => Self::ActivityOnly,
+            north_conversations::ExtensionVisibility::Internal => Self::Internal,
+        }
+    }
+
+    pub(crate) fn into_visibility(self) -> north_conversations::ExtensionVisibility {
+        match self {
+            Self::UserVisible => north_conversations::ExtensionVisibility::UserVisible,
+            Self::ActivityOnly => north_conversations::ExtensionVisibility::ActivityOnly,
+            Self::Internal => north_conversations::ExtensionVisibility::Internal,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
-#[serde(tag = "kind", content = "id", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum ProvenanceWire {
     User,
     Model,
-    Extension(String),
+    Extension {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        visibility: Option<VisibilityWire>,
+    },
 }
 
 impl ProvenanceWire {
@@ -46,8 +76,27 @@ impl ProvenanceWire {
         match provenance {
             north_conversations::MessageProvenance::User => Self::User,
             north_conversations::MessageProvenance::Model => Self::Model,
-            north_conversations::MessageProvenance::Extension(id) => {
-                Self::Extension(id.as_str().to_owned())
+            north_conversations::MessageProvenance::Extension {
+                extension,
+                visibility,
+            } => Self::Extension {
+                id: extension.as_str().to_owned(),
+                visibility: Some(VisibilityWire::from_visibility(*visibility)),
+            },
+        }
+    }
+
+    pub(crate) fn from_provenance_legacy(
+        provenance: &north_conversations::MessageProvenance,
+    ) -> Self {
+        match provenance {
+            north_conversations::MessageProvenance::User => Self::User,
+            north_conversations::MessageProvenance::Model => Self::Model,
+            north_conversations::MessageProvenance::Extension { extension, .. } => {
+                Self::Extension {
+                    id: extension.as_str().to_owned(),
+                    visibility: None,
+                }
             }
         }
     }
@@ -58,15 +107,32 @@ impl ProvenanceWire {
         match self {
             Self::User => Ok(north_conversations::MessageProvenance::User),
             Self::Model => Ok(north_conversations::MessageProvenance::Model),
-            Self::Extension(id) => north_extension_api::ExtensionId::new(id)
-                .map(north_conversations::MessageProvenance::Extension)
-                .map_err(|_| CodecError::InvalidRecord),
+            Self::Extension { id, visibility } => {
+                let extension = north_extension_api::ExtensionId::new(id)
+                    .map_err(|_| CodecError::InvalidRecord)?;
+                Ok(north_conversations::MessageProvenance::Extension {
+                    extension,
+                    // Legacy v2 records lack visibility and fail closed to Internal.
+                    visibility: visibility.map_or(
+                        north_conversations::ExtensionVisibility::Internal,
+                        VisibilityWire::into_visibility,
+                    ),
+                })
+            }
         }
     }
 }
 
 impl RecordWire {
     pub fn from_record(record: &ConversationRecord) -> Self {
+        Self::from_record_with_mode(record, false)
+    }
+
+    pub fn from_record_legacy(record: &ConversationRecord) -> Self {
+        Self::from_record_with_mode(record, true)
+    }
+
+    fn from_record_with_mode(record: &ConversationRecord, legacy: bool) -> Self {
         Self {
             id: record.id.to_string(),
             sequence: record.sequence.get(),
@@ -80,7 +146,11 @@ impl RecordWire {
                     evidence,
                 } => ItemWire::Message(MessageWire {
                     message: message.as_ref().clone(),
-                    provenance: ProvenanceWire::from_provenance(provenance),
+                    provenance: if legacy {
+                        ProvenanceWire::from_provenance_legacy(provenance)
+                    } else {
+                        ProvenanceWire::from_provenance(provenance)
+                    },
                     evidence: (!evidence.is_empty()).then(|| evidence.clone()),
                 }),
                 ConversationItem::Commit(commit) => {

@@ -57,6 +57,8 @@ async fn corrupt_history_does_not_block_or_modify_an_independent_conversation() 
                 SubmitRequest {
                     conversation,
                     agent: None,
+                    model_override: None,
+                    reasoning_override: None,
                     operation: OperationId::generate(),
                     item: ItemId::generate(),
                     input: InputId::generate(),

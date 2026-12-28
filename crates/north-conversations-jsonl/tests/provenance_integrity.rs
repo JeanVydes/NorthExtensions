@@ -57,7 +57,10 @@ fn append_and_transition_detect_provenance_only_conflicts() -> Check {
             messages: vec![msg(
                 append_id,
                 "same",
-                MessageProvenance::Extension(other.clone()),
+                MessageProvenance::Extension {
+                    extension: other.clone(),
+                    visibility: north_conversations::ExtensionVisibility::Internal,
+                },
             )],
         },
         &wait(),
@@ -90,7 +93,10 @@ fn append_and_transition_detect_provenance_only_conflicts() -> Check {
             messages: vec![msg(
                 transition_id,
                 "seed",
-                MessageProvenance::Extension(other),
+                MessageProvenance::Extension {
+                    extension: other,
+                    visibility: north_conversations::ExtensionVisibility::Internal,
+                },
             )],
         },
         &wait(),

@@ -204,9 +204,9 @@ description = "Loop capture consumer"
 [compatibility]
 extension_api = "0.1.0"
 [requires."north.agent-loop.execute"]
-version = "0.2.0"
+version = "0.3.0"
 cardinality = "exactly-one"
 [requires."north.conversations.store"]
-version = "0.2.0"
+version = "0.3.0"
 cardinality = "exactly-one"
 "#;

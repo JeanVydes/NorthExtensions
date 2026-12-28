@@ -90,6 +90,8 @@ async fn notifications_deliver_reliably_dedup_and_enforce_authority() -> R {
             SubmitRequest {
                 conversation: conv,
                 agent: None,
+                model_override: None,
+                reasoning_override: None,
                 input: InputId::generate(),
                 operation: OperationId::generate(),
                 item: ItemId::generate(),
@@ -110,7 +112,10 @@ async fn notifications_deliver_reliably_dedup_and_enforce_authority() -> R {
         allowed.emit(Uuid::now_v7(), correlation, &format!("job-note-{i}"));
     }
     denied.emit(Uuid::now_v7(), correlation, "unauthorized-note");
-    let expected = MessageProvenance::Extension(ExtensionId::from_str("example.allowed-notifier")?);
+    let expected = MessageProvenance::Extension {
+        extension: ExtensionId::from_str("example.allowed-notifier")?,
+        visibility: north_conversations::ExtensionVisibility::Internal,
+    };
     for _ in 0..100 {
         if read_notes(&store, conv, &expected)?.len() >= 5 {
             break;

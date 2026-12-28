@@ -36,11 +36,12 @@ impl HostServices {
 struct NoSessionBinding;
 #[async_trait::async_trait]
 impl SessionBinding for NoSessionBinding {
-    async fn agent_for_session(
+    async fn session_agent_policy(
         &self,
         _principal: &raep_types::Principal,
         _session: &raep_types::SessionId,
-    ) -> Result<Option<String>, north_operation_api::RuntimeError> {
+    ) -> Result<Option<north_operation_api::SessionAgentPolicy>, north_operation_api::RuntimeError>
+    {
         Ok(None)
     }
 }

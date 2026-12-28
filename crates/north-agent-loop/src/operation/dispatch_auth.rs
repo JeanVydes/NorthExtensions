@@ -1,12 +1,16 @@
-//! Session-agent authority check for RAEP dispatch.
+//! Session-agent authority check for RAEP dispatch (`north.session.binding@0.2.0`).
 
 use crate::wire_contract::WireCommand;
-use north_operation_api::{InvocationView, ResourceRef, RuntimeError, SessionBinding};
+use north_agents::AgentRegistry;
+use north_operation_api::{
+    InvocationView, ResourceRef, RuntimeError, SessionAgentPolicy, SessionBinding,
+};
 
 pub(super) async fn verify_session_agent(
     invocation: &InvocationView,
     command: &mut WireCommand,
     session_binding: &dyn SessionBinding,
+    agents: &dyn AgentRegistry,
 ) -> Result<(), RuntimeError> {
     let (WireCommand::Run {
         agent: agent_slot, ..
@@ -20,21 +24,55 @@ pub(super) async fn verify_session_agent(
     let ResourceRef::Session(session) = invocation.resource() else {
         return Err(RuntimeError::NotFound);
     };
-    let bound = session_binding
-        .agent_for_session(invocation.principal(), session)
+    let policy = session_binding
+        .session_agent_policy(invocation.principal(), session)
         .await?
         .ok_or_else(|| RuntimeError::Denied {
-            reason: "session agent binding missing".to_owned(),
+            reason: "session does not permit agent execution".to_owned(),
         })?;
-    match agent_slot.as_deref() {
-        Some(requested) if requested == bound.as_str() => Ok(()),
-        Some(_) => Err(RuntimeError::Denied {
-            reason: "session agent mismatch".to_owned(),
-        }),
-        None => {
-            // Pin omitted agent to the session-bound agent so default resolution
-            // cannot execute a different agent than the one bound to this session.
-            *agent_slot = Some(bound);
+    match policy {
+        SessionAgentPolicy::Fixed(bound) => match agent_slot.as_deref() {
+            Some(requested) if requested == bound.as_str() => Ok(()),
+            Some(_) => Err(RuntimeError::Denied {
+                reason: "session agent mismatch".to_owned(),
+            }),
+            None => {
+                *agent_slot = Some(bound);
+                Ok(())
+            }
+        },
+        SessionAgentPolicy::WorkspaceAllowList(allowed) => {
+            let effective = match agent_slot.as_deref() {
+                Some(requested) => requested.to_owned(),
+                None => agents
+                    .default_agent()
+                    .map(|def| def.id.as_str().to_owned())
+                    .ok_or_else(|| RuntimeError::Denied {
+                        reason: "no explicit default agent configured for workspace session"
+                            .to_owned(),
+                    })?,
+            };
+            if !allowed.contains(&effective) {
+                return Err(RuntimeError::Denied {
+                    reason: format!("agent '{effective}' is not allowed in this workspace session"),
+                });
+            }
+            if agent_slot.is_none() {
+                *agent_slot = Some(effective);
+            }
+            Ok(())
+        }
+        SessionAgentPolicy::WorkspaceAllAuthorized => {
+            if agent_slot.is_none() {
+                let default = agents
+                    .default_agent()
+                    .map(|def| def.id.as_str().to_owned())
+                    .ok_or_else(|| RuntimeError::Denied {
+                        reason: "no explicit default agent configured; specify agent explicitly"
+                            .to_owned(),
+                    })?;
+                *agent_slot = Some(default);
+            }
             Ok(())
         }
     }

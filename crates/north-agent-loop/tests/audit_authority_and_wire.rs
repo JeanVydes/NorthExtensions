@@ -65,6 +65,8 @@ async fn fail_closed_authority_blocks_user_impersonation_and_ungranted_conversat
     let attempt = SubmitRequest {
         conversation: conv_a,
         agent: None,
+        model_override: None,
+        reasoning_override: None,
         input: InputId::generate(),
         operation: OperationId::generate(),
         item: ItemId::generate(),
@@ -230,6 +232,8 @@ async fn failed_steer_commit_preserves_pending_steers_c7_r12() -> R {
         |input: InputId, text: &str, delivery: DeliveryPolicy, wake: WakePolicy| SubmitRequest {
             conversation: conv,
             agent: None,
+            model_override: None,
+            reasoning_override: None,
             input,
             operation: OperationId::generate(),
             item: ItemId::generate(),

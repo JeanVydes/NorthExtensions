@@ -123,6 +123,8 @@ async fn committed_results_require_live_original_provider_on_every_dispatch() ->
     let request = || SubmitRequest {
         conversation,
         agent: None,
+        model_override: None,
+        reasoning_override: None,
         operation: OperationId::generate(),
         item: ItemId::generate(),
         input: InputId::generate(),

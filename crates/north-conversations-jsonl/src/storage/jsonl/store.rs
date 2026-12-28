@@ -18,8 +18,8 @@ use std::sync::Arc;
 /// Transactional JSONL conversation store rooted at one plugin directory.
 #[derive(Debug)]
 pub struct JsonlStore {
-    layout: Layout,
-    config: StorageConfig,
+    pub(super) layout: Layout,
+    pub(super) config: StorageConfig,
     token: Arc<StoreToken>,
 }
 

@@ -253,7 +253,10 @@ pub(super) fn verify_persisted_compaction_provenance(
     let first = page.entries.first().ok_or("empty compacted segment")?;
     assert_eq!(
         first.provenance,
-        MessageProvenance::Extension(ExtensionId::new("north.compaction")?)
+        MessageProvenance::Extension {
+            extension: ExtensionId::new("north.compaction")?,
+            visibility: north_conversations::ExtensionVisibility::Internal
+        }
     );
     Ok(())
 }

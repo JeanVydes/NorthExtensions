@@ -104,6 +104,7 @@ impl JobRegistry {
         let notification = ToolNotification {
             id: id.as_uuid(),
             correlation,
+            visibility: north_tools::notifications::NotificationVisibility::UserVisible,
             message: Message::user(text),
         };
         let mut need_retry = false;
@@ -205,6 +206,7 @@ impl JobRegistry {
                 let notification = ToolNotification {
                     id: job_id.as_uuid(),
                     correlation,
+                    visibility: north_tools::notifications::NotificationVisibility::UserVisible,
                     message: Message::user(format_completion(job_id, &output)),
                 };
                 match sub.sender.try_send(notification) {
@@ -222,5 +224,27 @@ impl JobRegistry {
             true
         });
         any_remaining
+    }
+
+    pub(crate) fn is_correlation_active(&self, correlation: CorrelationId) -> bool {
+        // Hold `subscribers` across the `table` check (matching
+        // `finish_and_notify` and `flush_pending_notifications`) so eviction
+        // cannot open a false-negative window while a notification transitions
+        // from table retention into `pending` or `in_transit`.
+        let Ok(subs) = self.subscribers.lock() else {
+            return false;
+        };
+        if subs.iter().any(|s| s.pins_correlation(correlation)) {
+            return true;
+        }
+        let Ok(mut table) = self.lock_table() else {
+            return false;
+        };
+        table.evict(&self.config);
+        table.is_correlation_active(correlation)
+    }
+
+    pub(crate) fn dropped_count(&self) -> u64 {
+        self.dropped_notifications.load(Ordering::Relaxed)
     }
 }

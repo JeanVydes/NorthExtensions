@@ -132,7 +132,7 @@ credential_env = "OPENAI_API_KEY"
 
 [provider.bindings.primary]
 deployment = "upstream"
-declared = {{ provider = "local-ci", wire = "openai.chat", model = "fixture-chat", route = "v1/chat/completions", capabilities = {{ modalities = {{ input = {{ text = {{}} }}, output = ["text"] }}, tool_kinds = ["function"] }} }}
+declared = {{ provider = "local-ci", wire = "openai.chat", model = "fixture-chat", route = "v1/chat/completions", capabilities = {{ modalities = {{ input = {{ text = {{}}, image = {{ mime_types = ["image/png"], max_bytes = 1048576, max_count = 4 }}, document = {{ mime_types = ["application/pdf"], max_bytes = 1048576, max_count = 4 }} }}, output = ["text"] }}, tool_kinds = ["function"] }} }}
 
 [extension_grants."north.agent-loop"]
 bindings = ["primary"]

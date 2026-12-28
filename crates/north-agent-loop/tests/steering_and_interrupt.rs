@@ -25,6 +25,8 @@ fn req(
     SubmitRequest {
         conversation,
         agent: None,
+        model_override: None,
+        reasoning_override: None,
         input: InputId::generate(),
         operation: OperationId::generate(),
         item: ItemId::generate(),

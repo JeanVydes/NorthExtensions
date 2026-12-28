@@ -192,6 +192,7 @@ async fn drain_stream(
     context: &RunContext,
 ) -> bool {
     let mut cancelled_mid_stream = false;
+    let mut reasoning_vis = std::collections::BTreeMap::new();
     loop {
         tokio::select! {
             biased;
@@ -200,7 +201,7 @@ async fn drain_stream(
                 stream.cancel();
             }
             next = stream.next_event() => match next {
-                Some(event) => emit_provisional(context, event),
+                Some(event) => emit_provisional(context, event, &mut reasoning_vis),
                 None => break,
             }
         }
@@ -251,17 +252,30 @@ async fn maybe_wait_retry(
     Ok(Some(next_retry))
 }
 
-fn emit_provisional(context: &RunContext, event: StreamEvent) {
+fn emit_provisional(
+    context: &RunContext,
+    event: StreamEvent,
+    vis: &mut std::collections::BTreeMap<u32, norte_core::ReasoningVisibility>,
+) {
     match event {
         StreamEvent::TextDelta { index, text } => {
             context
                 .record
                 .emit(ObservationEvent::ProvisionalTextDelta { index, text });
         }
+        StreamEvent::ReasoningStart { index, visibility } => {
+            vis.insert(index, visibility);
+        }
         StreamEvent::ReasoningDelta { index, text } => {
-            context
-                .record
-                .emit(ObservationEvent::ProvisionalReasoningDelta { index, text });
+            // Fail closed: expose only when start visibility is known and permitted.
+            if vis
+                .get(&index)
+                .is_some_and(|v| north_domain::reasoning_exposed(*v))
+            {
+                context
+                    .record
+                    .emit(ObservationEvent::ProvisionalReasoningDelta { index, text });
+            }
         }
         StreamEvent::ToolCallStart {
             call_id,

@@ -28,7 +28,7 @@ pub(super) fn entry_bytes(base: usize, event: &ObservationEvent, has_access: boo
         | ObservationEvent::ProvisionalToolCallStarted { name, .. } => name.as_str().len(),
         ObservationEvent::InferenceStarted { execution, .. } => execution.as_str().len(),
         ObservationEvent::MessageCommitted { provenance, .. } => match provenance {
-            MessageProvenance::Extension(id) => id.as_str().len(),
+            MessageProvenance::Extension { extension, .. } => extension.as_str().len(),
             _ => 0,
         },
         ObservationEvent::ContextCompacted {
@@ -49,6 +49,7 @@ pub(super) fn entry_bytes(base: usize, event: &ObservationEvent, has_access: boo
         | ObservationEvent::RetryScheduled { .. }
         | ObservationEvent::RetryStarted { .. }
         | ObservationEvent::ToolSettled { .. }
+        | ObservationEvent::ContextBudgetUpdated { .. }
         | ObservationEvent::PendingInputConsumed { .. } => 0,
     };
     let access_bytes = if has_access { 128 } else { 0 };

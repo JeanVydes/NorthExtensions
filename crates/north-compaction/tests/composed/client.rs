@@ -197,7 +197,7 @@ pub(super) async fn run_turn(
         client,
         binding,
         "north.agent-loop.execute",
-        "0.2.0",
+        "0.3.0",
         RunTask {
             action: "run",
             conversation,
@@ -222,7 +222,7 @@ pub(super) async fn observe(
         client,
         binding,
         "north.agent-loop.execute",
-        "0.2.0",
+        "0.3.0",
         ObserveInput {
             action: "observe",
             execution,

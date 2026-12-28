@@ -8,20 +8,17 @@
 //! forge destination conversations or agents.
 
 use crate::LoopError;
-use crate::identity::InputId;
 use crate::request::{DeliveryPolicy, WakePolicy, validate_user_message};
 use crate::service::Inner;
 use norte_core::CorrelationId;
 use north_agents::AgentId;
-use north_conversations::{ConversationId, ItemId, MessageProvenance, OperationId};
+use north_conversations::{ConversationId, MessageProvenance};
 use north_extension_api::{ExtensionId, ProvidedServiceRef};
 use north_tools::{NotificationAck, ToolNotification, ToolNotificationContract};
-use sha2::{Digest, Sha256};
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
-use uuid::Uuid;
 
 #[path = "notifications_ack.rs"]
 mod ack;
@@ -180,7 +177,7 @@ async fn deliver(
         inner.record_dropped_notification();
         return;
     }
-    let Some((input, operation, item)) = derive_ids(provider, notification.id) else {
+    let Some((input, operation, item)) = ack::derive_ids(provider, notification.id) else {
         inner.record_dropped_notification();
         return;
     };
@@ -192,15 +189,21 @@ async fn deliver(
         {
             return;
         }
+        let visibility = ack::map_visibility(notification.visibility);
         let result = inner
             .admit_input(
                 target.conversation,
                 Some(target.agent.clone()),
+                None,
+                None,
                 input,
                 operation,
                 item,
                 notification.message.clone(),
-                MessageProvenance::Extension(provider.clone()),
+                MessageProvenance::Extension {
+                    extension: provider.clone(),
+                    visibility,
+                },
                 DeliveryPolicy::Steer,
                 WakePolicy::WakeIfIdle,
                 false,
@@ -264,35 +267,4 @@ impl Inner {
         });
         crate::NotificationDropStats { consumer, provider }
     }
-}
-
-fn derive_ids(provider: &ExtensionId, id: Uuid) -> Option<(InputId, OperationId, ItemId)> {
-    Some((
-        InputId::from_uuid(derive_uuid("input", provider, id)),
-        OperationId::from_uuid(derive_uuid("operation", provider, id)).ok()?,
-        ItemId::from_uuid(derive_uuid("item", provider, id)).ok()?,
-    ))
-}
-
-fn derive_uuid(domain: &str, provider: &ExtensionId, id: Uuid) -> Uuid {
-    let mut hasher = Sha256::new();
-    let prefix = format!("north.agent-loop.tool-notification/v1\0{domain}\0{provider}\0");
-    hasher.update(prefix.as_bytes());
-    hasher.update(id.as_bytes());
-    let digest = hasher.finalize();
-    let mut bytes = [0_u8; 16];
-    if let Some(head) = digest.get(..16) {
-        for (target, source) in bytes.iter_mut().zip(head) {
-            *target = *source;
-        }
-    }
-    // Stamp RFC 9562 UUIDv7 version and variant bits so OperationId/ItemId accept it.
-    for (index, byte) in bytes.iter_mut().enumerate() {
-        match index {
-            6 => *byte = (*byte & 0x0f) | 0x70,
-            8 => *byte = (*byte & 0x3f) | 0x80,
-            _ => {}
-        }
-    }
-    Uuid::from_bytes(bytes)
 }

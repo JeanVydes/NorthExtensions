@@ -14,7 +14,7 @@ impl ServiceContract for AgentLoopContract {
     type Service = dyn AgentLoop;
 
     const ID: &'static str = "north.agent-loop.execute";
-    const VERSION: &'static str = "0.2.0";
+    const VERSION: &'static str = "0.3.0";
 }
 
 /// Marker for the consumer-scoped external input service.

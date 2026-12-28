@@ -3,12 +3,14 @@
 
 mod compaction;
 mod compaction_validate;
+mod context_budget;
 mod hard_bounds;
 mod history;
 mod history_budget;
 mod inference;
 mod recovery;
 mod resolve;
+pub(crate) use resolve::{effort_name, prevalidate_override};
 mod settlement;
 mod tool_authority;
 mod tool_progress;
@@ -148,7 +150,14 @@ async fn run_body(
     permit: &Arc<OwnedSemaphorePermit>,
 ) -> Result<Finished, LoopError> {
     context.check()?;
-    let (resolved, authority) = resolve::agent(service, initial.agent.as_ref(), context).await?;
+    let (resolved, authority) = resolve::agent(
+        service,
+        initial.agent.as_ref(),
+        initial.model_override.as_ref(),
+        initial.reasoning_override,
+        context,
+    )
+    .await?;
     let storage = Storage::new(
         Arc::clone(&service.inner.services.conversations),
         Arc::clone(permit),
@@ -179,6 +188,7 @@ async fn run_body(
         release_writer(&storage, &mut state).await;
         return Err(error);
     }
+    context_budget::emit(context, &resolved, &state, "resolution");
     match turn::drive_loop(
         service, &storage, &resolved, &authority, &mut state, &mut seen, &wait, context,
     )
@@ -207,7 +217,14 @@ async fn continue_after_steers(
     context: &RunContext,
 ) -> Result<RunTermination, LoopError> {
     let wait = wait(service, context)?;
-    let (resolved, authority) = resolve::agent(service, initial.agent.as_ref(), context).await?;
+    let (resolved, authority) = resolve::agent(
+        service,
+        initial.agent.as_ref(),
+        initial.model_override.as_ref(),
+        initial.reasoning_override,
+        context,
+    )
+    .await?;
     let mut seen = recovery::collect_seen(&state.messages)?;
     context.record.set_phase(ExecutionPhase::Preparing);
     turn::commit_pending_steers(service, storage, state, &wait, context).await?;

@@ -16,10 +16,11 @@ pub(super) fn messages(scenario: &Scenario) -> Result<Vec<NewMessage>, Extension
                     CallId::new(),
                     "orphan result",
                 )]),
-                provenance: north_conversations::MessageProvenance::Extension(
-                    north_extension_api::ExtensionId::new("example.tool-provider-a")
+                provenance: north_conversations::MessageProvenance::Extension {
+                    extension: north_extension_api::ExtensionId::new("example.tool-provider-a")
                         .map_err(|_| ExtensionError::message("invalid provider"))?,
-                ),
+                    visibility: north_conversations::ExtensionVisibility::Internal,
+                },
             },
             NewMessage {
                 evidence: north_conversations::MessageEvidence::default(),
@@ -80,10 +81,11 @@ pub(super) fn messages(scenario: &Scenario) -> Result<Vec<NewMessage>, Extension
                 },
                 id: ItemId::generate(),
                 message: Message::tool(vec![result]),
-                provenance: north_conversations::MessageProvenance::Extension(
-                    north_extension_api::ExtensionId::new("example.tool-provider-a")
+                provenance: north_conversations::MessageProvenance::Extension {
+                    extension: north_extension_api::ExtensionId::new("example.tool-provider-a")
                         .map_err(|_| ExtensionError::message("invalid provider"))?,
-                ),
+                    visibility: north_conversations::ExtensionVisibility::Internal,
+                },
             },
         ]);
     }

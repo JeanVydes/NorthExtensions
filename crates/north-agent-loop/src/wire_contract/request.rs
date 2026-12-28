@@ -1,4 +1,4 @@
-//! Typed wire request DTOs for `north.agent-loop.execute` (`0.2.0`).
+//! Typed wire request DTOs for `north.agent-loop.execute` (`0.3.0`).
 
 #![expect(
     clippy::disallowed_macros,
@@ -10,7 +10,45 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// Tagged wire command accepted by `north.agent-loop.execute` (`0.2.0`).
+/// Optional per-request model override preserving separate provider and model identities.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "mode", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum WireModelOverride {
+    /// Select an authorized installation binding alias.
+    Binding {
+        /// Binding alias configured in the host catalog.
+        binding: String,
+    },
+    /// Select an authorized native provider and model pair (kept independent).
+    Model {
+        /// Native provider identity (may contain slashes).
+        provider: String,
+        /// Native model identity (may contain slashes).
+        model: String,
+    },
+}
+
+/// Optional per-request reasoning override validated against effective binding capabilities.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "mode", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum WireReasoningOverride {
+    /// Defer to the model's automatic reasoning behavior.
+    Auto,
+    /// Disable reasoning explicitly (rejected when `can_disable == false`).
+    Off,
+    /// Request a specific named reasoning effort (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`).
+    Effort {
+        /// Effort level string.
+        effort: String,
+    },
+    /// Request an explicit reasoning token budget.
+    Budget {
+        /// Maximum reasoning tokens.
+        tokens: u32,
+    },
+}
+
+/// Tagged wire command accepted by `north.agent-loop.execute` (`0.3.0`).
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "action", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum WireCommand {
@@ -20,6 +58,12 @@ pub enum WireCommand {
         conversation: String,
         /// Optional native agent identifier.
         agent: Option<String>,
+        /// Optional model override for this execution.
+        #[serde(default)]
+        model: Option<WireModelOverride>,
+        /// Optional reasoning override for this execution.
+        #[serde(default)]
+        reasoning: Option<WireReasoningOverride>,
         /// Optional text task.
         #[serde(default)]
         task: Option<String>,
@@ -42,6 +86,12 @@ pub enum WireCommand {
         conversation: String,
         /// Optional native agent identifier.
         agent: Option<String>,
+        /// Optional model override for this execution.
+        #[serde(default)]
+        model: Option<WireModelOverride>,
+        /// Optional reasoning override for this execution.
+        #[serde(default)]
+        reasoning: Option<WireReasoningOverride>,
         /// Optional text task.
         #[serde(default)]
         task: Option<String>,

@@ -1,7 +1,10 @@
-//! The loop's own RAEP operation (`north.agent-loop.execute` `0.2.0`).
+//! The loop's RAEP operations: `north.agent-loop.execute` (`0.3.0`) and
+//! read-only `north.agent-loop.catalog` (`0.1.0`).
 
+mod catalog;
 mod dispatch;
 mod dispatch_auth;
+mod dispatch_decode;
 mod dispatch_map;
 mod input;
 mod names;
@@ -11,9 +14,10 @@ mod wire_event;
 
 use crate::service::LoopService;
 use crate::wire_contract::{
-    EXECUTE_NAME, EXECUTE_VERSION, WireCommand, WireResponse, execute_input_schema,
-    execute_output_schema,
+    CATALOG_NAME, CATALOG_VERSION, EXECUTE_NAME, EXECUTE_VERSION, WireCommand, WireResponse,
+    execute_input_schema, execute_output_schema,
 };
+use catalog::CatalogOperation;
 use north_operation_api::{
     CapabilitySet, ContractVersion, ExtensionName, Idempotency, InvocationMode, InvocationOutcome,
     InvocationView, NorthDomain, OperationContractId, OperationDescriptor, OperationError,
@@ -23,17 +27,18 @@ use north_operation_api::{
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
-fn operation_id() -> Result<OperationContractId, OperationError> {
+fn operation_id(name: &str, version: &str) -> Result<OperationContractId, OperationError> {
     Ok(OperationContractId {
-        name: ExtensionName::new(EXECUTE_NAME).map_err(|_| OperationError::Unavailable)?,
-        version: ContractVersion::new(EXECUTE_VERSION).map_err(|_| OperationError::Unavailable)?,
+        name: ExtensionName::new(name).map_err(|_| OperationError::Unavailable)?,
+        version: ContractVersion::new(version).map_err(|_| OperationError::Unavailable)?,
     })
 }
 
-/// The loop operation as seen by the host registration capability.
+/// The loop operations as seen by the host registration capability.
 pub(crate) struct AgentOperationSource {
     service: Arc<LoopService>,
-    id: OperationContractId,
+    execute_id: OperationContractId,
+    catalog_id: OperationContractId,
     session_binding: Arc<dyn SessionBinding>,
 }
 
@@ -45,7 +50,8 @@ impl AgentOperationSource {
     ) -> Result<Arc<dyn OperationSource>, OperationError> {
         Ok(Arc::new(Self {
             service,
-            id: operation_id()?,
+            execute_id: operation_id(EXECUTE_NAME, EXECUTE_VERSION)?,
+            catalog_id: operation_id(CATALOG_NAME, CATALOG_VERSION)?,
             session_binding,
         }))
     }
@@ -55,18 +61,28 @@ impl OperationSource for AgentOperationSource {
     fn register(&self, registrar: &mut OperationRegistrar<'_>) -> Result<(), OperationError> {
         registrar.register_supervised(AgentOperation {
             service: Arc::clone(&self.service),
-            id: self.id.clone(),
+            id: self.execute_id.clone(),
+            session_binding: Arc::clone(&self.session_binding),
+        })?;
+        registrar.register_supervised(CatalogOperation {
+            service: Arc::clone(&self.service),
+            id: self.catalog_id.clone(),
             session_binding: Arc::clone(&self.session_binding),
         })
     }
 
     fn authorize(&self, check: &ScopeCheck) -> bool {
-        check.operation.as_ref() == Some(&self.id)
-            && match (&check.scope, &check.resource) {
-                (Scope::Standard(StandardScope::Discover), ResourceRef::Server) => true,
-                (Scope::Extension(name), ResourceRef::Session(_)) => name == &self.id.name,
-                _ => false,
-            }
+        let Some(op) = check.operation.as_ref() else {
+            return false;
+        };
+        if op != &self.execute_id && op != &self.catalog_id {
+            return false;
+        }
+        match (&check.scope, &check.resource) {
+            (Scope::Standard(StandardScope::Discover), ResourceRef::Server) => true,
+            (Scope::Extension(name), ResourceRef::Session(_)) => name == &op.name,
+            _ => false,
+        }
     }
 }
 

@@ -65,6 +65,8 @@ async fn deleting_a_conversation_while_the_run_waits_prevents_inference() -> R {
                 SubmitRequest {
                     conversation,
                     agent: None,
+                    model_override: None,
+                    reasoning_override: None,
                     operation: OperationId::generate(),
                     item: ItemId::generate(),
                     input: InputId::generate(),

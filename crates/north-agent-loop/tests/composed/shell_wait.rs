@@ -40,8 +40,10 @@ pub(super) async fn wait_for_shell_note(
     let conv_dir = instance.extension_dir(&ExtensionId::new("north.conversations")?);
     let consumer = instance.extension_dir(&ExtensionId::new("example.loop-consumer")?);
     let settled_marker = consumer.join("note-settled.txt");
-    let shell_ext =
-        north_conversations::MessageProvenance::Extension(ExtensionId::new("north.shell")?);
+    let shell_ext = north_conversations::MessageProvenance::Extension {
+        extension: ExtensionId::new("north.shell")?,
+        visibility: north_conversations::ExtensionVisibility::Internal,
+    };
     for _ in 0..200 {
         let entries = read_entries(&conv_dir, conversation)?;
         if let Some(pos) = entries

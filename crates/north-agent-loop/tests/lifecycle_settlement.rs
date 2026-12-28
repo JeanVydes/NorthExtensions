@@ -21,6 +21,8 @@ fn submit_req(conversation: ConversationId, prompt: &str) -> SubmitRequest {
     SubmitRequest {
         conversation,
         agent: None,
+        model_override: None,
+        reasoning_override: None,
         input: InputId::generate(),
         operation: OperationId::generate(),
         item: ItemId::generate(),
@@ -76,6 +78,10 @@ async fn setup_with_tools(
 }
 
 #[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "verifies mid-batch cancellation settles active and unstarted calls immediately"
+)]
 async fn cancelling_mid_tool_batch_settles_active_and_unstarted_calls_immediately() -> R {
     let (fixture, conv) = setup_with_tools(
         None,
@@ -151,11 +157,14 @@ async fn cancelling_mid_tool_batch_settles_active_and_unstarted_calls_immediatel
     };
     assert!(!first_res.1, "completed tool output must be preserved");
     assert!(second_res.1, "unstarted tool must settle as error");
-    let tool_prov = MessageProvenance::Extension(north_extension_api::ExtensionId::new(
-        "example.tool-provider-a",
-    )?);
-    let loop_prov =
-        MessageProvenance::Extension(north_extension_api::ExtensionId::new("north.agent-loop")?);
+    let tool_prov = MessageProvenance::Extension {
+        extension: north_extension_api::ExtensionId::new("example.tool-provider-a")?,
+        visibility: north_conversations::ExtensionVisibility::Internal,
+    };
+    let loop_prov = MessageProvenance::Extension {
+        extension: north_extension_api::ExtensionId::new("north.agent-loop")?,
+        visibility: north_conversations::ExtensionVisibility::Internal,
+    };
     assert_eq!(entries.get(2).ok_or("first entry")?.provenance, tool_prov);
     assert_eq!(entries.get(3).ok_or("second entry")?.provenance, loop_prov);
 

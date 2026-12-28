@@ -138,7 +138,10 @@ async fn c9_w10_w15_w28_manual_and_multiple_consecutive_compactions() -> R {
     )?;
     assert_eq!(
         page.entries[0].provenance,
-        MessageProvenance::Extension(support::origin()?)
+        MessageProvenance::Extension {
+            extension: support::origin()?,
+            visibility: north_conversations::ExtensionVisibility::Internal
+        }
     );
     let info2 = store.segment_info(conv, seg2, &wait)?.ok_or("info2")?;
     assert_eq!(info2.metadata.previous, Some(seg1));

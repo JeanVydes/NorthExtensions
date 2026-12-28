@@ -27,6 +27,7 @@ native = [
     "contract",
     "wire-contract",
     "dep:north-operation-api",
+    "dep:north-selection",
     "dep:serde_ignored",
     "dep:sha2",
     "dep:tokio",
@@ -41,6 +42,7 @@ north-domain = { workspace = true, optional = true }
 north-extension-api = { workspace = true, optional = true }
 north-inference-api = { workspace = true, optional = true }
 north-operation-api = { workspace = true, optional = true }
+north-selection = { workspace = true, optional = true }
 north-tools = { workspace = true, optional = true }
 norte-core = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
@@ -62,7 +64,7 @@ raep-net = { git = "https://github.com/JeanVydes/RAEP", rev = "431789e63a08ce81c
 raep-types = { git = "https://github.com/JeanVydes/RAEP", rev = "431789e63a08ce81c03c59f4d57a1fb0addc1c8f", version = "=0.2.0" }
 rustix = { version = "=1.1.6", features = ["fs"] }
 north-conversations-jsonl = { path = "../north-conversations-jsonl", version = "=0.1.0" }
-north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "911938e641e843dc46281875d5d3ea136af9aaf5", version = "=0.1.0" }
+north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "518c19ae37f31575c43cefa3c49ee88631250e9c", version = "=0.1.0" }
 north-inference-api = { workspace = true }
 north-operation-api = { workspace = true }
 north-runtime = { workspace = true }
