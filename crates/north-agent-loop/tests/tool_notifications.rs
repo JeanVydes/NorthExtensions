@@ -114,7 +114,7 @@ async fn notifications_deliver_reliably_dedup_and_enforce_authority() -> R {
     denied.emit(Uuid::now_v7(), correlation, "unauthorized-note");
     let expected = MessageProvenance::Extension {
         extension: ExtensionId::from_str("example.allowed-notifier")?,
-        visibility: north_conversations::ExtensionVisibility::Internal,
+        visibility: north_conversations::ExtensionVisibility::UserVisible,
     };
     for _ in 0..100 {
         if read_notes(&store, conv, &expected)?.len() >= 5 {

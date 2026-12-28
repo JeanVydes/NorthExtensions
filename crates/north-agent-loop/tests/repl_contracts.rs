@@ -1,5 +1,6 @@
 //! Contract and schema verification for `north.agent-loop.execute@0.3.0` and
 //! `north.agent-loop.catalog@0.1.0`.
+#![cfg(feature = "wire-contract")]
 
 use north_agent_loop::wire_contract::{
     CATALOG_NAME, CATALOG_VERSION, EXECUTE_NAME, EXECUTE_VERSION, WireBudgetConfidence,
