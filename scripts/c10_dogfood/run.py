@@ -16,8 +16,12 @@ from pathlib import Path
 
 NORTH_BIN = Path(os.environ.get("NORTH_BIN", "/tmp/block23-north-target/debug/north"))
 BUILDER_BIN = Path(os.environ["BUILDER_BIN"])
-NE_REPO = os.environ.get("NE_REPO", "https://github.com/JeanVydes/NorthExtensions")
-NE_REV = os.environ.get("NE_REV", "184d16fc5c2e27bce4296211831f2a65ea7949d6")
+REPO_ROOT = Path(__file__).resolve().parents[2]
+NE_REPO = os.environ.get("NE_REPO", f"file://{REPO_ROOT}")
+NE_REV = os.environ.get(
+    "NE_REV",
+    subprocess.check_output(["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"], text=True).strip(),
+)
 ICR_DIGEST = "3b1d173f69c7b0300c45cecfe8cf10d5b5234d126eb8853f0fcf4ac5c1b054f9"
 TOKEN = "north-c10-dogfood-fixture-secret-0000001"
 
