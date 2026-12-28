@@ -57,12 +57,12 @@ toml = { workspace = true, optional = true }
 
 [dev-dependencies]
 norte-tools.workspace = true
-raep-client = { git = "https://github.com/JeanVydes/RAEP", rev = "e465f121023047a83b54970cef5dfe6a4d163579", version = "=0.2.0" }
-raep-net = { git = "https://github.com/JeanVydes/RAEP", rev = "e465f121023047a83b54970cef5dfe6a4d163579", version = "=0.2.0" }
-raep-types = { git = "https://github.com/JeanVydes/RAEP", rev = "e465f121023047a83b54970cef5dfe6a4d163579", version = "=0.2.0" }
+raep-client = { git = "https://github.com/JeanVydes/RAEP", rev = "7cd44fcd61a0c5eef5947d3859ceac7e2beec274", version = "=0.2.0" }
+raep-net = { git = "https://github.com/JeanVydes/RAEP", rev = "7cd44fcd61a0c5eef5947d3859ceac7e2beec274", version = "=0.2.0" }
+raep-types = { git = "https://github.com/JeanVydes/RAEP", rev = "7cd44fcd61a0c5eef5947d3859ceac7e2beec274", version = "=0.2.0" }
 rustix = { version = "=1.1.6", features = ["fs"] }
 north-conversations-jsonl = { path = "../north-conversations-jsonl", version = "=0.1.0" }
-north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "6196749e60b986a1135af22bf4daaca56662e5eb", version = "=0.1.0" }
+north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "cd5969b3a599f9a499dcdb6da9df59942a39bf35", version = "=0.1.0" }
 north-inference-api = { workspace = true }
 north-operation-api = { workspace = true }
 north-runtime = { workspace = true }

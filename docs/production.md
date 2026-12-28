@@ -16,6 +16,18 @@ scope = "local"
 [daemon.text]
 binding = "primary"
 
+# Optional durable local store + RAEP PersistentJournal (defaults to <path>/raep-journal).
+# Omit [storage] for volatile in-memory mode.
+[storage]
+backend = "persistent-memory"
+path = "/absolute/private/dir/north-state"
+
+# Optional explicit generation rotation policy (defaults apply on generation-supporting stores).
+[generation]
+max_admissions_per_session_generation = 256
+max_sessionless_admissions_per_generation = 256
+max_closed_sessions_per_generation = 64
+
 [agents]
 directory = "/absolute/path/to/agents"
 
@@ -192,3 +204,12 @@ The generic CLI knows no extension operation names, versions, actions or DTOs;
 `north discover` exposes them. `--print-session` prints the created or
 reattached binding to stderr and `--keep-session` leaves a newly created
 session open so a later command can reattach.
+
+## 5. Verified ecosystem revisions (Block 5 alignment)
+
+| Repository | Revision |
+| --- | --- |
+| Norte | `95bfe9b5372b59f4d1dd6dadec898fbe987f56bd` |
+| ICR | `76ddc5d3b00b5104485d37567eaef8adf52c8ae5` |
+| RAEP | `7cd44fcd61a0c5eef5947d3859ceac7e2beec274` |
+| North | `cd5969b3a599f9a499dcdb6da9df59942a39bf35` |
