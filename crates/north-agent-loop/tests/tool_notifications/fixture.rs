@@ -41,6 +41,7 @@ impl Notifier {
         let note = ToolNotification {
             id,
             correlation,
+            visibility: north_tools::notifications::NotificationVisibility::UserVisible,
             message: Message::user(text),
         };
         for tx in self

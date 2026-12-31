@@ -18,7 +18,10 @@ use north_extension_api::ExtensionId;
 /// Application provenance for records synthesized locally by this extension.
 pub(super) fn loop_provenance() -> Result<MessageProvenance, LoopError> {
     ExtensionId::new("north.agent-loop")
-        .map(MessageProvenance::Extension)
+        .map(|extension| MessageProvenance::Extension {
+            extension,
+            visibility: north_conversations::ExtensionVisibility::Internal,
+        })
         .map_err(|_| LoopError::InvalidInput)
 }
 

@@ -9,7 +9,7 @@
 use crate::candidate::strip_message_continuity;
 use crate::config::CompactionConfig;
 use crate::error::CompactionError;
-use norte_core::{MediaSource, Message, ModelRequest, Part, Role, Usage};
+use norte_core::{MediaSource, Message, ModelRequest, Part, ReasoningVisibility, Role, Usage};
 use north_inference_api::{BindingDescriptor, InferenceRequest, InferenceService, ModelCatalog};
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -176,6 +176,16 @@ fn format_untrusted_transcript(prefix: &[Message]) -> Result<String, CompactionE
         copy.parts = copy
             .parts
             .into_iter()
+            .filter(|part| {
+                !matches!(
+                    part,
+                    Part::Reasoning(r)
+                        if matches!(
+                            r.visibility,
+                            ReasoningVisibility::Redacted | ReasoningVisibility::Omitted
+                        )
+                )
+            })
             .map(|part| redact_inline_media(part, 0))
             .collect::<Result<Vec<_>, _>>()?;
         let role = match copy.role {

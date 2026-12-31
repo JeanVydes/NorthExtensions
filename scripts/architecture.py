@@ -7,7 +7,7 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 NEUTRAL = {"norte-core", "norte-types", "norte-macros", "norte-tools"}
 NORTE_REV = "95bfe9b5372b59f4d1dd6dadec898fbe987f56bd"
-NORTH_REV = "911938e641e843dc46281875d5d3ea136af9aaf5"
+NORTH_REV = "b400a118aaa41ffa7ec5be19c5a009571c7bae76"
 RAEP_REV = "431789e63a08ce81c03c59f4d57a1fb0addc1c8f"
 LOCAL_EXTENSIONS = {
     "north-agent-loop",

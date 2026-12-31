@@ -1,4 +1,4 @@
-//! Observation event wire variants for `north.agent-loop.execute` (`0.2.0`).
+//! Observation event wire variants for `north.agent-loop.execute` (`0.3.0`).
 
 #![expect(
     clippy::disallowed_macros,
@@ -10,6 +10,28 @@
 use super::{WireOutcome, WireReference, WireUsage};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+
+/// Output stream carrying a tool progress chunk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WireToolStream {
+    /// Standard output stream.
+    Stdout,
+    /// Standard error stream.
+    Stderr,
+}
+
+/// Accuracy classification of a reported context budget snapshot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WireBudgetConfidence {
+    /// Directly backed by provider-reported token usage for the active prefix.
+    Exact,
+    /// Estimated from encoded message size without matching provider usage.
+    Estimated,
+    /// Model context limit is unavailable from the binding capabilities.
+    Unavailable,
+}
 
 /// One typed observation event returned inside an observation page.
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -74,6 +96,9 @@ pub enum WireEvent {
         provenance: String,
         /// Producing extension, when provenance is an extension.
         extension: Option<String>,
+        /// Persisted visibility classification for extension provenance.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        visibility: Option<String>,
     },
     /// A committed tool call began executing.
     ToolStarted {
@@ -86,6 +111,8 @@ pub enum WireEvent {
     ToolProgress {
         /// Native tool-call identity.
         call_id: String,
+        /// Output stream producing this chunk.
+        stream: WireToolStream,
         /// Bounded progress text.
         message: String,
     },
@@ -95,6 +122,8 @@ pub enum WireEvent {
         call_id: String,
         /// Settled classification name.
         status: String,
+        /// Observed wall-clock duration in milliseconds.
+        duration_ms: u64,
     },
     /// A pending steered or queued input was committed into the execution.
     PendingInputConsumed {
@@ -116,6 +145,21 @@ pub enum WireEvent {
         /// Separate compaction inference usage, when reported.
         #[serde(skip_serializing_if = "Option::is_none")]
         compaction_usage: Option<WireUsage>,
+    },
+    /// Updated context budget estimate emitted on model resolution, usage, or compaction.
+    ContextBudgetUpdated {
+        /// Observed or estimated tokens used.
+        used_tokens: Option<u64>,
+        /// Maximum context window tokens declared by the binding.
+        limit_tokens: Option<u64>,
+        /// Remaining context window tokens, when both used and limit are known.
+        remaining_tokens: Option<u64>,
+        /// Percentage of context window used (`0..=100+`), when computable.
+        percent_used: Option<u16>,
+        /// Accuracy classification for `used_tokens` / `limit_tokens`.
+        confidence: WireBudgetConfidence,
+        /// Source of this update (`resolution`, `usage`, `compaction`).
+        source: String,
     },
     /// Cumulative observed usage was updated.
     UsageUpdated {

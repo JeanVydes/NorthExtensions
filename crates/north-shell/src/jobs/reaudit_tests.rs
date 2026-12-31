@@ -42,6 +42,8 @@ fn c8_r18_render_detached_view_reports_finished_failure_honestly() {
     let id = JobId::generate();
     let view = crate::contract::JobView {
         job_id: id,
+        call_id: None,
+        command: "false".to_owned(),
         phase: crate::contract::JobPhase::Finished,
         mode: crate::contract::ShellMode::Pipes,
         pid: Some(123),

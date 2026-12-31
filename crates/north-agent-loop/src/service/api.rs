@@ -182,10 +182,18 @@ impl LoopService {
     ) -> Result<AdmittedReceipt, LoopError> {
         validate_user_message(&request.message)?;
         validate_policy(request.delivery, request.wake)?;
+        crate::execution::prevalidate_override(
+            self,
+            request.agent.as_ref(),
+            request.model_override.as_ref(),
+            request.reasoning_override,
+        )?;
         self.inner
             .admit_input(
                 request.conversation,
                 request.agent,
+                request.model_override,
+                request.reasoning_override,
                 request.input,
                 request.operation,
                 request.item,

@@ -1,9 +1,9 @@
 //! Bounded tool progress sink and native tool-call batch extraction.
 
 use crate::LoopError;
-use crate::observe::ObservationEvent;
+use crate::observe::{ObservationEvent, ToolStreamKind};
 use crate::ring::ExecutionRecord;
-use norte_core::{CallId, Message, ProgressSink, ToolCallPart, ToolProgress};
+use norte_core::{CallId, Message, ProgressSink, ToolCallPart, ToolProgress, ToolStream};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -22,6 +22,10 @@ impl ProgressSink for RingProgressSink {
         let Some(access) = self.access.as_ref().filter(|a| a.permits_progress()) else {
             return;
         };
+        let stream = match progress.stream {
+            ToolStream::Stderr => ToolStreamKind::Stderr,
+            _ => ToolStreamKind::Stdout,
+        };
         let text = String::from_utf8_lossy(
             progress
                 .bytes
@@ -34,6 +38,7 @@ impl ProgressSink for RingProgressSink {
                 access.clone(),
                 ObservationEvent::ToolProgress {
                     call_id: self.call_id,
+                    stream,
                     message: bounded,
                 },
             );

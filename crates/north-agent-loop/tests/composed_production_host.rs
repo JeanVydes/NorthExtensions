@@ -23,6 +23,8 @@ mod icr;
 mod loop_setup;
 #[path = "composed/production.rs"]
 mod production;
+#[path = "composed/repl_contracts_e2e.rs"]
+mod repl_contracts_e2e;
 #[path = "composed/shell_client.rs"]
 mod shell_client;
 #[path = "composed/support.rs"]
@@ -75,7 +77,7 @@ async fn composed_production_composition_exercises_official_extensions() -> R {
         &mut client,
         &binding,
         "north.agent-loop.execute",
-        "0.2.0",
+        "0.3.0",
         RunInput {
             action: "run",
             conversation: &conversation,
@@ -96,7 +98,7 @@ async fn composed_production_composition_exercises_official_extensions() -> R {
         &mut client,
         &binding,
         "north.agent-loop.execute",
-        "0.2.0",
+        "0.3.0",
         RunInput {
             action: "run",
             conversation: &conversation,
@@ -109,7 +111,7 @@ async fn composed_production_composition_exercises_official_extensions() -> R {
         &mut client,
         &binding,
         "north.conversations.read",
-        "0.1.0",
+        "0.2.0",
         ReadInput {
             conversation: &conversation,
         },
@@ -120,7 +122,7 @@ async fn composed_production_composition_exercises_official_extensions() -> R {
     }));
     assert!(history.entries.iter().any(|entry| {
         entry.message.role == Role::Tool
-            && matches!(entry.provenance, MessageProvenanceWire::Extension(_))
+            && matches!(entry.provenance, MessageProvenanceWire::Extension { .. })
             && entry.message.parts.iter().any(|part| {
                 matches!(
                     part,
@@ -202,6 +204,7 @@ async fn composed_production_composition_exercises_official_extensions() -> R {
 
     // End-to-end session agent-binding checks against the same composed daemon.
     agent_binding::verify(address, &dir).await?;
+    repl_contracts_e2e::verify(address, &dir).await?;
 
     let exit = process.terminate()?;
     assert!(exit.success(), "daemon exit status: {exit}");

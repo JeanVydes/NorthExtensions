@@ -116,13 +116,14 @@ impl Inner {
         self: &Arc<Self>,
         conversation: ConversationId,
         agent: AgentId,
+        authority: Option<OperationAuthority>,
     ) -> Result<crate::notifications::CorrelationPin, LoopError> {
         let sources = self.notification_sources();
         let id = self
             .correlations
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .correlation_for(conversation, agent, |cid| {
+            .correlation_for(conversation, agent, authority, |cid| {
                 sources.is_some_and(|list| list.iter().any(|src| src.is_correlation_active(cid)))
             })
             .ok_or(LoopError::Capacity)?;

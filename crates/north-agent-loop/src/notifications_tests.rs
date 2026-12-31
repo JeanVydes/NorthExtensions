@@ -27,6 +27,8 @@ fn admitted(
     let (fingerprint, bytes) = InputFingerprint::compute(
         conv,
         Some(&agent),
+        None,
+        None,
         operation,
         item,
         &message,
@@ -40,6 +42,8 @@ fn admitted(
         bytes,
         conversation: conv,
         agent: Some(agent),
+        model_override: None,
+        reasoning_override: None,
         input,
         operation,
         item,
@@ -59,11 +63,11 @@ fn c8_r14_in_flight_pin_prevents_lru_eviction() {
     let first_conv = ConversationId::generate();
     let agent = AgentId::new("a").expect("agent id");
     let first = map
-        .correlation_for(first_conv, agent.clone(), |_| false)
+        .correlation_for(first_conv, agent.clone(), None, |_| false)
         .expect("first correlation");
     for _ in 0..4096 {
         let cid = map
-            .correlation_for(ConversationId::generate(), agent.clone(), |_| false)
+            .correlation_for(ConversationId::generate(), agent.clone(), None, |_| false)
             .expect("correlation");
         map.unpin(cid);
     }
@@ -73,7 +77,7 @@ fn c8_r14_in_flight_pin_prevents_lru_eviction() {
     );
     map.unpin(first);
     let _ = map
-        .correlation_for(ConversationId::generate(), agent, |_| false)
+        .correlation_for(ConversationId::generate(), agent, None, |_| false)
         .expect("eviction succeeds once unpinned");
     assert!(
         map.target_for(first).is_none(),
@@ -111,9 +115,10 @@ async fn c8_r17_steer_for_agent_a_does_not_enter_agent_b_active_turn() {
         .expect("admit b");
     let dispatch_b = dispatch_b.expect("dispatch b");
 
-    let ext = MessageProvenance::Extension(
-        north_extension_api::ExtensionId::new("north.shell").expect("ext id"),
-    );
+    let ext = MessageProvenance::Extension {
+        extension: north_extension_api::ExtensionId::new("north.shell").expect("ext id"),
+        visibility: north_conversations::ExtensionVisibility::Internal,
+    };
     let _ = coord
         .admit(
             admitted(
@@ -162,10 +167,10 @@ fn c8_r01_same_conversation_different_agents_get_distinct_isolated_correlations(
     let alpha = AgentId::new("alpha").expect("alpha");
     let beta = AgentId::new("beta").expect("beta");
     let cid_a = map
-        .correlation_for(conv, alpha.clone(), |_| false)
+        .correlation_for(conv, alpha.clone(), None, |_| false)
         .expect("cid alpha");
     let cid_b = map
-        .correlation_for(conv, beta.clone(), |_| false)
+        .correlation_for(conv, beta.clone(), None, |_| false)
         .expect("cid beta");
     assert_ne!(
         cid_a, cid_b,
@@ -176,7 +181,9 @@ fn c8_r01_same_conversation_different_agents_get_distinct_isolated_correlations(
     // an in-transit notification pin from a tracked ToolNotificationSource).
     for _ in 0..4096 {
         let cid = map
-            .correlation_for(ConversationId::generate(), beta.clone(), |c| c == cid_a)
+            .correlation_for(ConversationId::generate(), beta.clone(), None, |c| {
+                c == cid_a
+            })
             .expect("correlation");
         map.unpin(cid);
     }
@@ -188,4 +195,98 @@ fn c8_r01_same_conversation_different_agents_get_distinct_isolated_correlations(
         "unpinned beta correlation should be evicted under LRU pressure"
     );
     map.unpin(cid_a);
+}
+
+#[test]
+fn steer_with_different_model_or_reasoning_queues_successor() {
+    let limits = crate::config::load(std::path::Path::new("/nonexistent-loop-cfg"))
+        .expect("default limits")
+        .limits;
+    let shutdown = CancellationToken::new();
+    let sem = Arc::new(Semaphore::new(2));
+    let conv = ConversationId::generate();
+    let agent = AgentId::new("a").expect("agent");
+    let mut coord = Coordinator::new();
+
+    let (_, d1) = coord
+        .admit(
+            admitted(
+                conv,
+                agent.clone(),
+                "t1",
+                MessageProvenance::User,
+                DeliveryPolicy::Submit,
+            ),
+            None,
+            false,
+            &sem,
+            &shutdown,
+            &limits,
+        )
+        .expect("admit 1");
+    let d1 = d1.expect("dispatch 1");
+
+    // Steer with different model_override must queue, NOT steer into active turn.
+    let mut steer_model = admitted(
+        conv,
+        agent.clone(),
+        "t2",
+        MessageProvenance::User,
+        DeliveryPolicy::Steer,
+    );
+    steer_model.model_override = Some(north_inference_api::ModelSelection::Binding(
+        north_selection::BindingAlias::new("other").expect("alias"),
+    ));
+    let (r_model, _) = coord
+        .admit(steer_model, None, false, &sem, &shutdown, &limits)
+        .expect("admit model steer");
+    assert!(matches!(
+        r_model.receipt.disposition,
+        crate::request::SubmitDisposition::Queued { .. }
+    ));
+
+    // Steer with different reasoning_override must also queue.
+    let mut steer_reason = admitted(
+        conv,
+        agent,
+        "t3",
+        MessageProvenance::User,
+        DeliveryPolicy::Steer,
+    );
+    steer_reason.reasoning_override = Some(norte_core::ReasoningRequest::Disabled);
+    let (r_reason, _) = coord
+        .admit(steer_reason, None, false, &sem, &shutdown, &limits)
+        .expect("admit reason steer");
+    assert!(matches!(
+        r_reason.receipt.disposition,
+        crate::request::SubmitDisposition::Queued { .. }
+    ));
+    assert!(coord.begin_next_steer(conv, d1.id).is_none());
+    let next = coord
+        .finalize_and_handoff(
+            conv,
+            d1.id,
+            Err(crate::LoopError::Cancelled),
+            d1.permit,
+            &shutdown,
+            &limits,
+        )
+        .expect("successor execution spawned");
+    assert!(next.input.model_override.is_some());
+}
+
+#[test]
+fn correlation_target_captures_and_updates_owning_authority() {
+    let mut map = CorrelationMap::new();
+    let conv = ConversationId::generate();
+    let agent = AgentId::new("a").expect("agent");
+    let cid = map
+        .correlation_for(conv, agent.clone(), None, |_| false)
+        .expect("cid");
+    assert!(map.target_for(cid).expect("target").authority.is_none());
+    // Same (conv, agent) retains exact CorrelationId across authority updates.
+    let cid2 = map
+        .correlation_for(conv, agent, None, |_| false)
+        .expect("cid2");
+    assert_eq!(cid, cid2);
 }

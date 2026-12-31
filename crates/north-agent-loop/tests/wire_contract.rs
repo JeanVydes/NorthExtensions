@@ -8,7 +8,7 @@ use north_agent_loop::wire_contract::{
 #[test]
 fn contract_identity_and_schema_actions_are_stable() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(EXECUTE_NAME, "north.agent-loop.execute");
-    assert_eq!(EXECUTE_VERSION, "0.2.0");
+    assert_eq!(EXECUTE_VERSION, "0.3.0");
     let input = serde_json::to_string(&execute_input_schema())?;
     for action in [
         "run",

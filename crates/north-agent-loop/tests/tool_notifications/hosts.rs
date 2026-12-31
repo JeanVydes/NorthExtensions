@@ -114,9 +114,9 @@ fn build_registrations() -> R<Vec<Registration>> {
                 "example.loop-consumer",
                 &[],
                 &[
-                    ("north.agent-loop.execute", "=0.2.0"),
+                    ("north.agent-loop.execute", "=0.3.0"),
                     ("north.agent-loop.external-input", "=0.1.0"),
-                    ("north.conversations.store", "=0.2.0"),
+                    ("north.conversations.store", "=0.3.0"),
                 ],
             )?,
             None,
@@ -127,7 +127,7 @@ fn build_registrations() -> R<Vec<Registration>> {
             manifest(
                 "example.allowed-notifier",
                 &[
-                    ("north.tools.notifications", "0.1.0"),
+                    ("north.tools.notifications", "0.2.0"),
                     ("north.tools.provider", "1.0.0"),
                 ],
                 &[],
@@ -139,7 +139,7 @@ fn build_registrations() -> R<Vec<Registration>> {
         Registration::new(
             manifest(
                 "example.denied-notifier",
-                &[("north.tools.notifications", "0.1.0")],
+                &[("north.tools.notifications", "0.2.0")],
                 &[],
             )?,
             None,

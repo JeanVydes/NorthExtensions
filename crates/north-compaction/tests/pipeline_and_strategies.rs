@@ -58,7 +58,10 @@ async fn c9_w02_boundary_compaction_preserves_policy_and_suffix_and_usage() -> R
     assert_eq!(transition.replacement[0].message.role, Role::Developer);
     assert_eq!(
         transition.replacement[1].provenance,
-        MessageProvenance::Extension(support::origin()?)
+        MessageProvenance::Extension {
+            extension: support::origin()?,
+            visibility: north_conversations::ExtensionVisibility::Internal
+        }
     );
     let cu = transition
         .compaction_usage

@@ -52,6 +52,10 @@ async fn start_fixture(
 }
 
 #[tokio::test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "verifies authenticated external provenance and isolation end-to-end"
+)]
 async fn external_input_stamps_host_authenticated_provenance_and_isolates_ownership() -> R {
     let gate = Arc::new(inference::Gate::default());
     let (fixture, conv, _) = start_fixture(
@@ -140,7 +144,7 @@ async fn external_input_stamps_host_authenticated_provenance_and_isolates_owners
     assert_eq!(outcome.termination, RunTermination::Completed);
 
     // Verify stored JSONL preserves native Role::User AND host-authenticated
-    // MessageProvenance::Extension("example.loop-consumer").
+    // MessageProvenance::Extension { extension: "example.loop-consumer", visibility: north_conversations::ExtensionVisibility::Internal }.
     let store = fixture.read_store()?;
     let snap = store
         .head(conv, &Wait::new(Duration::from_secs(5)))?
@@ -155,7 +159,10 @@ async fn external_input_stamps_host_authenticated_provenance_and_isolates_owners
             &Wait::new(Duration::from_secs(5)),
         )?
         .entries;
-    let expected_prov = MessageProvenance::Extension(ExtensionId::new("example.loop-consumer")?);
+    let expected_prov = MessageProvenance::Extension {
+        extension: ExtensionId::new("example.loop-consumer")?,
+        visibility: north_conversations::ExtensionVisibility::Internal,
+    };
     let ext_entries: Vec<_> = entries
         .iter()
         .filter(|e| e.provenance == expected_prov)
@@ -188,6 +195,8 @@ async fn queued_work_on_busy_conversation_never_starves_independent_conversation
         .submit(SubmitRequest {
             conversation: conv_a,
             agent: None,
+            model_override: None,
+            reasoning_override: None,
             input: InputId::generate(),
             operation: OperationId::generate(),
             item: ItemId::generate(),
@@ -208,6 +217,8 @@ async fn queued_work_on_busy_conversation_never_starves_independent_conversation
             .submit(SubmitRequest {
                 conversation: conv_a,
                 agent: None,
+                model_override: None,
+                reasoning_override: None,
                 input: InputId::generate(),
                 operation: OperationId::generate(),
                 item: ItemId::generate(),
@@ -225,6 +236,8 @@ async fn queued_work_on_busy_conversation_never_starves_independent_conversation
         .submit(SubmitRequest {
             conversation: conv_a,
             agent: None,
+            model_override: None,
+            reasoning_override: None,
             input: InputId::generate(),
             operation: OperationId::generate(),
             item: ItemId::generate(),
@@ -240,6 +253,8 @@ async fn queued_work_on_busy_conversation_never_starves_independent_conversation
     let b_req = SubmitRequest {
         conversation: conv_b,
         agent: None,
+        model_override: None,
+        reasoning_override: None,
         input: b_input,
         operation: OperationId::generate(),
         item: ItemId::generate(),

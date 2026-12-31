@@ -29,6 +29,10 @@ fn sample_evidence(call: CallId) -> Check<MessageEvidence> {
 }
 
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "verifies evidence persistence across fork, revert, and deletion in one scenario"
+)]
 fn evidence_survives_fork_revert_and_source_deletion() -> Check {
     let (_directory, store) = temp_store()?;
     let source = ConversationId::generate();
@@ -44,9 +48,10 @@ fn evidence_survives_fork_revert_and_source_deletion() -> Check {
             messages: vec![NewMessage {
                 id: item,
                 message: message.clone(),
-                provenance: MessageProvenance::Extension(north_extension_api::ExtensionId::new(
-                    "example.provider",
-                )?),
+                provenance: MessageProvenance::Extension {
+                    extension: north_extension_api::ExtensionId::new("example.provider")?,
+                    visibility: north_conversations::ExtensionVisibility::Internal,
+                },
                 evidence: evidence.clone(),
             }],
         },
@@ -107,7 +112,10 @@ fn evidence_survives_fork_revert_and_source_deletion() -> Check {
     assert_eq!(reverted_entry.evidence, evidence);
     assert_eq!(
         reverted_entry.provenance,
-        MessageProvenance::Extension(north_extension_api::ExtensionId::new("example.provider")?)
+        MessageProvenance::Extension {
+            extension: north_extension_api::ExtensionId::new("example.provider")?,
+            visibility: north_conversations::ExtensionVisibility::Internal
+        }
     );
     store.delete(writer, &wait())?;
     let entries = read_all(&store, fork, SegmentId::root(fork))?;
@@ -116,7 +124,10 @@ fn evidence_survives_fork_revert_and_source_deletion() -> Check {
     assert_eq!(entry.evidence, evidence);
     assert_eq!(
         entry.provenance,
-        MessageProvenance::Extension(north_extension_api::ExtensionId::new("example.provider")?)
+        MessageProvenance::Extension {
+            extension: north_extension_api::ExtensionId::new("example.provider")?,
+            visibility: north_conversations::ExtensionVisibility::Internal
+        }
     );
     assert!(
         entry

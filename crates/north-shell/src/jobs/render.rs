@@ -87,3 +87,19 @@ pub(super) fn format_completion(id: JobId, output: &ShellOutput) -> String {
         PlainShellRenderer.render(output)
     )
 }
+
+pub(super) fn bound_command(script: &str) -> String {
+    const MAX_BYTES: usize = 1024;
+    if script.len() <= MAX_BYTES {
+        return script.to_owned();
+    }
+    let mut end = 0;
+    for (idx, ch) in script.char_indices() {
+        let next = idx.saturating_add(ch.len_utf8());
+        if next > MAX_BYTES {
+            break;
+        }
+        end = next;
+    }
+    script.get(..end).unwrap_or_default().to_owned()
+}

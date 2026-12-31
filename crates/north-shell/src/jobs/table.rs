@@ -17,6 +17,8 @@ pub(super) struct TerminalSnapshot {
     pub(super) detached: bool,
     pub(super) mode: ShellMode,
     pub(super) pid: Option<u32>,
+    pub(super) call_id: Option<String>,
+    pub(super) command: String,
 }
 
 pub(super) enum JobState {
@@ -45,6 +47,8 @@ pub(super) enum JobState {
 pub(super) struct JobEntry {
     pub(super) id: JobId,
     pub(super) correlation: Option<CorrelationId>,
+    pub(super) call_id: Option<String>,
+    pub(super) command: String,
     pub(super) done_tx: watch::Sender<Option<TerminalSnapshot>>,
     pub(super) state: JobState,
 }
@@ -104,10 +108,16 @@ impl JobTable {
         self.order.push_front(id);
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "records failed job identity, correlation, call_id, and bounded command together"
+    )]
     pub(super) fn insert_failed(
         &mut self,
         id: JobId,
         correlation: Option<CorrelationId>,
+        call_id: Option<String>,
+        command: String,
         mode: ShellMode,
         output: Arc<ShellOutput>,
         config: &ShellConfig,
@@ -118,6 +128,8 @@ impl JobTable {
             detached: false,
             mode,
             pid: None,
+            call_id: call_id.clone(),
+            command: command.clone(),
         };
         let (done_tx, _) = watch::channel(Some(snap));
         self.increment_correlation(correlation);
@@ -126,6 +138,8 @@ impl JobTable {
             JobEntry {
                 id,
                 correlation,
+                call_id,
+                command,
                 done_tx,
                 state: JobState::Finished {
                     output,
@@ -170,6 +184,8 @@ impl JobTable {
                 detached: detached_ever,
                 mode,
                 pid,
+                call_id: entry.call_id.clone(),
+                command: entry.command.clone(),
             };
             // Deliver canonical terminal snapshot before eviction can run.
             let _ = entry.done_tx.send(Some(snap));

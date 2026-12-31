@@ -82,7 +82,10 @@ async fn p1_1_post_compaction_ignores_stale_suffix_usage_until_new_turn_commits(
                 NewMessage {
                     id: ItemId::generate(),
                     message: Message::user("[compacted summary]"),
-                    provenance: MessageProvenance::Extension(ExtensionId::new("north.compaction")?),
+                    provenance: MessageProvenance::Extension {
+                        extension: ExtensionId::new("north.compaction")?,
+                        visibility: north_conversations::ExtensionVisibility::Internal,
+                    },
                     evidence: MessageEvidence::default(),
                 },
                 NewMessage {

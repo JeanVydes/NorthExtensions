@@ -8,7 +8,7 @@ description = "Conversational agent execution over agents, conversations, tools 
 extension_api = "0.1.0"
 
 [provides."north.agent-loop.execute"]
-version = "0.2.0"
+version = "0.3.0"
 
 [provides."north.agent-loop.external-input"]
 version = "0.1.0"
@@ -18,7 +18,7 @@ version = "0.1.0"
 cardinality = "exactly-one"
 
 [requires."north.conversations.store"]
-version = "0.2.0"
+version = "0.3.0"
 cardinality = "exactly-one"
 
 [requires."north.inference.catalog"]
@@ -34,7 +34,7 @@ version = "0.1.0"
 cardinality = "exactly-one"
 
 [requires."north.session.binding"]
-version = "0.1.0"
+version = "0.2.0"
 cardinality = "exactly-one"
 
 [requires."north.tools.provider"]
@@ -42,7 +42,7 @@ version = "1.0.0"
 cardinality = "zero-or-more"
 
 [requires."north.tools.notifications"]
-version = "0.1.0"
+version = "0.2.0"
 cardinality = "zero-or-more"
 
 [requires."north.agent-loop.context-manager"]

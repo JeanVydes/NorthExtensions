@@ -54,6 +54,7 @@ pub(super) async fn maybe_compact(
     let successor = transition.successor;
     match apply_transition(storage, state, seen, transition, wait, context).await {
         Ok(()) => {
+            super::context_budget::emit(context, resolved, state, None, "compaction");
             manager
                 .notify_applied(conversation, operation_id, successor)
                 .await;

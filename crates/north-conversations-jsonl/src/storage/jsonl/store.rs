@@ -18,8 +18,8 @@ use std::sync::Arc;
 /// Transactional JSONL conversation store rooted at one plugin directory.
 #[derive(Debug)]
 pub struct JsonlStore {
-    layout: Layout,
-    config: StorageConfig,
+    pub(super) layout: Layout,
+    pub(super) config: StorageConfig,
     token: Arc<StoreToken>,
 }
 
@@ -45,6 +45,7 @@ impl JsonlStore {
             ensure_plain_dir(&dir)?;
         }
         crate::storage::jsonl::recovery::complete_retired(&layout);
+        crate::storage::jsonl::migrate_plan::replay_migration_plans(&layout);
         Ok(Self {
             layout,
             config,

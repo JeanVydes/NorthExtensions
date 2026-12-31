@@ -59,12 +59,17 @@ impl ExternalInput for ScopedExternalInput {
         self.authorize(request.conversation)?;
         validate_user_message(&request.message)?;
         validate_policy(request.delivery, request.wake)?;
-        let provenance = MessageProvenance::Extension(self.extension.clone());
+        let provenance = MessageProvenance::Extension {
+            extension: self.extension.clone(),
+            visibility: north_conversations::ExtensionVisibility::Internal,
+        };
         Ok(self
             .inner
             .admit_input(
                 request.conversation,
                 request.agent,
+                None,
+                None,
                 request.input,
                 request.operation,
                 request.item,
@@ -85,7 +90,10 @@ impl ExternalInput for ScopedExternalInput {
         input: InputId,
     ) -> Result<RemovePendingOutcome, LoopError> {
         self.authorize(conversation)?;
-        let owner = MessageProvenance::Extension(self.extension.clone());
+        let owner = MessageProvenance::Extension {
+            extension: self.extension.clone(),
+            visibility: north_conversations::ExtensionVisibility::Internal,
+        };
         self.inner.remove_pending_owned(conversation, input, &owner)
     }
 }

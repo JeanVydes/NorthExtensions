@@ -14,10 +14,131 @@
 //!   the binding declares `Feature::PromptCacheKey`.
 
 use crate::limits::LoopLimits;
-use norte_core::{CacheKey, CacheMechanism, Digest, Feature, Message, ModelRequest, Role};
+use norte_core::{
+    CacheKey, CacheMechanism, Digest, Feature, Message, ModelRequest, Part, ReasoningRequest,
+    ReasoningVisibility, Role,
+};
 use north_agents::ResolvedAgent;
 use north_conversations::{ConversationId, MessageEvidence};
-use north_inference_api::{InferenceRequest, MessageProof};
+use north_inference_api::{BindingDescriptor, InferenceRequest, MessageProof};
+
+/// Projects one historical message for `target_binding` and `target_reasoning`
+/// without mutating canonical stored history.
+///
+/// Returns `(projected_message, include_continuity_proof)`.
+///
+/// Fail-closed policy:
+/// - Continuity detection is recursive over `Part::ToolResult` via
+///   `Part::has_continuity`. If the message carries any continuity token
+///   (top-level or nested), it is kept verbatim with its `MessageProof` only
+///   when `same_model && has_evidence_proof && reasoning_enabled`. Otherwise
+///   continuity is stripped recursively, every `Part::Reasoning` (top-level or
+///   nested) is dropped, and the proof is omitted.
+/// - Without continuity, `Part::Reasoning` (top-level or nested) is kept only
+///   when `same_model && reasoning_enabled && visibility == ReasoningVisibility::Full`;
+///   an attached `MessageProof` is forwarded only when projection leaves the
+///   message completely unchanged (`projected == *message`).
+fn strip_part_reasoning(part: Part, keep_full_reasoning: bool) -> Option<Part> {
+    match part {
+        Part::Reasoning(r) => (keep_full_reasoning && r.visibility == ReasoningVisibility::Full)
+            .then_some(Part::Reasoning(r)),
+        Part::ToolResult(mut res) => {
+            res.parts = res
+                .parts
+                .into_iter()
+                .filter_map(|nested| strip_part_reasoning(nested, keep_full_reasoning))
+                .collect();
+            Some(Part::ToolResult(res))
+        }
+        other => Some(other),
+    }
+}
+
+pub(crate) fn project_message_for_target(
+    message: &Message,
+    has_evidence_proof: bool,
+    target_binding: &BindingDescriptor,
+    target_reasoning: ReasoningRequest,
+) -> (Message, bool) {
+    let same_model = message
+        .origin
+        .as_ref()
+        .is_some_and(|origin| origin.model == target_binding.model);
+    let reasoning_enabled = target_binding.capabilities.reasoning().supported()
+        && target_reasoning != ReasoningRequest::Disabled;
+    let has_continuity = message.parts.iter().any(Part::has_continuity);
+    if has_continuity {
+        if same_model && has_evidence_proof && reasoning_enabled {
+            return (message.clone(), true);
+        }
+        let mut projected = message.clone();
+        projected.parts = projected
+            .parts
+            .into_iter()
+            .filter_map(|part| strip_part_reasoning(part.without_continuity(), false))
+            .collect();
+        return (projected, false);
+    }
+    let mut projected = message.clone();
+    projected.parts = projected
+        .parts
+        .into_iter()
+        .filter_map(|part| strip_part_reasoning(part, same_model && reasoning_enabled))
+        .collect();
+    let unchanged = projected == *message;
+    (projected, has_evidence_proof && unchanged)
+}
+
+/// Projects `history` and `evidence` into native messages after the leading
+/// system message (starting at index `1`), returning `(messages, continuity,
+/// critical_prefix_len)`.
+pub(crate) fn project_history(
+    history: &[Message],
+    evidence: &[MessageEvidence],
+    binding: &BindingDescriptor,
+    reasoning: ReasoningRequest,
+    system_message: Message,
+) -> (Vec<Message>, Vec<MessageProof>, usize) {
+    let mut messages = Vec::with_capacity(history.len().saturating_add(1));
+    let mut continuity = Vec::new();
+    messages.push(system_message);
+    let mut critical_prefix_len = 1_usize;
+    let mut saw_ephemeral = false;
+    for (idx, message) in history.iter().enumerate() {
+        let proof = evidence
+            .get(idx)
+            .and_then(|entry| entry.continuity.as_ref());
+        let (projected, include_proof) =
+            project_message_for_target(message, proof.is_some(), binding, reasoning);
+        if projected.parts.is_empty() {
+            continue;
+        }
+        let target_index = messages.len();
+        let is_ephemeral = projected.is_ephemeral();
+        let role = projected.role;
+        let has_calls = projected.has_tool_calls();
+        let no_results = projected.tool_results().is_empty();
+        messages.push(projected);
+        if !saw_ephemeral {
+            if is_ephemeral
+                && !matches!(role, Role::System | Role::Developer)
+                && !has_calls
+                && no_results
+            {
+                saw_ephemeral = true;
+            } else {
+                critical_prefix_len = critical_prefix_len.saturating_add(1);
+            }
+        }
+        if include_proof && let Some(proof) = proof {
+            continuity.push(MessageProof {
+                index: target_index,
+                proof: proof.clone(),
+            });
+        }
+    }
+    (messages, continuity, critical_prefix_len)
+}
 
 /// Builds one native inference request from the conversation identity, resolved
 /// agent, and committed-plus-current history while preserving exact chronology.
@@ -31,37 +152,13 @@ pub(crate) fn inference_request(
     let definition = resolved.definition();
     let binding = resolved.binding();
     let capabilities = &binding.capabilities;
-
-    let mut messages = Vec::with_capacity(history.len().saturating_add(1));
-    let mut continuity = Vec::new();
-    messages.push(Message::system(definition.instructions.as_str()));
-
-    let mut critical_prefix_len = 1_usize;
-    let mut saw_ephemeral = false;
-    for (idx, message) in history.iter().enumerate() {
-        let target_index = messages.len();
-        messages.push(message.clone());
-        if !saw_ephemeral {
-            if message.is_ephemeral()
-                && !matches!(message.role, Role::System | Role::Developer)
-                && !message.has_tool_calls()
-                && message.tool_results().is_empty()
-            {
-                saw_ephemeral = true;
-            } else {
-                critical_prefix_len = critical_prefix_len.saturating_add(1);
-            }
-        }
-        if let Some(proof) = evidence
-            .get(idx)
-            .and_then(|entry| entry.continuity.as_ref())
-        {
-            continuity.push(MessageProof {
-                index: target_index,
-                proof: proof.clone(),
-            });
-        }
-    }
+    let (messages, continuity, critical_prefix_len) = project_history(
+        history,
+        evidence,
+        binding,
+        definition.reasoning,
+        Message::system(definition.instructions.as_str()),
+    );
 
     let mut request = ModelRequest::new(binding.model.clone(), messages);
     request.params = definition.generation.clone();
@@ -152,3 +249,7 @@ pub(crate) fn stable_prefix_digest(req: &InferenceRequest) -> Option<Digest> {
         .ok()
         .map(|bytes| Digest::of(&bytes))
 }
+
+#[cfg(test)]
+#[path = "projection_tests.rs"]
+mod tests;

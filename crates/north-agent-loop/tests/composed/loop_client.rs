@@ -125,7 +125,7 @@ pub(super) async fn call_raw<I: Serialize, O: for<'de> Deserialize<'de>>(
         id: invocation_id,
         contract: OperationContractId {
             name: ExtensionName::new("north.agent-loop.execute")?,
-            version: ContractVersion::new("0.2.0")?,
+            version: ContractVersion::new("0.3.0")?,
         },
         resource: ResourceRef::Session(binding.session.clone()),
         input,

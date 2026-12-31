@@ -95,6 +95,8 @@ impl Setup {
                     SubmitRequest {
                         conversation,
                         agent: None,
+                        model_override: None,
+                        reasoning_override: None,
                         operation: OperationId::generate(),
                         item: ItemId::generate(),
                         input: InputId::generate(),
@@ -149,6 +151,8 @@ async fn writers_for_the_same_conversation_serialize() -> R {
         .submit(SubmitRequest {
             conversation: setup.first,
             agent: None,
+            model_override: None,
+            reasoning_override: None,
             operation: OperationId::generate(),
             item: ItemId::generate(),
             input: second_input,

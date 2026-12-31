@@ -91,6 +91,10 @@ pub enum LoopError {
     /// An agent definition could not be resolved.
     #[error("agent resolution failed")]
     Resolution(#[source] Arc<north_agents::AgentResolutionError>),
+    /// A requested model or reasoning override is incompatible with the
+    /// resolved binding's capabilities.
+    #[error("{0}")]
+    IncompatibleOverride(String),
     /// Tool discovery or composition failed.
     #[error("tool discovery failed")]
     Discovery(#[source] Arc<north_tools::ToolCompositionError>),
@@ -133,6 +137,7 @@ impl fmt::Debug for LoopError {
             Self::DeadlineExceeded => "DeadlineExceeded",
             Self::OutcomeUnknown => "OutcomeUnknown",
             Self::Resolution(_) => "Resolution",
+            Self::IncompatibleOverride(_) => "IncompatibleOverride",
             Self::Discovery(_) => "Discovery",
             Self::Inference(_) => "Inference",
             Self::ToolExecution(_) => "ToolExecution",

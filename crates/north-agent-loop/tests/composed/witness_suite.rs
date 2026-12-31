@@ -146,8 +146,14 @@ pub(super) async fn run_primary_witnesses(
     let page = observe(&mut c2, &b2, &w04_exec).await?;
     page.check_tool_batch()?;
     let b_entries = entries(conversations, conv_b)?;
-    let tool_ext = MessageProvenance::Extension(ExtensionId::new("example.tool-provider-a")?);
-    let loop_ext = MessageProvenance::Extension(ExtensionId::new("north.agent-loop")?);
+    let tool_ext = MessageProvenance::Extension {
+        extension: ExtensionId::new("example.tool-provider-a")?,
+        visibility: north_conversations::ExtensionVisibility::Internal,
+    };
+    let loop_ext = MessageProvenance::Extension {
+        extension: ExtensionId::new("north.agent-loop")?,
+        visibility: north_conversations::ExtensionVisibility::Internal,
+    };
     assert!(b_entries.iter().any(|e| {
         e.provenance == tool_ext
             && e.message.parts.iter().any(|p| {

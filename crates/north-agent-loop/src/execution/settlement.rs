@@ -119,6 +119,7 @@ async fn commit_settlement(
         context.record.emit(ObservationEvent::ToolSettled {
             call_id: *call_id,
             status: kind,
+            duration_ms: 0,
         });
     }
     Ok(())

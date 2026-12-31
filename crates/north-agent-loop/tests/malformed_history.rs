@@ -69,10 +69,13 @@ async fn malformed_causal_histories_are_rejected_without_inference() -> R {
                                 north_conversations::MessageProvenance::Model
                             }
                             norte_core::Role::Tool => {
-                                north_conversations::MessageProvenance::Extension(
-                                    north_extension_api::ExtensionId::new("example.provider")
-                                        .expect("valid extension id"),
-                                )
+                                north_conversations::MessageProvenance::Extension {
+                                    extension: north_extension_api::ExtensionId::new(
+                                        "example.provider",
+                                    )
+                                    .expect("valid extension id"),
+                                    visibility: north_conversations::ExtensionVisibility::Internal,
+                                }
                             }
                             _ => north_conversations::MessageProvenance::User,
                         };
@@ -92,6 +95,8 @@ async fn malformed_causal_histories_are_rejected_without_inference() -> R {
                 SubmitRequest {
                     conversation,
                     agent: None,
+                    model_override: None,
+                    reasoning_override: None,
                     operation: OperationId::generate(),
                     item: ItemId::generate(),
                     input: InputId::generate(),

@@ -50,7 +50,10 @@ async fn h29_rejects_replacement_omitting_developer_policy() -> R {
                 NewMessage {
                     id: ItemId::generate(),
                     message: Message::user("[summary missing Policy B]"),
-                    provenance: MessageProvenance::Extension(comp_ext.clone()),
+                    provenance: MessageProvenance::Extension {
+                        extension: comp_ext.clone(),
+                        visibility: north_conversations::ExtensionVisibility::Internal,
+                    },
                     evidence: MessageEvidence::default(),
                 },
             ],

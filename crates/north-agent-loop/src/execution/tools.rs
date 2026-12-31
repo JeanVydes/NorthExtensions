@@ -74,6 +74,7 @@ pub(super) async fn execute(
     let correlation_pin = service.inner.correlation_for(
         state.snapshot.conversation_id,
         resolved.definition().id.clone(),
+        context.record.authority.clone(),
     )?;
     let base = ToolContext::new()
         .with_correlation(correlation_pin.id())
@@ -111,6 +112,7 @@ pub(super) async fn execute(
 
         let after_this = calls.get(index.saturating_add(1)..).unwrap_or(&[]);
         let call_id = call.call_id;
+        let started_at = std::time::Instant::now();
         let mut provenance = None;
         let mut stopped_during_call = false;
         let (result, status_kind) = match resolved.tools().identity(&call.name) {
@@ -206,11 +208,14 @@ pub(super) async fn execute(
                             .await?;
                             return finish_stop(&stopped_err, termination);
                         }
-                        super::settlement::failed_call(
-                            service, storage, state, call_id, after_this, context,
+                        let (part, started) = super::tool_error::settle_error(
+                            service, storage, state, call_id, after_this, context, error,
                         )
                         .await?;
-                        return Err(LoopError::ToolExecution(Arc::new(error)));
+                        if !started {
+                            provenance = None;
+                        }
+                        (part, ToolSettlementKind::Failed)
                     }
                 }
             }
@@ -221,7 +226,10 @@ pub(super) async fn execute(
             .checked_add(1)
             .ok_or(LoopError::RequestLimit)?;
         let message_provenance = match &provenance {
-            Some(tool_id) => MessageProvenance::Extension(tool_id.extension.clone()),
+            Some(tool_id) => MessageProvenance::Extension {
+                extension: tool_id.extension.clone(),
+                visibility: north_conversations::ExtensionVisibility::Internal,
+            },
             None => loop_provenance()?,
         };
         let evidence = tool_authority::evidence(call_id, provenance)?;
@@ -238,9 +246,11 @@ pub(super) async fn execute(
             false,
         )
         .await?;
+        let duration_ms = u64::try_from(started_at.elapsed().as_millis()).unwrap_or(u64::MAX);
         context.record.emit(ObservationEvent::ToolSettled {
             call_id,
             status: status_kind,
+            duration_ms,
         });
 
         if stopped_during_call || context.check().is_err() {

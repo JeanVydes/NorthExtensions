@@ -198,7 +198,7 @@ fn validate_replacement_item(
         *last_policy_idx = Some(idx);
         return Ok(());
     }
-    if !matches!(item.provenance, MessageProvenance::Extension(_)) {
+    if !matches!(item.provenance, MessageProvenance::Extension { .. }) {
         return Err("synthetic replacement must carry extension provenance");
     }
     if item.message.parts.iter().any(|part| {

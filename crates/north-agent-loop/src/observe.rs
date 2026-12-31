@@ -46,6 +46,26 @@ pub enum ToolSettlementKind {
     NotExecuted,
 }
 
+/// Output stream carrying a bounded tool progress chunk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ToolStreamKind {
+    /// Standard output stream.
+    Stdout,
+    /// Standard error stream.
+    Stderr,
+}
+
+/// Accuracy classification of a reported context budget update.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BudgetConfidence {
+    /// Directly backed by provider token usage for the current envelope.
+    Exact,
+    /// Estimated from encoded message size without matching provider usage.
+    Estimated,
+    /// Context limit is unavailable from binding capabilities.
+    Unavailable,
+}
+
 /// One typed event in an execution's bounded observation stream.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -120,6 +140,8 @@ pub enum ObservationEvent {
     ToolProgress {
         /// Native tool-call identity.
         call_id: CallId,
+        /// Output stream producing this chunk.
+        stream: ToolStreamKind,
         /// Bounded progress text.
         message: String,
     },
@@ -129,6 +151,8 @@ pub enum ObservationEvent {
         call_id: CallId,
         /// Settled classification.
         status: ToolSettlementKind,
+        /// Observed wall-clock duration in milliseconds.
+        duration_ms: u64,
     },
     /// A pending steered/queued input was atomically committed into the
     /// execution.
@@ -150,6 +174,21 @@ pub enum ObservationEvent {
         strategy: crate::ContextStrategyKind,
         /// Separate compaction inference usage when reported.
         compaction_usage: Option<Usage>,
+    },
+    /// Context budget estimate updated on resolution, usage, or compaction.
+    ContextBudgetUpdated {
+        /// Observed or estimated tokens used.
+        used_tokens: Option<u64>,
+        /// Maximum context window tokens declared by the binding.
+        limit_tokens: Option<u64>,
+        /// Remaining context window tokens, when both used and limit are known.
+        remaining_tokens: Option<u64>,
+        /// Percentage of context window used, when computable.
+        percent_used: Option<u16>,
+        /// Confidence classification.
+        confidence: BudgetConfidence,
+        /// Update source (`resolution`, `usage`, `compaction`).
+        source: &'static str,
     },
     /// Cumulative observed usage across attempts updated.
     UsageUpdated {
