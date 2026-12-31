@@ -16,7 +16,7 @@ serde = { workspace = true, features = ["derive"] }
 toml.workspace = true
 
 [dev-dependencies]
-north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "c1b382e011a98b422fdb0fa40990da02e176af18", version = "=0.1.0" }
+north-extension-host = { git = "https://github.com/JeanVydes/North", rev = "b400a118aaa41ffa7ec5be19c5a009571c7bae76", version = "=0.1.0" }
 tempfile.workspace = true
 tokio.workspace = true
 serde_json.workspace = true
