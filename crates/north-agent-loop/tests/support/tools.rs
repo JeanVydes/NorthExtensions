@@ -246,10 +246,13 @@ impl AnyFunction for Echo {
                 () = tokio::time::sleep(duration) => {}
             }
         }
-        let text = arguments
-            .get("text")
-            .and_then(Value::as_str)
-            .ok_or_else(|| norte_core::Error::InvalidInput("missing text".to_owned()))?;
+        let Some(text) = arguments.get("text").and_then(Value::as_str) else {
+            let tool = norte_core::ToolName::new(&self.tool)?;
+            return Err(norte_core::Error::InvalidToolArguments {
+                tool,
+                reason: "missing required field `text`".to_owned(),
+            });
+        };
         let mut record = self
             .calls
             .lock()
@@ -257,7 +260,7 @@ impl AnyFunction for Echo {
         writeln!(record, "{text}")
             .map_err(|_| norte_core::Error::InvalidInput("call record failed".to_owned()))?;
         if self.fail {
-            return Err(norte_core::Error::InvalidInput(
+            return Err(norte_core::Error::Other(
                 "private executor diagnostic".to_owned(),
             ));
         }

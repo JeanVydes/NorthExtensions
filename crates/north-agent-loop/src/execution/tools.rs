@@ -207,11 +207,14 @@ pub(super) async fn execute(
                             .await?;
                             return finish_stop(&stopped_err, termination);
                         }
-                        super::settlement::failed_call(
-                            service, storage, state, call_id, after_this, context,
+                        let (part, started) = super::tool_error::settle_error(
+                            service, storage, state, call_id, after_this, context, error,
                         )
                         .await?;
-                        return Err(LoopError::ToolExecution(Arc::new(error)));
+                        if !started {
+                            provenance = None;
+                        }
+                        (part, ToolSettlementKind::Failed)
                     }
                 }
             }

@@ -13,6 +13,7 @@ mod resolve;
 pub(crate) use resolve::{effort_name, prevalidate_override};
 mod settlement;
 mod tool_authority;
+mod tool_error;
 mod tool_progress;
 mod tools;
 mod turn;
