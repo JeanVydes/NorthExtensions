@@ -49,20 +49,28 @@ pub(super) async fn drive_loop(
         compaction::maybe_compact(service, storage, resolved, state, seen, wait, context).await?;
         let mut partial = None;
         let conversation_id = state.snapshot.conversation_id;
+        let resolved_blobs = super::artifacts::resolve_history_blobs(
+            storage,
+            conversation_id,
+            &state.messages,
+            wait,
+        )
+        .await?;
+        let inference_messages = resolved_blobs.as_deref().unwrap_or(&state.messages);
         let inference = inference::infer_step(
             service,
             || {
                 crate::projection::inference_request(
                     conversation_id,
                     resolved,
-                    &state.messages,
+                    inference_messages,
                     &state.evidence,
                     limits,
                 )
             },
             context,
             authority,
-            &state.messages,
+            inference_messages,
             &state.evidence,
             &mut state.usage,
             &mut partial,

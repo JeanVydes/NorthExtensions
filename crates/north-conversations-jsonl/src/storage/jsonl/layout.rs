@@ -73,6 +73,48 @@ impl Layout {
             .join(format!("{segment}.jsonl"))
     }
 
+    /// Per-conversation directory holding durable content-addressed artifacts.
+    #[must_use]
+    pub fn artifacts_dir(&self, conversation: ConversationId) -> PathBuf {
+        self.conversation_dir(conversation).join("artifacts")
+    }
+
+    /// Immutable raw bytes file for one verified artifact inside its owning conversation.
+    #[must_use]
+    pub fn artifact_data_file(
+        &self,
+        conversation: ConversationId,
+        id: &norte_core::BlobId,
+    ) -> PathBuf {
+        self.artifacts_dir(conversation).join(id.to_hex())
+    }
+
+    /// Verified JSON metadata sidecar (the atomic commit marker) for one artifact.
+    #[must_use]
+    pub fn artifact_meta_file(
+        &self,
+        conversation: ConversationId,
+        id: &norte_core::BlobId,
+    ) -> PathBuf {
+        self.artifacts_dir(conversation)
+            .join(format!("{}.meta.json", id.to_hex()))
+    }
+
+    /// Deterministic staging temp path outside `artifacts/` so partial writes never pollute it.
+    #[must_use]
+    pub fn artifact_staging_file(
+        &self,
+        conversation: ConversationId,
+        id: &norte_core::BlobId,
+        nonce: &str,
+        suffix: &str,
+    ) -> PathBuf {
+        self.staging().join(format!(
+            "art-{conversation}-{}-{nonce}{suffix}",
+            id.to_hex()
+        ))
+    }
+
     /// Logical-writer lock file of a conversation.
     #[must_use]
     pub fn writer_lock(&self, id: ConversationId) -> PathBuf {

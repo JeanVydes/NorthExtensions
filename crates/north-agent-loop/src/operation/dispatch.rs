@@ -60,6 +60,7 @@ pub(super) async fn dispatch(
                 req.reasoning_override,
             )
             .map_err(failure)?;
+            super::artifacts::prepare_message_artifacts(service, invocation, &req).await?;
             let outcome = service
                 .run_authorized(req, cancellation, Some(authority))
                 .await
@@ -96,6 +97,7 @@ pub(super) async fn dispatch(
                 req.reasoning_override,
             )
             .map_err(failure)?;
+            super::artifacts::prepare_message_artifacts(service, invocation, &req).await?;
             let receipt = service
                 .submit_authorized(req, authority)
                 .await

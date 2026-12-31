@@ -47,6 +47,7 @@ impl Extension for AgentLoopExtension {
             inference: context.require::<InferenceContract>()?,
             providers: context.require_all_with_origin::<ToolProviderContract>()?,
             context_manager: context.optional::<ContextManagerContract>()?,
+            artifact_access: context.optional::<north_operation_api::ArtifactAccessContract>()?,
         };
         let notification_sources = context.require_all_with_origin::<ToolNotificationContract>()?;
         let service = Arc::new(LoopService::new(services, config.limits, config.authority));

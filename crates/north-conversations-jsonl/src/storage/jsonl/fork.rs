@@ -17,6 +17,10 @@ use crate::storage::jsonl::transaction::SegmentBuilder;
 use north_conversations::{CommitReceipt, ForkConversation, ItemId, SegmentId, StoreError, Wait};
 
 /// Executes the fork operation.
+#[allow(
+    clippy::too_many_lines,
+    reason = "locks pair, copies prefix and artifacts, and publishes fork atomically"
+)]
 pub(crate) fn execute_fork(
     layout: &Layout,
     config: &StorageConfig,
@@ -115,6 +119,16 @@ pub(crate) fn execute_fork(
             discard_staged(layout, &staged);
             return Err(error);
         }
+    }
+    if let Err(error) = crate::storage::jsonl::artifacts_ops::copy_artifacts_into_staged(
+        layout,
+        source_conversation,
+        destination,
+        &staged.dir,
+        north_conversations::ArtifactLimits::default(),
+    ) {
+        discard_staged(layout, &staged);
+        return Err(error);
     }
     match finish(builder) {
         Ok(receipt) => Ok(Some(receipt)),

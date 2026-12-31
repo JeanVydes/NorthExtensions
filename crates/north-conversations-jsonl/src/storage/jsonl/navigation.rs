@@ -252,6 +252,16 @@ fn check_unexpected_entries(
     let _ = layout;
     let names = crate::storage::jsonl::filesystem::entry_names(dir)?;
     for name in names {
+        if name == "artifacts" {
+            let artifacts_dir = dir.join(&name);
+            crate::storage::jsonl::filesystem::ensure_plain_dir(&artifacts_dir)
+                .map_err(|_| corrupt(conversation, None, CorruptionReason::UnexpectedFile))?;
+            crate::storage::jsonl::artifacts_ops::check_artifacts_entries(
+                conversation,
+                &artifacts_dir,
+            )?;
+            continue;
+        }
         let valid = name
             .strip_suffix(".jsonl")
             .is_some_and(|stem| SegmentId::from_str(stem).is_ok());
