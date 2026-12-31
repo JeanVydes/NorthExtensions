@@ -29,6 +29,12 @@ fn wire_contract_versions_and_schemas_expose_new_fields() -> Result<(), Box<dyn 
     assert!(query_json.contains("\"action\":\"observe\""));
     assert!(serde_json::to_string(&query_input_schema())?.contains("observe"));
     assert!(serde_json::to_string(&query_output_schema())?.contains("events"));
+    assert!(
+        serde_json::from_str::<WireQueryCommand>(
+            r#"{"action":"active","conversation":"c","extra":1}"#
+        )
+        .is_err()
+    );
 
     let cmd = WireCommand::Submit {
         conversation: "01955555-5555-7555-8555-555555555555".to_owned(),

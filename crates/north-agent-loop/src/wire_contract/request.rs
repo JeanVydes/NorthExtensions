@@ -36,7 +36,7 @@ pub enum WireReasoningOverride {
     Auto,
     /// Disable reasoning explicitly (rejected when `can_disable == false`).
     Off,
-    /// Request a specific named reasoning effort (`none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`).
+    /// Request a specific named reasoning effort (`minimal`, `low`, `medium`, `high`, `xhigh`, `max`).
     Effort {
         /// Effort level string.
         effort: String,

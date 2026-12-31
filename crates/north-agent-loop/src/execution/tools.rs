@@ -74,6 +74,7 @@ pub(super) async fn execute(
     let correlation_pin = service.inner.correlation_for(
         state.snapshot.conversation_id,
         resolved.definition().id.clone(),
+        context.record.authority.clone(),
     )?;
     let base = ToolContext::new()
         .with_correlation(correlation_pin.id())

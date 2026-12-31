@@ -189,7 +189,15 @@ async fn run_body(
         release_writer(&storage, &mut state).await;
         return Err(error);
     }
-    context_budget::emit(context, &resolved, &state, "resolution");
+    let init_req = crate::projection::inference_request(
+        state.snapshot.conversation_id,
+        &resolved,
+        &state.messages,
+        &state.evidence,
+        &service.inner.limits,
+    );
+    let init_digest = crate::projection::stable_prefix_digest(&init_req);
+    context_budget::emit(context, &resolved, &state, init_digest, "resolution");
     match turn::drive_loop(
         service, &storage, &resolved, &authority, &mut state, &mut seen, &wait, context,
     )

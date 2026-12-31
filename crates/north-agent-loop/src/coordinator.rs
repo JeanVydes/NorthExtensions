@@ -171,14 +171,18 @@ impl Coordinator {
     ) -> Result<(AdmittedReceipt, Option<Dispatch>), LoopError> {
         let conv = input.conversation;
         let input_id = input.input;
-        let (active_id, finishing) = self
+        let (active_id, finishing, accepts_steer) = self
             .conversations
             .get(&conv)
-            .and_then(|slot| slot.active.as_ref().map(|a| (a.id, a.finishing)))
+            .and_then(|slot| {
+                slot.active
+                    .as_ref()
+                    .map(|a| (a.id, a.finishing, a.accepts_steer(&input)))
+            })
             .ok_or(LoopError::OutcomeUnknown)?;
         match input.delivery {
             DeliveryPolicy::Submit => Err(LoopError::Capacity),
-            DeliveryPolicy::Steer if !finishing => {
+            DeliveryPolicy::Steer if !finishing && accepts_steer => {
                 self.push_pending(input, limits)?;
                 Ok((
                     AdmittedReceipt {

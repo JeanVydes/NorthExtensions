@@ -16,6 +16,7 @@ mod layout;
 mod listing;
 mod locking;
 mod migrate;
+mod migrate_plan;
 mod navigation;
 mod prefix;
 mod recovery;

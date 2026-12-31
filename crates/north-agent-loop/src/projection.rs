@@ -14,10 +14,66 @@
 //!   the binding declares `Feature::PromptCacheKey`.
 
 use crate::limits::LoopLimits;
-use norte_core::{CacheKey, CacheMechanism, Digest, Feature, Message, ModelRequest, Role};
+use norte_core::{
+    CacheKey, CacheMechanism, Digest, Feature, Message, ModelRequest, Part, ReasoningRequest,
+    ReasoningVisibility, Role,
+};
 use north_agents::ResolvedAgent;
 use north_conversations::{ConversationId, MessageEvidence};
-use north_inference_api::{InferenceRequest, MessageProof};
+use north_inference_api::{BindingDescriptor, InferenceRequest, MessageProof};
+
+/// Projects one historical message for `target_binding` and `target_reasoning`
+/// without mutating canonical stored history.
+///
+/// Returns `(projected_message, include_continuity_proof)`.
+///
+/// Fail-closed policy:
+/// - If the message carries any continuity token, it is kept verbatim with its
+///   `MessageProof` only when `same_model && has_evidence_proof && reasoning_enabled`.
+///   Otherwise continuity is stripped from all parts, every `Part::Reasoning`
+///   is dropped, and the proof is omitted.
+/// - Without continuity, `Part::Reasoning` is kept only when
+///   `same_model && reasoning_enabled && visibility == ReasoningVisibility::Full`;
+///   an attached `MessageProof` is forwarded only when projection leaves the
+///   message unchanged.
+pub(crate) fn project_message_for_target(
+    message: &Message,
+    has_evidence_proof: bool,
+    target_binding: &BindingDescriptor,
+    target_reasoning: ReasoningRequest,
+) -> (Message, bool) {
+    let same_model = message
+        .origin
+        .as_ref()
+        .is_some_and(|origin| origin.model == target_binding.model);
+    let reasoning_enabled = target_binding.capabilities.reasoning().supported()
+        && target_reasoning != ReasoningRequest::Disabled;
+    let has_continuity = message.parts.iter().any(|part| part.continuity().is_some());
+    if has_continuity {
+        if same_model && has_evidence_proof && reasoning_enabled {
+            return (message.clone(), true);
+        }
+        let mut projected = message.clone();
+        projected.parts = projected
+            .parts
+            .into_iter()
+            .filter_map(|part| match part {
+                Part::Reasoning(_) => None,
+                other => Some(other.without_continuity()),
+            })
+            .collect();
+        return (projected, false);
+    }
+    let mut projected = message.clone();
+    projected.parts.retain(|part| match part {
+        Part::Reasoning(r) => {
+            same_model && reasoning_enabled && r.visibility == ReasoningVisibility::Full
+        }
+        _ => true,
+    });
+    let unchanged = projected.parts.len() == message.parts.len();
+    (projected, has_evidence_proof && unchanged)
+}
 
 /// Builds one native inference request from the conversation identity, resolved
 /// agent, and committed-plus-current history while preserving exact chronology.
@@ -39,23 +95,32 @@ pub(crate) fn inference_request(
     let mut critical_prefix_len = 1_usize;
     let mut saw_ephemeral = false;
     for (idx, message) in history.iter().enumerate() {
+        let proof = evidence
+            .get(idx)
+            .and_then(|entry| entry.continuity.as_ref());
+        let (projected, include_proof) =
+            project_message_for_target(message, proof.is_some(), binding, definition.reasoning);
+        if projected.parts.is_empty() {
+            continue;
+        }
         let target_index = messages.len();
-        messages.push(message.clone());
+        let is_ephemeral = projected.is_ephemeral();
+        let role = projected.role;
+        let has_calls = projected.has_tool_calls();
+        let no_results = projected.tool_results().is_empty();
+        messages.push(projected);
         if !saw_ephemeral {
-            if message.is_ephemeral()
-                && !matches!(message.role, Role::System | Role::Developer)
-                && !message.has_tool_calls()
-                && message.tool_results().is_empty()
+            if is_ephemeral
+                && !matches!(role, Role::System | Role::Developer)
+                && !has_calls
+                && no_results
             {
                 saw_ephemeral = true;
             } else {
                 critical_prefix_len = critical_prefix_len.saturating_add(1);
             }
         }
-        if let Some(proof) = evidence
-            .get(idx)
-            .and_then(|entry| entry.continuity.as_ref())
-        {
+        if include_proof && let Some(proof) = proof {
             continuity.push(MessageProof {
                 index: target_index,
                 proof: proof.clone(),
@@ -152,3 +217,7 @@ pub(crate) fn stable_prefix_digest(req: &InferenceRequest) -> Option<Digest> {
         .ok()
         .map(|bytes| Digest::of(&bytes))
 }
+
+#[cfg(test)]
+#[path = "projection_tests.rs"]
+mod tests;

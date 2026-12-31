@@ -207,6 +207,8 @@ pub(super) struct ActiveSlot {
     pub(super) id: LoopExecutionId,
     pub(super) initial_input: InputId,
     pub(super) agent: Option<AgentId>,
+    pub(super) model_override: Option<north_inference_api::ModelSelection>,
+    pub(super) reasoning_override: Option<norte_core::ReasoningRequest>,
     pub(super) cancel: CancellationToken,
     pub(super) finishing: bool,
 }

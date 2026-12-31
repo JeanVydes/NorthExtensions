@@ -20,7 +20,7 @@ pub const QUERY_VERSION: &str = "0.1.0";
 /// Using this `ReadOnly` operation for observation polling avoids consuming
 /// mutable execution slots in `Memory`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "action", rename_all = "kebab-case")]
+#[serde(tag = "action", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum WireQueryCommand {
     /// Read one cursor-addressed page of execution observations.
     Observe {

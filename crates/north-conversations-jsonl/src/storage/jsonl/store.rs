@@ -45,6 +45,7 @@ impl JsonlStore {
             ensure_plain_dir(&dir)?;
         }
         crate::storage::jsonl::recovery::complete_retired(&layout);
+        crate::storage::jsonl::migrate_plan::replay_migration_plans(&layout);
         Ok(Self {
             layout,
             config,

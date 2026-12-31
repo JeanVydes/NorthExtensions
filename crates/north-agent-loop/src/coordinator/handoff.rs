@@ -3,6 +3,31 @@
 
 use super::Coordinator;
 use super::types::{ActiveSlot, AdmittedInput, Dispatch, InputState, SteerBoundary};
+
+impl ActiveSlot {
+    pub(super) fn accepts_steer(&self, item: &AdmittedInput) -> bool {
+        use north_inference_api::ModelSelection as M;
+        let same_model = match (item.model_override.as_ref(), self.model_override.as_ref()) {
+            (Some(M::Binding(x)), Some(M::Binding(y))) => x == y,
+            (
+                Some(M::Model {
+                    provider: p1,
+                    model: m1,
+                }),
+                Some(M::Model {
+                    provider: p2,
+                    model: m2,
+                }),
+            ) => p1 == p2 && m1 == m2,
+            (None, _) => true,
+            _ => false,
+        };
+        (item.agent.is_none() || item.agent == self.agent)
+            && same_model
+            && (item.reasoning_override.is_none()
+                || item.reasoning_override == self.reasoning_override)
+    }
+}
 use crate::error::LoopError;
 use crate::identity::{InputId, LoopExecutionId};
 use crate::limits::LoopLimits;
@@ -29,11 +54,8 @@ impl Coordinator {
         if active.id != execution {
             return None;
         }
-        let active_agent = active.agent.as_ref();
         let item = slot.pending.iter_mut().find(|item| {
-            item.delivery == DeliveryPolicy::Steer
-                && !item.in_flight
-                && (item.agent.is_none() || item.agent.as_ref() == active_agent)
+            item.delivery == DeliveryPolicy::Steer && !item.in_flight && active.accepts_steer(item)
         })?;
         item.in_flight = true;
         Some(item.clone())
@@ -81,8 +103,7 @@ impl Coordinator {
                 slot.active.as_ref().is_some_and(|active| {
                     active.id == execution
                         && slot.pending.iter().any(|item| {
-                            item.delivery == DeliveryPolicy::Steer
-                                && (item.agent.is_none() || item.agent == active.agent)
+                            item.delivery == DeliveryPolicy::Steer && active.accepts_steer(item)
                         })
                 })
             })
@@ -257,6 +278,8 @@ impl Coordinator {
             id,
             initial_input: input.input,
             agent: input.agent.clone(),
+            model_override: input.model_override.clone(),
+            reasoning_override: input.reasoning_override,
             cancel: cancel.clone(),
             finishing: false,
         });

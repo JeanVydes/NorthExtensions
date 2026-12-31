@@ -42,6 +42,7 @@ const MAX_RETRY_DELAY: Duration = Duration::from_millis(250);
 pub(crate) struct CorrelationTarget {
     pub(crate) conversation: ConversationId,
     pub(crate) agent: AgentId,
+    pub(crate) authority: Option<crate::service::OperationAuthority>,
 }
 
 /// Bounded LRU bidirectional map between opaque tool correlation IDs and
@@ -73,12 +74,18 @@ impl CorrelationMap {
         &mut self,
         conversation: ConversationId,
         agent: AgentId,
+        authority: Option<crate::service::OperationAuthority>,
         is_pinned: impl Fn(CorrelationId) -> bool,
     ) -> Option<CorrelationId> {
         let key = (conversation, agent.clone());
         if let Some(&existing) = self.by_target.get(&key) {
             self.order.retain(|item| *item != existing);
             self.order.push_back(existing);
+            if let Some(target) = self.by_correlation.get_mut(&existing)
+                && authority.is_some()
+            {
+                target.authority = authority;
+            }
             let count = self.pins.entry(existing).or_insert(0);
             *count = count.saturating_add(1);
             return Some(existing);
@@ -99,6 +106,7 @@ impl CorrelationMap {
             CorrelationTarget {
                 conversation,
                 agent,
+                authority,
             },
         );
         self.by_target.insert(key, correlation);
@@ -207,7 +215,7 @@ async fn deliver(
                 DeliveryPolicy::Steer,
                 WakePolicy::WakeIfIdle,
                 false,
-                None,
+                target.authority.clone(),
             )
             .await;
         match result {

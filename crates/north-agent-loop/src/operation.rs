@@ -69,12 +69,12 @@ impl OperationSource for AgentOperationSource {
             id: self.execute_id.clone(),
             session_binding: Arc::clone(&self.session_binding),
         })?;
-        registrar.register_supervised(QueryOperation {
+        registrar.register_read_only(QueryOperation {
             service: Arc::clone(&self.service),
             id: self.query_id.clone(),
             session_binding: Arc::clone(&self.session_binding),
         })?;
-        registrar.register_supervised(CatalogOperation {
+        registrar.register_read_only(CatalogOperation {
             service: Arc::clone(&self.service),
             id: self.catalog_id.clone(),
             session_binding: Arc::clone(&self.session_binding),

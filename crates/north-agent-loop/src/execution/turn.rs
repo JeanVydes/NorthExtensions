@@ -117,7 +117,7 @@ pub(super) async fn drive_loop(
             attempt.committed_message = Some(reference);
             context.record.update_usage(&state.usage);
         }
-        super::context_budget::emit(context, resolved, state, "usage");
+        super::context_budget::emit(context, resolved, state, attempt_digest, "usage");
         state.last_assistant = Some(reference);
         if let Err(evidence_err) = continuity {
             if !calls.is_empty() {

@@ -9,14 +9,13 @@ use crate::wire_contract::{
 use norte_core::{Modality, ReasoningRequest};
 use north_inference_api::{BindingDescriptor, ModelSelection};
 use north_operation_api::{
-    CapabilitySet, InvocationMode, InvocationOutcome, InvocationView, NorthDomain,
-    OperationContractId, OperationDescriptor, OperationSpec, ResourceKind, ResourceRef,
-    RuntimeError, RuntimeFuture, Scope, SessionAgentPolicy, SessionBinding, SideEffect,
-    SupervisedWork,
+    CapabilitySet, InvocationContext, InvocationMode, InvocationOutcome, InvocationView,
+    NorthDomain, OperationContractId, OperationDescriptor, OperationHandler, OperationSpec,
+    ResourceKind, ResourceRef, RuntimeError, RuntimeFuture, Scope, SessionAgentPolicy,
+    SessionBinding, SideEffect,
 };
 use north_tools::{DiscoveryLimits, ToolSnapshot};
 use std::sync::Arc;
-use tokio_util::sync::CancellationToken;
 
 pub(super) struct CatalogOperation {
     pub(super) service: Arc<LoopService>,
@@ -45,15 +44,16 @@ impl OperationSpec<NorthDomain> for CatalogOperation {
     }
 }
 
-impl SupervisedWork for CatalogOperation {
-    fn execute(
-        &self,
-        invocation: InvocationView,
-        _cancellation: CancellationToken,
+impl OperationHandler<NorthDomain> for CatalogOperation {
+    fn invoke<'a>(
+        &'a self,
+        context: &'a InvocationContext,
+        resource: &'a ResourceRef,
         _input: WireCatalogRequest,
-    ) -> RuntimeFuture<'_, InvocationOutcome<WireCatalogResponse>> {
+    ) -> RuntimeFuture<'a, InvocationOutcome<WireCatalogResponse>> {
         Box::pin(async move {
-            let ResourceRef::Session(session) = invocation.resource() else {
+            let invocation = InvocationView::from_context(context);
+            let ResourceRef::Session(session) = resource else {
                 return Err(RuntimeError::NotFound);
             };
             let policy = self

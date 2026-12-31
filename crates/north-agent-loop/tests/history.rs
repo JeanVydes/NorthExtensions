@@ -155,7 +155,7 @@ async fn an_inference_failure_is_typed_and_commits_no_assistant() -> R {
 }
 
 #[tokio::test]
-async fn changing_models_preserves_native_continuity_for_host_validation() -> R {
+async fn changing_models_strips_foreign_continuity_on_projection_while_preserving_history() -> R {
     use norte_core::{ContinuityScope, ContinuityToken, FinishReason, Part, TextPart, WireFamily};
     let token = ContinuityToken::new(
         WireFamily::new("test.wire")?,
@@ -168,7 +168,7 @@ async fn changing_models_preserves_native_continuity_for_host_validation() -> R 
     let fixture = start(
         vec![
             inference::Response::Native(vec![Part::Text(text)], FinishReason::Stop),
-            inference::Response::Error(north_inference_api::InferenceError::IncompatibleContinuity),
+            inference::Response::Text("from beta".to_owned()),
         ],
         "agents=alpha,beta\nruns=2\n",
     )
@@ -179,8 +179,19 @@ async fn changing_models_preserves_native_continuity_for_host_validation() -> R 
     };
     assert_ne!(first.model, second.model);
     assert!(second.messages.iter().flat_map(|m| &m.parts).any(|part| {
-        matches!(part, Part::Text(text) if text.continuity.as_ref() == Some(&token))
+        matches!(part, Part::Text(text) if text.text == "from alpha" && text.continuity.is_none())
     }));
-    assert!(fixture.result()?.contains("Inference"));
+    assert!(fixture
+        .history()?
+        .iter()
+        .flat_map(|m| &m.parts)
+        .any(|part| {
+            matches!(part, Part::Text(text) if text.text == "from alpha" && text.continuity.as_ref() == Some(&token))
+        }));
+    assert!(
+        !fixture.result()?.contains("Inference"),
+        "{}",
+        fixture.result()?
+    );
     fixture.stop().await
 }

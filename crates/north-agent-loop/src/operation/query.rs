@@ -9,13 +9,14 @@ use crate::wire_contract::{
 use crate::{LoopExecutionId, ObservationCursor, ObserveRequest};
 use north_conversations::ConversationId;
 use north_operation_api::{
-    CapabilitySet, Idempotency, InvocationMode, InvocationOutcome, InvocationView, NorthDomain,
-    OperationContractId, OperationDescriptor, OperationSpec, ResourceKind, ResourceRef,
-    RuntimeError, RuntimeFuture, Scope, SessionBinding, SideEffect, SupervisedWork,
+    CapabilitySet, Idempotency, InvocationContext, InvocationMode, InvocationOutcome,
+    InvocationView, NorthDomain, OperationContractId, OperationDescriptor, OperationHandler,
+    OperationSpec, ResourceKind, ResourceRef, RuntimeError, RuntimeFuture, Scope, SessionBinding,
+    SideEffect,
 };
+
 use std::str::FromStr;
 use std::sync::Arc;
-use tokio_util::sync::CancellationToken;
 
 pub(super) struct QueryOperation {
     pub(super) service: Arc<LoopService>,
@@ -44,15 +45,16 @@ impl OperationSpec<NorthDomain> for QueryOperation {
     }
 }
 
-impl SupervisedWork for QueryOperation {
-    fn execute(
-        &self,
-        invocation: InvocationView,
-        _cancellation: CancellationToken,
+impl OperationHandler<NorthDomain> for QueryOperation {
+    fn invoke<'a>(
+        &'a self,
+        context: &'a InvocationContext,
+        resource: &'a ResourceRef,
         input: WireQueryCommand,
-    ) -> RuntimeFuture<'_, InvocationOutcome<WireResponse>> {
+    ) -> RuntimeFuture<'a, InvocationOutcome<WireResponse>> {
         Box::pin(async move {
-            let ResourceRef::Session(session) = invocation.resource() else {
+            let invocation = InvocationView::from_context(context);
+            let ResourceRef::Session(session) = resource else {
                 return Err(RuntimeError::NotFound);
             };
             let _policy = self
