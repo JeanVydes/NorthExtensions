@@ -11,8 +11,8 @@ use north_inference_api::{BindingDescriptor, ModelSelection};
 use north_operation_api::{
     CapabilitySet, InvocationContext, InvocationMode, InvocationOutcome, InvocationView,
     NorthDomain, OperationContractId, OperationDescriptor, OperationHandler, OperationSpec,
-    ResourceKind, ResourceRef, RuntimeError, RuntimeFuture, Scope, SessionAgentPolicy,
-    SessionBinding, SideEffect,
+    ResourceKind, ResourceRef, RuntimeFuture, Scope, SessionAgentPolicy, SessionBinding,
+    SideEffect,
 };
 use north_tools::{DiscoveryLimits, ToolSnapshot};
 use std::sync::Arc;
@@ -44,6 +44,16 @@ impl OperationSpec<NorthDomain> for CatalogOperation {
     }
 }
 
+pub(super) fn project_session_policy(policy: SessionAgentPolicy) -> WireSessionPolicy {
+    match policy {
+        SessionAgentPolicy::Fixed(agent) => WireSessionPolicy::Fixed { agent },
+        SessionAgentPolicy::WorkspaceAllowList(agents) => {
+            WireSessionPolicy::WorkspaceAllowList { agents }
+        }
+        SessionAgentPolicy::WorkspaceAllAuthorized => WireSessionPolicy::WorkspaceAllAuthorized,
+    }
+}
+
 impl OperationHandler<NorthDomain> for CatalogOperation {
     fn invoke<'a>(
         &'a self,
@@ -53,23 +63,14 @@ impl OperationHandler<NorthDomain> for CatalogOperation {
     ) -> RuntimeFuture<'a, InvocationOutcome<WireCatalogResponse>> {
         Box::pin(async move {
             let invocation = InvocationView::from_context(context);
-            let ResourceRef::Session(session) = resource else {
-                return Err(RuntimeError::NotFound);
-            };
-            let policy = self
-                .session_binding
-                .session_agent_policy(invocation.principal(), session)
-                .await?;
-            let session_policy = match policy {
-                Some(SessionAgentPolicy::Fixed(agent)) => WireSessionPolicy::Fixed { agent },
-                Some(SessionAgentPolicy::WorkspaceAllowList(agents)) => {
-                    WireSessionPolicy::WorkspaceAllowList { agents }
-                }
-                Some(SessionAgentPolicy::WorkspaceAllAuthorized) => {
-                    WireSessionPolicy::WorkspaceAllAuthorized
-                }
-                None => WireSessionPolicy::None,
-            };
+            let policy = super::dispatch_auth::require_session_agent_policy(
+                self.session_binding.as_ref(),
+                &invocation,
+                resource,
+                "session does not permit agent catalog access",
+            )
+            .await?;
+            let session_policy = project_session_policy(policy);
             let services = &self.service.inner.services;
             let default_agent = services
                 .agents

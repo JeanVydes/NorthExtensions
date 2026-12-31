@@ -9,8 +9,11 @@ mod dispatch_decode;
 mod dispatch_map;
 mod input;
 mod names;
+#[cfg(test)]
+mod policy_tests;
 mod project;
 mod project_event;
+
 mod query;
 mod wire_event;
 

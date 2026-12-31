@@ -6,6 +6,32 @@ use north_operation_api::{
     InvocationView, ResourceRef, RuntimeError, SessionAgentPolicy, SessionBinding,
 };
 
+/// Fails closed with `RuntimeError::Denied` when a session carries no agent policy.
+pub(super) fn enforce_session_policy(
+    policy: Option<SessionAgentPolicy>,
+    deny_reason: &'static str,
+) -> Result<SessionAgentPolicy, RuntimeError> {
+    policy.ok_or_else(|| RuntimeError::Denied {
+        reason: deny_reason.to_owned(),
+    })
+}
+
+/// Looks up the active session agent-selection policy and enforces fail-closed denial.
+pub(super) async fn require_session_agent_policy(
+    session_binding: &dyn SessionBinding,
+    invocation: &InvocationView,
+    resource: &ResourceRef,
+    deny_reason: &'static str,
+) -> Result<SessionAgentPolicy, RuntimeError> {
+    let ResourceRef::Session(session) = resource else {
+        return Err(RuntimeError::NotFound);
+    };
+    let policy = session_binding
+        .session_agent_policy(invocation.principal(), session)
+        .await?;
+    enforce_session_policy(policy, deny_reason)
+}
+
 pub(super) async fn verify_session_agent(
     invocation: &InvocationView,
     command: &mut WireCommand,
@@ -21,15 +47,13 @@ pub(super) async fn verify_session_agent(
     else {
         return Ok(());
     };
-    let ResourceRef::Session(session) = invocation.resource() else {
-        return Err(RuntimeError::NotFound);
-    };
-    let policy = session_binding
-        .session_agent_policy(invocation.principal(), session)
-        .await?
-        .ok_or_else(|| RuntimeError::Denied {
-            reason: "session does not permit agent execution".to_owned(),
-        })?;
+    let policy = require_session_agent_policy(
+        session_binding,
+        invocation,
+        invocation.resource(),
+        "session does not permit agent execution",
+    )
+    .await?;
     match policy {
         SessionAgentPolicy::Fixed(bound) => match agent_slot.as_deref() {
             Some(requested) if requested == bound.as_str() => Ok(()),

@@ -28,14 +28,32 @@ use north_inference_api::{BindingDescriptor, InferenceRequest, MessageProof};
 /// Returns `(projected_message, include_continuity_proof)`.
 ///
 /// Fail-closed policy:
-/// - If the message carries any continuity token, it is kept verbatim with its
-///   `MessageProof` only when `same_model && has_evidence_proof && reasoning_enabled`.
-///   Otherwise continuity is stripped from all parts, every `Part::Reasoning`
-///   is dropped, and the proof is omitted.
-/// - Without continuity, `Part::Reasoning` is kept only when
-///   `same_model && reasoning_enabled && visibility == ReasoningVisibility::Full`;
+/// - Continuity detection is recursive over `Part::ToolResult` via
+///   `Part::has_continuity`. If the message carries any continuity token
+///   (top-level or nested), it is kept verbatim with its `MessageProof` only
+///   when `same_model && has_evidence_proof && reasoning_enabled`. Otherwise
+///   continuity is stripped recursively, every `Part::Reasoning` (top-level or
+///   nested) is dropped, and the proof is omitted.
+/// - Without continuity, `Part::Reasoning` (top-level or nested) is kept only
+///   when `same_model && reasoning_enabled && visibility == ReasoningVisibility::Full`;
 ///   an attached `MessageProof` is forwarded only when projection leaves the
-///   message unchanged.
+///   message completely unchanged (`projected == *message`).
+fn strip_part_reasoning(part: Part, keep_full_reasoning: bool) -> Option<Part> {
+    match part {
+        Part::Reasoning(r) => (keep_full_reasoning && r.visibility == ReasoningVisibility::Full)
+            .then_some(Part::Reasoning(r)),
+        Part::ToolResult(mut res) => {
+            res.parts = res
+                .parts
+                .into_iter()
+                .filter_map(|nested| strip_part_reasoning(nested, keep_full_reasoning))
+                .collect();
+            Some(Part::ToolResult(res))
+        }
+        other => Some(other),
+    }
+}
+
 pub(crate) fn project_message_for_target(
     message: &Message,
     has_evidence_proof: bool,
@@ -48,7 +66,7 @@ pub(crate) fn project_message_for_target(
         .is_some_and(|origin| origin.model == target_binding.model);
     let reasoning_enabled = target_binding.capabilities.reasoning().supported()
         && target_reasoning != ReasoningRequest::Disabled;
-    let has_continuity = message.parts.iter().any(|part| part.continuity().is_some());
+    let has_continuity = message.parts.iter().any(Part::has_continuity);
     if has_continuity {
         if same_model && has_evidence_proof && reasoning_enabled {
             return (message.clone(), true);
@@ -57,41 +75,33 @@ pub(crate) fn project_message_for_target(
         projected.parts = projected
             .parts
             .into_iter()
-            .filter_map(|part| match part {
-                Part::Reasoning(_) => None,
-                other => Some(other.without_continuity()),
-            })
+            .filter_map(|part| strip_part_reasoning(part.without_continuity(), false))
             .collect();
         return (projected, false);
     }
     let mut projected = message.clone();
-    projected.parts.retain(|part| match part {
-        Part::Reasoning(r) => {
-            same_model && reasoning_enabled && r.visibility == ReasoningVisibility::Full
-        }
-        _ => true,
-    });
-    let unchanged = projected.parts.len() == message.parts.len();
+    projected.parts = projected
+        .parts
+        .into_iter()
+        .filter_map(|part| strip_part_reasoning(part, same_model && reasoning_enabled))
+        .collect();
+    let unchanged = projected == *message;
     (projected, has_evidence_proof && unchanged)
 }
 
-/// Builds one native inference request from the conversation identity, resolved
-/// agent, and committed-plus-current history while preserving exact chronology.
-pub(crate) fn inference_request(
-    conversation: ConversationId,
-    resolved: &ResolvedAgent,
+/// Projects `history` and `evidence` into native messages after the leading
+/// system message (starting at index `1`), returning `(messages, continuity,
+/// critical_prefix_len)`.
+pub(crate) fn project_history(
     history: &[Message],
     evidence: &[MessageEvidence],
-    limits: &LoopLimits,
-) -> InferenceRequest {
-    let definition = resolved.definition();
-    let binding = resolved.binding();
-    let capabilities = &binding.capabilities;
-
+    binding: &BindingDescriptor,
+    reasoning: ReasoningRequest,
+    system_message: Message,
+) -> (Vec<Message>, Vec<MessageProof>, usize) {
     let mut messages = Vec::with_capacity(history.len().saturating_add(1));
     let mut continuity = Vec::new();
-    messages.push(Message::system(definition.instructions.as_str()));
-
+    messages.push(system_message);
     let mut critical_prefix_len = 1_usize;
     let mut saw_ephemeral = false;
     for (idx, message) in history.iter().enumerate() {
@@ -99,7 +109,7 @@ pub(crate) fn inference_request(
             .get(idx)
             .and_then(|entry| entry.continuity.as_ref());
         let (projected, include_proof) =
-            project_message_for_target(message, proof.is_some(), binding, definition.reasoning);
+            project_message_for_target(message, proof.is_some(), binding, reasoning);
         if projected.parts.is_empty() {
             continue;
         }
@@ -127,6 +137,28 @@ pub(crate) fn inference_request(
             });
         }
     }
+    (messages, continuity, critical_prefix_len)
+}
+
+/// Builds one native inference request from the conversation identity, resolved
+/// agent, and committed-plus-current history while preserving exact chronology.
+pub(crate) fn inference_request(
+    conversation: ConversationId,
+    resolved: &ResolvedAgent,
+    history: &[Message],
+    evidence: &[MessageEvidence],
+    limits: &LoopLimits,
+) -> InferenceRequest {
+    let definition = resolved.definition();
+    let binding = resolved.binding();
+    let capabilities = &binding.capabilities;
+    let (messages, continuity, critical_prefix_len) = project_history(
+        history,
+        evidence,
+        binding,
+        definition.reasoning,
+        Message::system(definition.instructions.as_str()),
+    );
 
     let mut request = ModelRequest::new(binding.model.clone(), messages);
     request.params = definition.generation.clone();

@@ -180,3 +180,108 @@ fn all_eight_reasoning_transitions_are_fail_closed() {
     assert_eq!(empty.parts, [] as [Part; 0]);
     let _ = b;
 }
+
+#[test]
+fn nested_tool_result_continuity_and_reasoning_are_fail_closed() {
+    use super::project_history;
+    use norte_core::{CallId, ToolResultPart};
+    use north_conversations::MessageEvidence;
+    use north_inference_api::ContinuityProof;
+
+    let a = model("p", "a");
+    let b_same = binding("same", "p", "a", true);
+    let b_other = binding("other", "p", "b", true);
+    let b_none = binding("none", "p", "a", false);
+    let tok = token_for(a.clone());
+
+    let nested_cont = Part::ToolResult(ToolResultPart {
+        call_id: CallId::new(),
+        is_error: false,
+        parts: vec![Part::Text(TextPart {
+            text: "tool-out".to_owned(),
+            citations: Vec::new(),
+            continuity: Some(tok),
+        })],
+        structured: None,
+    });
+    let mut msg = Message::new(Role::Tool, vec![nested_cont]);
+    msg.origin = Some(origin(a.clone()));
+
+    // Same model with proof & reasoning enabled preserves nested token + proof.
+    let (keep, keep_proof) =
+        project_message_for_target(&msg, true, &b_same, ReasoningRequest::Automatic);
+    assert!(keep_proof);
+    assert!(keep.parts.iter().any(Part::has_continuity));
+
+    // Same model without proof strips nested token and omits proof.
+    let (no_p, no_p_flag) =
+        project_message_for_target(&msg, false, &b_same, ReasoningRequest::Automatic);
+    assert!(!no_p_flag);
+    assert!(!no_p.parts.iter().any(Part::has_continuity));
+
+    // Different model, unsupported target, or Disabled strips nested token recursively.
+    for (target, req) in [
+        (&b_other, ReasoningRequest::Automatic),
+        (&b_none, ReasoningRequest::Automatic),
+        (&b_same, ReasoningRequest::Disabled),
+    ] {
+        let (proj, flag) = project_message_for_target(&msg, true, target, req);
+        assert!(!flag);
+        assert!(!proj.parts.iter().any(Part::has_continuity));
+        assert!(msg.parts.iter().any(Part::has_continuity));
+    }
+
+    // Nested Part::Reasoning inside ToolResult dropped on model change invalidates proof.
+    let nested_r = Part::ToolResult(ToolResultPart {
+        call_id: CallId::new(),
+        is_error: false,
+        parts: vec![
+            Part::Reasoning(ReasoningPart {
+                visibility: ReasoningVisibility::Full,
+                text: "inner".to_owned(),
+                continuity: None,
+            }),
+            Part::Text(TextPart::new("visible")),
+        ],
+        structured: None,
+    });
+    let mut msg_r = Message::new(Role::Tool, vec![nested_r]);
+    msg_r.origin = Some(origin(a.clone()));
+    let (proj_r, flag_r) =
+        project_message_for_target(&msg_r, true, &b_other, ReasoningRequest::Automatic);
+    assert!(!flag_r);
+    assert!(matches!(
+        &proj_r.parts[0],
+        Part::ToolResult(res) if res.parts.len() == 1 && matches!(res.parts[0], Part::Text(_))
+    ));
+
+    // Redacted-only message before a retained message keeps MessageProof.index aligned.
+    let redacted = assistant_with(
+        a,
+        ReasoningPart {
+            visibility: ReasoningVisibility::Redacted,
+            text: String::new(),
+            continuity: None,
+        },
+        None,
+    );
+    let proof: ContinuityProof =
+        serde_json::from_slice(&serde_json::to_vec(&[9_u8; 32]).expect("json")).expect("proof");
+    let (messages, continuity, _) = project_history(
+        &[redacted, Message::assistant("kept")],
+        &[
+            MessageEvidence::default(),
+            MessageEvidence {
+                continuity: Some(proof.clone()),
+                ..Default::default()
+            },
+        ],
+        &b_same,
+        ReasoningRequest::Automatic,
+        Message::system("sys"),
+    );
+    assert_eq!(messages.len(), 2);
+    assert_eq!(continuity.len(), 1);
+    assert_eq!(continuity[0].index, 1);
+    assert_eq!(continuity[0].proof, proof);
+}

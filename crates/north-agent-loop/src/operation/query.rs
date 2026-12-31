@@ -54,16 +54,13 @@ impl OperationHandler<NorthDomain> for QueryOperation {
     ) -> RuntimeFuture<'a, InvocationOutcome<WireResponse>> {
         Box::pin(async move {
             let invocation = InvocationView::from_context(context);
-            let ResourceRef::Session(session) = resource else {
-                return Err(RuntimeError::NotFound);
-            };
-            let _policy = self
-                .session_binding
-                .session_agent_policy(invocation.principal(), session)
-                .await?
-                .ok_or_else(|| RuntimeError::Denied {
-                    reason: "session does not permit agent queries".to_owned(),
-                })?;
+            let _policy = super::dispatch_auth::require_session_agent_policy(
+                self.session_binding.as_ref(),
+                &invocation,
+                resource,
+                "session does not permit agent queries",
+            )
+            .await?;
             let authority = OperationAuthority::new(&invocation).ok_or(RuntimeError::NotFound)?;
             let response = match input {
                 WireQueryCommand::Observe {

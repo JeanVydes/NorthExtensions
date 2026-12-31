@@ -3,12 +3,36 @@
 use super::RunState;
 use crate::observe::{BudgetConfidence, ObservationEvent};
 use crate::service::RunContext;
-use norte_core::{Digest, Role};
+use norte_core::{Digest, Message, Role};
 use north_agents::ResolvedAgent;
+
+fn exact_used_tokens(
+    messages: &[Message],
+    min_idx: usize,
+    model: &norte_core::ModelRef,
+    current_digest: Option<Digest>,
+) -> Option<u64> {
+    let expected_digest = current_digest?;
+    messages
+        .last()
+        .filter(|_| messages.len() > min_idx)
+        .and_then(|msg| {
+            if msg.role != Role::Assistant {
+                return None;
+            }
+            let origin = msg.origin.as_ref()?;
+            if &origin.model != model || origin.request_digest != Some(expected_digest) {
+                return None;
+            }
+            let input = origin.usage.input_tokens?;
+            Some(input.saturating_add(origin.usage.output_tokens.unwrap_or(0)))
+        })
+}
 
 /// Emits a [`ObservationEvent::ContextBudgetUpdated`] event using exact provider
 /// usage only when the latest committed message on this segment matches both the
-/// active model and request envelope digest; otherwise emits a byte-based estimate.
+/// active model and an explicitly known request envelope digest; otherwise emits
+/// a byte-based estimate.
 pub(super) fn emit(
     context: &RunContext,
     resolved: &ResolvedAgent,
@@ -19,24 +43,12 @@ pub(super) fn emit(
     let caps = &resolved.binding().capabilities;
     let limit_tokens = caps.max_context().or_else(|| caps.max_input());
     let min_idx = usize::try_from(state.snapshot.transition_seed_messages).unwrap_or(usize::MAX);
-    let exact_used = state
-        .messages
-        .last()
-        .filter(|_| state.messages.len() > min_idx)
-        .and_then(|msg| {
-            if msg.role != Role::Assistant {
-                return None;
-            }
-            let origin = msg.origin.as_ref()?;
-            if origin.model != resolved.binding().model {
-                return None;
-            }
-            if current_digest.is_some() && origin.request_digest != current_digest {
-                return None;
-            }
-            let input = origin.usage.input_tokens?;
-            Some(input.saturating_add(origin.usage.output_tokens.unwrap_or(0)))
-        });
+    let exact_used = exact_used_tokens(
+        &state.messages,
+        min_idx,
+        &resolved.binding().model,
+        current_digest,
+    );
     let (used_tokens, confidence) = match (limit_tokens, exact_used) {
         (None, Some(used)) => (Some(used), BudgetConfidence::Unavailable),
         (None, None) => (
@@ -87,31 +99,6 @@ mod tests {
         ModelRef, ProviderId, Usage,
     };
 
-    fn is_exact_candidate(
-        messages: &[Message],
-        min_idx: usize,
-        model: &ModelRef,
-        current_digest: Option<Digest>,
-    ) -> bool {
-        messages
-            .last()
-            .filter(|_| messages.len() > min_idx)
-            .and_then(|msg| {
-                if msg.role != Role::Assistant {
-                    return None;
-                }
-                let origin = msg.origin.as_ref()?;
-                if &origin.model != model {
-                    return None;
-                }
-                if current_digest.is_some() && origin.request_digest != current_digest {
-                    return None;
-                }
-                origin.usage.input_tokens
-            })
-            .is_some()
-    }
-
     #[test]
     fn exact_requires_latest_matching_assistant_and_digest() {
         let model = ModelRef::new(
@@ -128,28 +115,45 @@ mod tests {
             model.clone(),
             GenerationId::new(),
             FinishReason::Stop,
-            usage,
+            usage.clone(),
             MessageStatus::Complete,
         );
         origin.request_digest = Some(d1);
         assistant.origin = Some(origin);
-        assert!(is_exact_candidate(
-            &[assistant.clone()],
-            0,
-            &model,
-            Some(d1)
+        assert_eq!(
+            exact_used_tokens(std::slice::from_ref(&assistant), 0, &model, Some(d1)),
+            Some(120)
+        );
+        assert_eq!(
+            exact_used_tokens(std::slice::from_ref(&assistant), 0, &model, Some(d2)),
+            None
+        );
+        // Absence of current digest must never allow Exact confidence.
+        assert_eq!(
+            exact_used_tokens(std::slice::from_ref(&assistant), 0, &model, None),
+            None
+        );
+        assert_eq!(
+            exact_used_tokens(&[assistant.clone()], 1, &model, Some(d1)),
+            None
+        );
+        let mut no_digest = assistant.clone();
+        no_digest.origin = Some(MessageOrigin::new(
+            model.clone(),
+            GenerationId::new(),
+            FinishReason::Stop,
+            usage,
+            MessageStatus::Complete,
         ));
-        assert!(!is_exact_candidate(
-            &[assistant.clone()],
-            0,
-            &model,
-            Some(d2)
-        ));
-        assert!(!is_exact_candidate(
-            &[assistant, Message::user("follow-up")],
-            0,
-            &model,
-            Some(d1)
-        ));
+        assert_eq!(exact_used_tokens(&[no_digest], 0, &model, Some(d1)), None);
+        assert_eq!(
+            exact_used_tokens(
+                &[assistant, Message::user("follow-up")],
+                0,
+                &model,
+                Some(d1)
+            ),
+            None
+        );
     }
 }
