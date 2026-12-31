@@ -5,7 +5,7 @@ use north_extension_host::{HostServiceDeclaration, InstanceRoot, artifact, lockf
 use std::path::Path;
 use std::str::FromStr;
 
-const NORTH_REV: &str = "fca05782d8c5103113da229e7ff6d723b1eda601";
+const NORTH_REV: &str = "84ea7450ff0fa7581edab3c1f909fcd4ed5b5edf";
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let config = std::env::args().nth(1).ok_or("missing config path")?;
