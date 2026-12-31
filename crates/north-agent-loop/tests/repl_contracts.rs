@@ -3,10 +3,11 @@
 #![cfg(feature = "wire-contract")]
 
 use north_agent_loop::wire_contract::{
-    CATALOG_NAME, CATALOG_VERSION, EXECUTE_NAME, EXECUTE_VERSION, WireBudgetConfidence,
-    WireCatalogResponse, WireCommand, WireEvent, WireModelOverride, WireReasoningOverride,
-    WireSessionPolicy, WireToolStream, catalog_input_schema, catalog_output_schema,
-    execute_input_schema, execute_output_schema,
+    CATALOG_NAME, CATALOG_VERSION, EXECUTE_NAME, EXECUTE_VERSION, QUERY_NAME, QUERY_VERSION,
+    WireBudgetConfidence, WireCatalogResponse, WireCommand, WireEvent, WireModelOverride,
+    WireQueryCommand, WireReasoningOverride, WireSessionPolicy, WireToolStream,
+    catalog_input_schema, catalog_output_schema, execute_input_schema, execute_output_schema,
+    query_input_schema, query_output_schema,
 };
 
 #[test]
@@ -14,8 +15,20 @@ fn wire_contract_versions_and_schemas_expose_new_fields() -> Result<(), Box<dyn 
 {
     assert_eq!(EXECUTE_NAME, "north.agent-loop.execute");
     assert_eq!(EXECUTE_VERSION, "0.3.0");
+    assert_eq!(QUERY_NAME, "north.agent-loop.query");
+    assert_eq!(QUERY_VERSION, "0.1.0");
     assert_eq!(CATALOG_NAME, "north.agent-loop.catalog");
     assert_eq!(CATALOG_VERSION, "0.1.0");
+
+    let query = WireQueryCommand::Observe {
+        execution: "exec-1".to_owned(),
+        after: Some(3),
+        limit: Some(64),
+    };
+    let query_json = serde_json::to_string(&query)?;
+    assert!(query_json.contains("\"action\":\"observe\""));
+    assert!(serde_json::to_string(&query_input_schema())?.contains("observe"));
+    assert!(serde_json::to_string(&query_output_schema())?.contains("events"));
 
     let cmd = WireCommand::Submit {
         conversation: "01955555-5555-7555-8555-555555555555".to_owned(),

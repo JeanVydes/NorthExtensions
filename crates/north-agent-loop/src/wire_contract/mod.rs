@@ -8,6 +8,7 @@
 
 mod catalog;
 mod event;
+mod query;
 mod request;
 mod response;
 
@@ -17,6 +18,9 @@ pub use catalog::{
     catalog_input_schema, catalog_output_schema,
 };
 pub use event::{WireBudgetConfidence, WireEvent, WireToolStream};
+pub use query::{
+    QUERY_NAME, QUERY_VERSION, WireQueryCommand, query_input_schema, query_output_schema,
+};
 pub use request::{
     WireCommand, WireDelivery, WireInputPart, WireMediaKind, WireMediaSource, WireModelOverride,
     WireReasoningOverride, WireWake,

@@ -1,4 +1,5 @@
-//! The loop's RAEP operations: `north.agent-loop.execute` (`0.3.0`) and
+//! The loop's RAEP operations: `north.agent-loop.execute` (`0.3.0`),
+//! read-only `north.agent-loop.query` (`0.1.0`), and
 //! read-only `north.agent-loop.catalog` (`0.1.0`).
 
 mod catalog;
@@ -10,12 +11,13 @@ mod input;
 mod names;
 mod project;
 mod project_event;
+mod query;
 mod wire_event;
 
 use crate::service::LoopService;
 use crate::wire_contract::{
-    CATALOG_NAME, CATALOG_VERSION, EXECUTE_NAME, EXECUTE_VERSION, WireCommand, WireResponse,
-    execute_input_schema, execute_output_schema,
+    CATALOG_NAME, CATALOG_VERSION, EXECUTE_NAME, EXECUTE_VERSION, QUERY_NAME, QUERY_VERSION,
+    WireCommand, WireResponse, execute_input_schema, execute_output_schema,
 };
 use catalog::CatalogOperation;
 use north_operation_api::{
@@ -24,6 +26,7 @@ use north_operation_api::{
     OperationRegistrar, OperationSource, OperationSpec, ResourceKind, ResourceRef, RuntimeError,
     RuntimeFuture, Scope, ScopeCheck, SessionBinding, SideEffect, StandardScope, SupervisedWork,
 };
+use query::QueryOperation;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
@@ -38,6 +41,7 @@ fn operation_id(name: &str, version: &str) -> Result<OperationContractId, Operat
 pub(crate) struct AgentOperationSource {
     service: Arc<LoopService>,
     execute_id: OperationContractId,
+    query_id: OperationContractId,
     catalog_id: OperationContractId,
     session_binding: Arc<dyn SessionBinding>,
 }
@@ -51,6 +55,7 @@ impl AgentOperationSource {
         Ok(Arc::new(Self {
             service,
             execute_id: operation_id(EXECUTE_NAME, EXECUTE_VERSION)?,
+            query_id: operation_id(QUERY_NAME, QUERY_VERSION)?,
             catalog_id: operation_id(CATALOG_NAME, CATALOG_VERSION)?,
             session_binding,
         }))
@@ -64,6 +69,11 @@ impl OperationSource for AgentOperationSource {
             id: self.execute_id.clone(),
             session_binding: Arc::clone(&self.session_binding),
         })?;
+        registrar.register_supervised(QueryOperation {
+            service: Arc::clone(&self.service),
+            id: self.query_id.clone(),
+            session_binding: Arc::clone(&self.session_binding),
+        })?;
         registrar.register_supervised(CatalogOperation {
             service: Arc::clone(&self.service),
             id: self.catalog_id.clone(),
@@ -75,7 +85,7 @@ impl OperationSource for AgentOperationSource {
         let Some(op) = check.operation.as_ref() else {
             return false;
         };
-        if op != &self.execute_id && op != &self.catalog_id {
+        if op != &self.execute_id && op != &self.query_id && op != &self.catalog_id {
             return false;
         }
         match (&check.scope, &check.resource) {
