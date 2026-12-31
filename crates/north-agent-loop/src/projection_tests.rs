@@ -177,6 +177,6 @@ fn all_eight_reasoning_transitions_are_fail_closed() {
     // Redacted-only message projects to empty parts so inference_request skips it.
     let (empty, _) =
         project_message_for_target(&redacted, false, &b_plain, ReasoningRequest::Automatic);
-    assert!(empty.parts.is_empty());
+    assert_eq!(empty.parts, [] as [Part; 0]);
     let _ = b;
 }
