@@ -7,8 +7,9 @@
 
 use crate::LoopError;
 use north_conversations::{
-    AppendMessages, CommitReceipt, ConversationId, ConversationSnapshot, ConversationStore,
-    ConversationWriter, MessagePage, ReadRequest, StoreError, TransitionConversation, Wait,
+    AppendMessages, ArtifactRecord, CommitReceipt, ConversationId, ConversationSnapshot,
+    ConversationStore, ConversationWriter, MessagePage, ReadRequest, StoreError,
+    TransitionConversation, Wait,
 };
 use std::sync::Arc;
 use tokio::sync::OwnedSemaphorePermit;
@@ -140,6 +141,24 @@ impl Storage {
             Ok((writer, result)) => (Some(writer), result.map_err(storage)),
             Err(_) => (None, Err(LoopError::OutcomeUnknown)),
         }
+    }
+
+    /// Reads one verified artifact strictly from `conversation/artifacts/`.
+    pub(crate) async fn get_artifact(
+        &self,
+        conversation: ConversationId,
+        id: norte_core::BlobId,
+        wait: Wait,
+    ) -> Result<Option<ArtifactRecord>, LoopError> {
+        let store = Arc::clone(&self.store);
+        let capacity = Arc::clone(&self.capacity);
+        tokio::task::spawn_blocking(move || {
+            let _capacity = capacity;
+            store.get_artifact(conversation, id, &wait)
+        })
+        .await
+        .map_err(|_| LoopError::OutcomeUnknown)?
+        .map_err(storage)
     }
 }
 

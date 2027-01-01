@@ -5,6 +5,8 @@
 //! mutation is one durable commit group; see `docs/conversations.md` for
 //! the format, digest algorithm, and recovery rules.
 
+mod artifacts;
+mod artifacts_ops;
 mod cache;
 mod codec;
 mod create;
@@ -23,6 +25,7 @@ mod recovery;
 mod resolve;
 mod revert;
 mod store;
+mod store_open;
 mod transaction;
 mod transition;
 

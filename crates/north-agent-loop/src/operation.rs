@@ -2,6 +2,7 @@
 //! read-only `north.agent-loop.query` (`0.1.0`), and
 //! read-only `north.agent-loop.catalog` (`0.1.0`).
 
+mod artifacts;
 mod catalog;
 mod dispatch;
 mod dispatch_auth;

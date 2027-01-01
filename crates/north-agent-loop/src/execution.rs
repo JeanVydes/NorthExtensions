@@ -1,6 +1,7 @@
 //! Owned conversational execution with linearized terminal boundary, steering
 //! consumption, bounded settlement, and fair permit handoff.
 
+pub(crate) mod artifacts;
 mod compaction;
 mod compaction_validate;
 mod context_budget;

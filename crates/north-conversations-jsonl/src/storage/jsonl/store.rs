@@ -1,18 +1,18 @@
 //! `JsonlStore`: the concrete `ConversationStore` over JSONL segment files.
 
 use crate::config::StorageConfig;
-use crate::storage::jsonl::filesystem::{ensure_dir, ensure_plain_dir};
-use crate::storage::jsonl::layout::Layout;
-use crate::storage::jsonl::locking::{
-    CommitGuard, JsonlWriter, StoreToken, acquire, acquire_commit,
+use crate::storage::jsonl::{
+    artifacts, artifacts_ops,
+    layout::Layout,
+    locking::{JsonlWriter, StoreToken, acquire, acquire_commit},
 };
 use north_conversations::{
-    AppendMessages, CommitReceipt, ConversationId, ConversationInfo, ConversationPage,
-    ConversationQuery, ConversationSnapshot, ConversationStore, CreateConversation,
-    ForkConversation, InvalidInput, MessageEntry, MessagePage, MessageRef, ReadRequest,
-    RenameConversation, RevertConversation, SegmentId, StoreError, TransitionConversation, Wait,
+    AppendMessages, ArtifactLimits, ArtifactRecord, CommitReceipt, ConversationArtifactMeta,
+    ConversationId, ConversationInfo, ConversationPage, ConversationQuery, ConversationSnapshot,
+    ConversationStore, CreateConversation, ForkConversation, InvalidInput, MessageEntry,
+    MessagePage, MessageRef, PutArtifact, ReadRequest, RenameConversation, RevertConversation,
+    SegmentId, StoreError, TransitionConversation, Wait,
 };
-use std::path::Path;
 use std::sync::Arc;
 
 /// Transactional JSONL conversation store rooted at one plugin directory.
@@ -20,68 +20,8 @@ use std::sync::Arc;
 pub struct JsonlStore {
     pub(super) layout: Layout,
     pub(super) config: StorageConfig,
-    token: Arc<StoreToken>,
-}
-
-impl JsonlStore {
-    /// Opens (creating when absent) the layout under `plugin_directory`
-    /// and completes recorded deletions.
-    ///
-    /// # Errors
-    ///
-    /// Returns invalid-config or backend errors for an unusable directory.
-    /// Existing conversation content is never rewritten here.
-    pub fn open(plugin_directory: &Path, config: StorageConfig) -> Result<Self, StoreError> {
-        config.validate()?;
-        let layout = Layout::new(plugin_directory);
-        for dir in [
-            layout.root().to_path_buf(),
-            layout.data(),
-            layout.locks(),
-            layout.staging(),
-            layout.retired(),
-        ] {
-            ensure_dir(&dir)?;
-            ensure_plain_dir(&dir)?;
-        }
-        crate::storage::jsonl::recovery::complete_retired(&layout);
-        crate::storage::jsonl::migrate_plan::replay_migration_plans(&layout);
-        Ok(Self {
-            layout,
-            config,
-            token: Arc::new(StoreToken),
-        })
-    }
-
-    /// Acquires the commit lock protecting one consistent read, or
-    /// `None` when the conversation is retired or absent before locking.
-    /// The caller re-checks through the load path under the lock.
-    fn read_guard(
-        &self,
-        id: ConversationId,
-        wait: &Wait,
-    ) -> Result<Option<CommitGuard>, StoreError> {
-        if self.layout.retired_marker(id).exists() || !self.layout.conversation_dir(id).exists() {
-            return Ok(None);
-        }
-        Ok(Some(acquire_commit(&self.layout.commit_lock(id), wait)?))
-    }
-
-    fn validate_writer(
-        &self,
-        writer: &JsonlWriter,
-        expected: Option<ConversationId>,
-    ) -> Result<ConversationId, StoreError> {
-        if !Arc::ptr_eq(&self.token, &writer.token) {
-            return Err(StoreError::InvalidWriter);
-        }
-        if let Some(expected_id) = expected
-            && writer.conversation() != expected_id
-        {
-            return Err(StoreError::InvalidWriter);
-        }
-        Ok(writer.conversation())
-    }
+    pub(super) artifact_limits: ArtifactLimits,
+    pub(super) token: Arc<StoreToken>,
 }
 
 impl ConversationStore for JsonlStore {
@@ -296,5 +236,61 @@ impl ConversationStore for JsonlStore {
             .invalidate_conversation(conversation);
         drop(writer);
         result
+    }
+
+    fn put_artifact(
+        &self,
+        request: PutArtifact,
+        wait: &Wait,
+    ) -> Result<ConversationArtifactMeta, StoreError> {
+        let _guard = acquire_commit(&self.layout.commit_lock(request.conversation), wait)?;
+        artifacts::execute_put_artifact(&self.layout, self.artifact_limits, request)
+    }
+
+    fn get_artifact(
+        &self,
+        conversation: ConversationId,
+        id: norte_core::BlobId,
+        wait: &Wait,
+    ) -> Result<Option<ArtifactRecord>, StoreError> {
+        let Some(_guard) = self.read_guard(conversation, wait)? else {
+            return Ok(None);
+        };
+        artifacts::execute_get_artifact(&self.layout, conversation, id)
+    }
+
+    fn artifact_meta(
+        &self,
+        conversation: ConversationId,
+        id: norte_core::BlobId,
+        wait: &Wait,
+    ) -> Result<Option<ConversationArtifactMeta>, StoreError> {
+        let Some(_guard) = self.read_guard(conversation, wait)? else {
+            return Ok(None);
+        };
+        artifacts::execute_artifact_meta(&self.layout, conversation, id)
+    }
+
+    fn list_artifacts(
+        &self,
+        conversation: ConversationId,
+        wait: &Wait,
+    ) -> Result<Vec<ConversationArtifactMeta>, StoreError> {
+        let Some(_guard) = self.read_guard(conversation, wait)? else {
+            return Ok(Vec::new());
+        };
+        artifacts_ops::execute_list_artifacts(&self.layout, conversation)
+    }
+
+    fn delete_artifact(
+        &self,
+        conversation: ConversationId,
+        id: norte_core::BlobId,
+        wait: &Wait,
+    ) -> Result<bool, StoreError> {
+        let Some(_guard) = self.read_guard(conversation, wait)? else {
+            return Ok(false);
+        };
+        artifacts_ops::execute_delete_artifact(&self.layout, conversation, id)
     }
 }

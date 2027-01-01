@@ -42,6 +42,7 @@ pub(crate) struct Services {
     pub(crate) inference: Arc<dyn InferenceService>,
     pub(crate) providers: Vec<ProvidedServiceRef<ToolProviderContract>>,
     pub(crate) context_manager: Option<Arc<dyn crate::context_manager::ContextManager>>,
+    pub(crate) artifact_access: Option<Arc<dyn north_operation_api::ArtifactAccess>>,
 }
 
 /// One installed Agent Loop instance.
