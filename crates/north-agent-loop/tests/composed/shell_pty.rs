@@ -62,8 +62,17 @@ pub(super) async fn verify_pty_over_raep_and_reconnect(
         .clone();
 
     let cursor = verify_idempotency_resize_and_screen(&mut client, &binding, &job_id).await?;
+    let session = binding.session.clone();
     client.shutdown().await?;
-    verify_reconnect_interrupt_and_notify(address, instance, conversation, &job_id, cursor).await
+    verify_reconnect_interrupt_and_notify(
+        address,
+        instance,
+        conversation,
+        &session,
+        &job_id,
+        cursor,
+    )
+    .await
 }
 
 async fn verify_idempotency_resize_and_screen(
@@ -159,12 +168,31 @@ async fn verify_reconnect_interrupt_and_notify(
     address: SocketAddr,
     instance: &InstanceRoot,
     conversation: &str,
+    session: &north_domain::SessionId,
     job_id: &str,
     mut cursor: u64,
 ) -> R {
-    // PTY-10 / PTY-20: new RAEP client & session interacts with same PTY job.
+    // Foreign session must NOT be able to read or control this PTY job.
+    let mut foreign = loop_client::connect(address).await?;
+    let foreign_binding = loop_client::attach(&mut foreign).await?;
+    let foreign_sess = ResourceRef::Session(foreign_binding.session.clone());
+    let denied = call_shell_op(
+        &mut foreign,
+        &foreign_binding,
+        "north.shell.jobs",
+        foreign_sess,
+        ShellInput::Interrupt { job_id },
+    )
+    .await?;
+    assert!(!matches!(
+        denied,
+        north_domain::Response::Invoked(north_domain::InvocationOutcome::Returned(_))
+    ));
+    foreign.shutdown().await?;
+
+    // PTY-10 / PTY-20: new RAEP client reattaching to the SAME session interacts with the PTY job.
     let mut client2 = loop_client::connect(address).await?;
-    let binding2 = loop_client::attach(&mut client2).await?;
+    let binding2 = loop_client::reattach(&mut client2, session).await?;
     let sess2 = ResourceRef::Session(binding2.session.clone());
     // PTY-07: Ctrl+C stops foreground sleep without killing the shell.
     // Split the sentinel word via printf so PTY echo never matches it.

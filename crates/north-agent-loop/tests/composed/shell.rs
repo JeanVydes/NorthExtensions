@@ -46,7 +46,7 @@ pub(super) async fn run_witnesses(
         client.shutdown().await?;
 
         let mut client2 = loop_client::connect(address).await?;
-        let binding2 = loop_client::attach(&mut client2).await?;
+        let binding2 = loop_client::reattach(&mut client2, &binding.session).await?;
         verify_reconnect_and_wake(&mut client2, &binding2, instance, &conversation).await?;
         verify_hot_detach_and_cancel(&mut client2, &binding2, instance, &conversation).await?;
         client2.shutdown().await?;
@@ -79,6 +79,12 @@ async fn verify_discovery_and_attach(
     assert!(catalog.operations.iter().any(|op| {
         op.id.name.as_str() == "north.shell.jobs" && op.side_effect == SideEffect::Mutating
     }));
+    assert!(catalog.operations.iter().any(|op| {
+        op.id.name.as_str() == "north.jobs.query" && op.side_effect == SideEffect::ReadOnly
+    }));
+    assert!(catalog.operations.iter().any(|op| {
+        op.id.name.as_str() == "north.jobs.control" && op.side_effect == SideEffect::Mutating
+    }));
     loop_client::attach(client).await
 }
 
@@ -110,8 +116,9 @@ async fn verify_foreground_and_queries(
     assert_eq!((fg.inferences, fg.tool_calls), (2, 1));
 
     // W11: 160 read-only queries across two sessions never exhaust Memory's MAX_EXECUTIONS (128).
-    // Each session stays under RAEP 90440d05's receipts_per_session = 128 cap.
+    // Session 1 sees its own jobs; session 2 must NOT see session 1's jobs (Condition A).
     let sess = ResourceRef::Session(binding.session.clone());
+    let mut sess1_job_id = None;
     for i in 0..80_usize {
         let resp = decode_response(
             call_shell_op(
@@ -124,8 +131,15 @@ async fn verify_foreground_and_queries(
             .await?,
         )
         .map_err(|e| format!("W11 sess1 iter {i} failed: {e}"))?;
-        assert!(matches!(resp, JobResponseWire::List { jobs } if !jobs.is_empty()));
+        let JobResponseWire::List { jobs } = resp else {
+            return Err("expected list".into());
+        };
+        assert!(!jobs.is_empty());
+        if sess1_job_id.is_none() {
+            sess1_job_id = jobs.first().map(|j| j.job_id.clone());
+        }
     }
+    let sess1_job_id = sess1_job_id.ok_or("missing session 1 job id")?;
     let mut extra_client = loop_client::connect(address).await?;
     let extra_binding = loop_client::attach(&mut extra_client).await?;
     let extra_sess = ResourceRef::Session(extra_binding.session.clone());
@@ -141,9 +155,141 @@ async fn verify_foreground_and_queries(
             .await?,
         )
         .map_err(|e| format!("W11 sess2 iter {i} failed: {e}"))?;
-        assert!(matches!(resp, JobResponseWire::List { jobs } if !jobs.is_empty()));
+        assert!(
+            matches!(resp, JobResponseWire::List { jobs } if jobs.is_empty()),
+            "session 2 leaked session 1 jobs at iter {i}"
+        );
     }
+    verify_cross_session_isolation(
+        client,
+        binding,
+        &mut extra_client,
+        &extra_binding,
+        &sess1_job_id,
+    )
+    .await?;
     extra_client.shutdown().await?;
+    Ok(())
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "verifies cross-session isolation across both legacy north.shell.* and canonical north.jobs.* endpoints"
+)]
+async fn verify_cross_session_isolation(
+    client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>,
+    binding: &Attachment,
+    extra_client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>,
+    extra_binding: &Attachment,
+    sess1_job_id: &str,
+) -> R {
+    use north_domain::jobs::{JobControlRequest, JobId, JobQueryRequest, JobQueryResponse};
+    use std::str::FromStr;
+
+    let sess = ResourceRef::Session(binding.session.clone());
+    let extra_sess = ResourceRef::Session(extra_binding.session.clone());
+    let job_id = JobId::from_str(sess1_job_id)?;
+
+    // Cross-session status/cancel on legacy north.shell.* must be rejected.
+    let foreign_status = call_shell_op(
+        extra_client,
+        extra_binding,
+        "north.shell.query",
+        extra_sess.clone(),
+        ShellInput::Status {
+            job_id: sess1_job_id,
+        },
+    )
+    .await?;
+    assert!(!matches!(
+        foreign_status,
+        Response::Invoked(InvocationOutcome::Returned(_))
+    ));
+    let foreign_cancel = call_shell_op(
+        extra_client,
+        extra_binding,
+        "north.shell.jobs",
+        extra_sess.clone(),
+        ShellInput::Cancel {
+            job_id: sess1_job_id,
+        },
+    )
+    .await?;
+    assert!(!matches!(
+        foreign_cancel,
+        Response::Invoked(InvocationOutcome::Returned(_))
+    ));
+
+    // Verify canonical north.jobs.query@0.1.0 isolates session 1 vs session 2.
+    let JobQueryResponse::List { jobs: s1_jobs } = super::shell_jobs_wire::call_jobs_query(
+        client,
+        binding,
+        &sess,
+        JobQueryRequest::List {
+            limit: Some(8),
+            active_only: false,
+        },
+    )
+    .await?
+    else {
+        return Err("expected north.jobs.query list".into());
+    };
+    assert!(
+        s1_jobs.iter().any(|j| j.id == job_id),
+        "north.jobs.query missing session 1 job"
+    );
+    let JobQueryResponse::Output(s1_out) = super::shell_jobs_wire::call_jobs_query(
+        client,
+        binding,
+        &sess,
+        JobQueryRequest::ReadOutput {
+            job_id,
+            stream: None,
+            cursor: 0,
+            max_bytes: None,
+        },
+    )
+    .await?
+    else {
+        return Err("expected north.jobs.query output".into());
+    };
+    assert!(s1_out.eof, "expected eof on finished job");
+    let JobQueryResponse::List { jobs: s2_jobs } = super::shell_jobs_wire::call_jobs_query(
+        extra_client,
+        extra_binding,
+        &extra_sess,
+        JobQueryRequest::List {
+            limit: Some(8),
+            active_only: false,
+        },
+    )
+    .await?
+    else {
+        return Err("expected north.jobs.query list for session 2".into());
+    };
+    assert_eq!(s2_jobs, Vec::<north_domain::jobs::JobSummary>::new());
+    let s2_inspect = super::shell_jobs_wire::call_jobs_query_raw(
+        extra_client,
+        extra_binding,
+        &extra_sess,
+        JobQueryRequest::Inspect { job_id },
+    )
+    .await?;
+    assert!(!matches!(
+        s2_inspect,
+        Response::Invoked(InvocationOutcome::Returned(_))
+    ));
+    let s2_cancel = super::shell_jobs_wire::call_jobs_control_raw(
+        extra_client,
+        extra_binding,
+        &extra_sess,
+        JobControlRequest::Cancel { job_id },
+    )
+    .await?;
+    assert!(!matches!(
+        s2_cancel,
+        Response::Invoked(InvocationOutcome::Returned(_))
+    ));
     Ok(())
 }
 
@@ -197,6 +343,10 @@ async fn verify_reconnect_and_wake(
     Ok(())
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "exercises wait timeout, detach, cancel, physical exit, and completion notification in sequence"
+)]
 async fn verify_hot_detach_and_cancel(
     client: &mut Client<NorthDomain, NetworkCarrier<NorthDomain>>,
     binding: &Attachment,
@@ -246,28 +396,51 @@ async fn verify_hot_detach_and_cancel(
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     let long_id = long_id.ok_or("long attached job did not appear")?;
-    let detached = decode_response(
-        call_shell_op(
-            client,
-            binding,
-            "north.shell.jobs",
-            sess.clone(),
-            ShellInput::Detach { job_id: &long_id },
+    let api_id = <north_domain::jobs::JobId as std::str::FromStr>::from_str(&long_id)?;
+    // Exercise canonical north.jobs.control@0.1.0 wait(timed_out), detach, and cancel.
+    let waited = super::shell_jobs_wire::call_jobs_control(
+        client,
+        binding,
+        &sess,
+        north_domain::jobs::JobControlRequest::Wait {
+            job_id: api_id,
+            timeout_ms: Some(40),
+        },
+    )
+    .await?;
+    assert!(matches!(
+        waited,
+        north_domain::jobs::JobControlResponse::Waited {
+            timed_out: true,
+            ..
+        }
+    ));
+    let detached = super::shell_jobs_wire::call_jobs_control(
+        client,
+        binding,
+        &sess,
+        north_domain::jobs::JobControlRequest::Detach { job_id: api_id },
+    )
+    .await?;
+    assert!(matches!(
+        detached,
+        north_domain::jobs::JobControlResponse::Detach(
+            north_domain::jobs::JobDetachOutcome::Detached { .. }
         )
-        .await?,
-    )?;
-    assert!(matches!(detached, JobResponseWire::Detach { outcome } if outcome == "detached"));
-    let cancelled = decode_response(
-        call_shell_op(
-            client,
-            binding,
-            "north.shell.jobs",
-            sess.clone(),
-            ShellInput::Cancel { job_id: &long_id },
+    ));
+    let cancelled = super::shell_jobs_wire::call_jobs_control(
+        client,
+        binding,
+        &sess,
+        north_domain::jobs::JobControlRequest::Cancel { job_id: api_id },
+    )
+    .await?;
+    assert!(matches!(
+        cancelled,
+        north_domain::jobs::JobControlResponse::Cancel(
+            north_domain::jobs::JobCancelOutcome::Signalled { .. }
         )
-        .await?,
-    )?;
-    assert!(matches!(cancelled, JobResponseWire::Cancel { outcome } if outcome == "signalled"));
+    ));
     // W05: verify physical termination (phase == "finished"), not just signalled.
     let mut terminated = false;
     for _ in 0..80 {

@@ -36,4 +36,19 @@ impl OperationAuthority {
             None => fingerprint.bind(principal.subject.as_str(), None, session),
         }
     }
+
+    /// Authenticated `(subject, tenant, session)` scope for tool invocations.
+    pub(crate) fn tool_session_scope(
+        &self,
+    ) -> Option<north_tools::context_scope::ToolSessionScope> {
+        let ResourceRef::Session(session) = self.0.resource() else {
+            return None;
+        };
+        let principal = self.0.principal();
+        Some(north_tools::context_scope::ToolSessionScope {
+            subject: principal.subject.as_str().to_owned(),
+            tenant: principal.tenant.as_ref().map(|t| t.as_str().to_owned()),
+            session: session.as_str().to_owned(),
+        })
+    }
 }

@@ -51,6 +51,10 @@ impl Extension for ShellExtension {
         operations
             .contribute(jobs)
             .map_err(|err| ExtensionError::message(format!("shell jobs operation: {err}")))?;
+        let jobs_provider: Arc<dyn north_operation_api::jobs::JobsProvider> =
+            Arc::clone(&registry) as Arc<dyn north_operation_api::jobs::JobsProvider>;
+        north_operation_api::jobs::contribute_jobs(operations.as_ref(), jobs_provider)
+            .map_err(|err| ExtensionError::message(format!("jobs capability: {err}")))?;
         let provider = tools::ShellProvider::new(Arc::clone(&registry))
             .map_err(|err| ExtensionError::message(format!("shell tool provider: {err}")))?;
         context.publish::<ToolProviderContract>(Arc::new(provider))?;

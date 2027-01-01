@@ -8,6 +8,7 @@ use norte_core::{
     AnyFunction, FnExecutor, Result as SdkResult, ToolContext, ToolDeclaration, ToolOutput,
 };
 use norte_tools::ShellRequest;
+use north_tools::context_scope::ToolSessionScope;
 use north_tools::{ToolContribution, ToolGroupId, ToolProvider, ToolProviderError};
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -51,9 +52,15 @@ impl FnExecutor<JobAction, ToolOutput> for ManageJobsExec {
         context: &ToolContext,
         action: JobAction,
     ) -> SdkResult<ToolOutput> {
+        let scope = ToolSessionScope::from_context(context);
         let response = self
             .registry
-            .handle_action(context.correlation, &context.cancellation(), action)
+            .handle_action(
+                scope.as_ref(),
+                context.correlation,
+                &context.cancellation(),
+                action,
+            )
             .await
             .map_err(|err| norte_core::Error::InvalidInput(err.to_string()))?;
         #[expect(
