@@ -23,9 +23,25 @@ use north_operation_api::{
     ResourceKind, ResourceRef, RetentionSpec, RuntimeError, RuntimeFuture, Scope, ScopeCheck,
     SideEffect, StandardScope, SupervisedWork,
 };
+use north_tools::context_scope::ToolSessionScope;
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
+
+fn scope_from_auth(
+    subject: &str,
+    tenant: Option<String>,
+    resource: &ResourceRef,
+) -> Result<ToolSessionScope, RuntimeError> {
+    let ResourceRef::Session(session) = resource else {
+        return Err(RuntimeError::NotFound);
+    };
+    Ok(ToolSessionScope {
+        subject: subject.to_owned(),
+        tenant,
+        session: session.as_str().to_owned(),
+    })
+}
 
 fn contract_id(name: &str, version: &str) -> Result<OperationContractId, OperationError> {
     Ok(OperationContractId {
@@ -135,19 +151,19 @@ impl OperationSpec<NorthDomain> for ShellQueryOperation {
 impl OperationHandler<NorthDomain> for ShellQueryOperation {
     fn invoke<'a>(
         &'a self,
-        _context: &'a InvocationContext,
+        context: &'a InvocationContext,
         resource: &'a ResourceRef,
         input: JobQuery,
     ) -> RuntimeFuture<'a, InvocationOutcome<JobResponse>> {
         Box::pin(async move {
-            if !matches!(resource, ResourceRef::Session(_)) {
-                return Err(RuntimeError::NotFound);
-            }
+            let principal = context.principal();
+            let tenant = principal.tenant.as_ref().map(|t| t.as_str().to_owned());
+            let scope = scope_from_auth(principal.subject.as_str(), tenant, resource)?;
             let action = map_query(&input);
             let cancel = Cancellation::new();
             let response = self
                 .registry
-                .handle_action(None, &cancel, action)
+                .handle_action(Some(&scope), None, &cancel, action)
                 .await
                 .map_err(|err| map_error(&err))?;
             Ok(InvocationOutcome::Returned(response))
@@ -189,14 +205,14 @@ impl SupervisedWork for ShellJobsOperation {
         input: JobControl,
     ) -> RuntimeFuture<'_, InvocationOutcome<JobResponse>> {
         Box::pin(async move {
-            if !matches!(invocation.resource(), ResourceRef::Session(_)) {
-                return Err(RuntimeError::NotFound);
-            }
+            let principal = invocation.principal();
+            let tenant = principal.tenant.as_ref().map(|t| t.as_str().to_owned());
+            let scope = scope_from_auth(principal.subject.as_str(), tenant, invocation.resource())?;
             let action = map_control(input);
             let cancel = Cancellation::from(cancellation);
             let response = self
                 .registry
-                .handle_action(None, &cancel, action)
+                .handle_action(Some(&scope), None, &cancel, action)
                 .await
                 .map_err(|err| map_error(&err))?;
             Ok(InvocationOutcome::Returned(response))

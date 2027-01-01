@@ -201,7 +201,36 @@ async fn operation_source_enforces_exact_scope_and_resource() -> R {
     let session = ResourceRef::Session("sess-1".parse()?);
 
     let allowed = |check: ScopeCheck| harness.operations.iter().any(|src| src.authorize(&check));
-    assert_eq!(harness.operations.len(), 2);
+    assert_eq!(harness.operations.len(), 4);
+    for (name, version) in [
+        ("north.jobs.query", "0.1.0"),
+        ("north.jobs.control", "0.1.0"),
+    ] {
+        let cap_id = OperationContractId {
+            name: ExtensionName::new(name)?,
+            version: ContractVersion::new(version)?,
+        };
+        assert!(allowed(ScopeCheck {
+            scope: Scope::Standard(StandardScope::Discover),
+            resource: ResourceRef::Server,
+            operation: Some(cap_id.clone()),
+        }));
+        assert!(allowed(ScopeCheck {
+            scope: Scope::Extension(cap_id.name.clone()),
+            resource: session.clone(),
+            operation: Some(cap_id.clone()),
+        }));
+        assert!(!allowed(ScopeCheck {
+            scope: Scope::Extension(cap_id.name.clone()),
+            resource: ResourceRef::Server,
+            operation: Some(cap_id.clone()),
+        }));
+        assert!(!allowed(ScopeCheck {
+            scope: Scope::Extension(other_id.name.clone()),
+            resource: session.clone(),
+            operation: Some(cap_id),
+        }));
+    }
     assert!(allowed(ScopeCheck {
         scope: Scope::Standard(StandardScope::Discover),
         resource: ResourceRef::Server,

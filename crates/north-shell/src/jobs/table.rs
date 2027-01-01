@@ -5,6 +5,8 @@ use crate::config::ShellConfig;
 use crate::contract::JobId;
 use norte_core::{Cancellation, CorrelationId};
 use norte_tools::{ShellMode, ShellOutput, ShellSnapshotReader, TerminalControl, TerminalReader};
+use north_operation_api::jobs::JobLifecycle;
+use north_tools::context_scope::ToolSessionScope;
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::Instant;
@@ -15,6 +17,8 @@ use tokio::sync::watch;
 pub(super) struct TerminalSnapshot {
     pub(super) output: Arc<ShellOutput>,
     pub(super) detached: bool,
+    pub(super) lifecycle: JobLifecycle,
+    pub(super) was_shutdown: bool,
     pub(super) mode: ShellMode,
     pub(super) pid: Option<u32>,
     pub(super) call_id: Option<String>,
@@ -25,6 +29,7 @@ pub(super) enum JobState {
     Running {
         attached: bool,
         detached_ever: bool,
+        cancelling: bool,
         mode: ShellMode,
         pid: Option<u32>,
         reader: Box<ShellSnapshotReader>,
@@ -36,6 +41,7 @@ pub(super) enum JobState {
     Finished {
         output: Arc<ShellOutput>,
         detached_ever: bool,
+        was_shutdown: bool,
         mode: ShellMode,
         pid: Option<u32>,
         terminal: Option<TerminalReader>,
@@ -46,9 +52,11 @@ pub(super) enum JobState {
 
 pub(super) struct JobEntry {
     pub(super) id: JobId,
+    pub(super) owner: Option<ToolSessionScope>,
     pub(super) correlation: Option<CorrelationId>,
     pub(super) call_id: Option<String>,
     pub(super) command: String,
+    pub(super) lifecycle: JobLifecycle,
     pub(super) done_tx: watch::Sender<Option<TerminalSnapshot>>,
     pub(super) state: JobState,
 }
@@ -115,17 +123,22 @@ impl JobTable {
     pub(super) fn insert_failed(
         &mut self,
         id: JobId,
+        owner: Option<ToolSessionScope>,
         correlation: Option<CorrelationId>,
         call_id: Option<String>,
         command: String,
+        lifecycle: JobLifecycle,
         mode: ShellMode,
         output: Arc<ShellOutput>,
         config: &ShellConfig,
     ) {
         let bytes = output_bytes(&output);
+        let detached = lifecycle == JobLifecycle::Detached;
         let snap = TerminalSnapshot {
             output: Arc::clone(&output),
-            detached: false,
+            detached,
+            lifecycle,
+            was_shutdown: false,
             mode,
             pid: None,
             call_id: call_id.clone(),
@@ -137,13 +150,16 @@ impl JobTable {
             id,
             JobEntry {
                 id,
+                owner,
                 correlation,
                 call_id,
                 command,
+                lifecycle,
                 done_tx,
                 state: JobState::Finished {
                     output,
-                    detached_ever: false,
+                    detached_ever: detached,
+                    was_shutdown: false,
                     mode,
                     pid: None,
                     terminal: None,
@@ -167,21 +183,27 @@ impl JobTable {
         let mut notify_target = (false, None);
         let bytes = output_bytes(&output);
         if let Some(entry) = self.entries.get_mut(&id) {
-            let (detached_ever, mode, pid, terminal) = match &entry.state {
+            let (detached_ever, cancelling, mode, pid, terminal) = match &entry.state {
                 JobState::Running {
                     detached_ever,
+                    cancelling,
                     mode,
                     pid,
                     terminal,
                     ..
-                } => (*detached_ever, *mode, *pid, terminal.clone()),
+                } => (*detached_ever, *cancelling, *mode, *pid, terminal.clone()),
                 JobState::Finished { .. } => return notify_target,
             };
+            let was_shutdown = self.shutting_down
+                && !cancelling
+                && output.code == norte_tools::ShellCode::Cancelled;
             let terminal_bytes = terminal.as_ref().map_or(0, TerminalReader::retained_bytes);
             let total_bytes = bytes.saturating_add(terminal_bytes);
             let snap = TerminalSnapshot {
                 output: Arc::clone(&output),
                 detached: detached_ever,
+                lifecycle: entry.lifecycle,
+                was_shutdown,
                 mode,
                 pid,
                 call_id: entry.call_id.clone(),
@@ -192,6 +214,7 @@ impl JobTable {
             entry.state = JobState::Finished {
                 output,
                 detached_ever,
+                was_shutdown,
                 mode,
                 pid,
                 terminal,

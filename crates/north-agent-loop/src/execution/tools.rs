@@ -76,9 +76,14 @@ pub(super) async fn execute(
         resolved.definition().id.clone(),
         context.record.authority.clone(),
     )?;
-    let base = ToolContext::new()
+    let mut base = ToolContext::new()
         .with_correlation(correlation_pin.id())
         .with_cancellation(context.cancellation.clone());
+    if let Some(auth) = &context.record.authority
+        && let Some(scope) = auth.tool_session_scope()
+    {
+        base = scope.attach(base);
+    }
 
     for (index, call) in calls.iter().enumerate() {
         let remaining = calls.get(index..).unwrap_or(&[]);

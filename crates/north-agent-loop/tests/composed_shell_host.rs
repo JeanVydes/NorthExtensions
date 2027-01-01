@@ -24,6 +24,8 @@ mod loop_setup;
 mod shell;
 #[path = "composed/shell_client.rs"]
 mod shell_client;
+#[path = "composed/shell_jobs_wire.rs"]
+mod shell_jobs_wire;
 #[path = "composed/shell_pty.rs"]
 mod shell_pty;
 #[path = "composed/shell_pty_ops.rs"]
@@ -57,5 +59,12 @@ async fn composed_shell_lifecycle_queries_detach_and_notifications() -> R {
     let (repo, rev) = prepare_repository(&dir)?;
     let config_path = dir.join("north.toml");
     let instance = root(&config_path)?;
-    shell::run_witnesses(&dir, &repo, &rev, &instance, &config_path).await
+    Box::pin(shell::run_witnesses(
+        &dir,
+        &repo,
+        &rev,
+        &instance,
+        &config_path,
+    ))
+    .await
 }

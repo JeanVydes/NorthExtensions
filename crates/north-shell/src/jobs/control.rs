@@ -7,31 +7,43 @@ use crate::action::JobAction;
 use crate::contract::JobResponse;
 use crate::contract::{CancelOutcome, DetachOutcome, JobId, JobSummary, JobView, ShellError};
 use norte_core::{Cancellation, CorrelationId};
+use north_operation_api::jobs::JobLifecycle;
+use north_tools::context_scope::ToolSessionScope;
 use std::time::Duration;
 use tokio::sync::watch;
 
-pub(super) fn visible(caller: Option<CorrelationId>, entry: &JobEntry) -> bool {
-    match caller {
-        None => true,
-        Some(cid) => entry.correlation == Some(cid),
-    }
+pub(super) fn visible_to(
+    scope: Option<&ToolSessionScope>,
+    caller: Option<CorrelationId>,
+    entry: &JobEntry,
+) -> bool {
+    let owner_ok = match scope {
+        Some(expected) => entry.owner.as_ref() == Some(expected),
+        None => entry.owner.is_none(),
+    };
+    owner_ok
+        && match caller {
+            None => true,
+            Some(cid) => entry.correlation == Some(cid),
+        }
 }
 
 impl JobRegistry {
     /// Executes one typed job-control action (shared by `manage_jobs` and RAEP).
     ///
     /// Cancelling `cancellation` aborts an in-flight `wait` without cancelling
-    /// the observed job. When `caller` is `Some(correlation)`, only jobs owned
-    /// by that opaque correlation ID are visible or mutable.
+    /// the observed job. When `scope` is `Some`, strictly enforces authenticated
+    /// `(principal, session)` ownership; when `None`, matches only unscoped jobs.
     pub(crate) async fn handle_action(
         &self,
+        scope: Option<&ToolSessionScope>,
         caller: Option<CorrelationId>,
         cancellation: &Cancellation,
         action: JobAction,
     ) -> Result<JobResponse, ShellError> {
         match action {
             JobAction::Status { job_id } | JobAction::Output { job_id } => {
-                Ok(JobResponse::Job(self.status(caller, job_id)?))
+                Ok(JobResponse::Job(self.status(scope, caller, job_id)?))
             }
             JobAction::Read {
                 job_id,
@@ -40,7 +52,7 @@ impl JobRegistry {
                 view,
             } => Ok(JobResponse::Projection {
                 job_id,
-                projection: self.read_projection(caller, job_id, cursor, max_bytes, view)?,
+                projection: self.read_projection(scope, caller, job_id, cursor, max_bytes, view)?,
             }),
             JobAction::WaitOutput {
                 job_id,
@@ -51,7 +63,7 @@ impl JobRegistry {
                     .map_or(self.config.limits.default_timeout, Duration::from_millis)
                     .min(self.config.limits.max_timeout);
                 let (ready, current) = self
-                    .wait_output(caller, cancellation, job_id, cursor, bound)
+                    .wait_output(scope, caller, cancellation, job_id, cursor, bound)
                     .await?;
                 Ok(JobResponse::WaitOutput {
                     job_id,
@@ -60,19 +72,19 @@ impl JobRegistry {
                 })
             }
             JobAction::Write { job_id, payload } => {
-                self.write_input(caller, job_id, payload.into_bytes())?;
+                self.write_input(scope, caller, job_id, payload.into_bytes())?;
                 Ok(JobResponse::Control { job_id })
             }
             JobAction::SendKey { job_id, key } => {
-                self.send_key(caller, job_id, key)?;
+                self.send_key(scope, caller, job_id, key)?;
                 Ok(JobResponse::Control { job_id })
             }
             JobAction::Interrupt { job_id } => {
-                self.interrupt(caller, job_id)?;
+                self.interrupt(scope, caller, job_id)?;
                 Ok(JobResponse::Control { job_id })
             }
             JobAction::Resize { job_id, size } => {
-                self.resize(caller, job_id, size)?;
+                self.resize(scope, caller, job_id, size)?;
                 Ok(JobResponse::Control { job_id })
             }
             JobAction::Wait { job_id, timeout_ms } => {
@@ -80,13 +92,18 @@ impl JobRegistry {
                     .map_or(self.config.limits.default_timeout, Duration::from_millis)
                     .min(self.config.limits.max_timeout);
                 Ok(JobResponse::Job(
-                    self.wait(caller, cancellation, job_id, bound).await?,
+                    self.wait(scope, caller, cancellation, job_id, bound)
+                        .await?,
                 ))
             }
-            JobAction::Detach { job_id } => Ok(JobResponse::Detach(self.detach(caller, job_id)?)),
-            JobAction::Cancel { job_id } => Ok(JobResponse::Cancel(self.cancel(caller, job_id)?)),
+            JobAction::Detach { job_id } => {
+                Ok(JobResponse::Detach(self.detach(scope, caller, job_id)?))
+            }
+            JobAction::Cancel { job_id } => {
+                Ok(JobResponse::Cancel(self.cancel(scope, caller, job_id)?))
+            }
             JobAction::List { limit } => Ok(JobResponse::List {
-                jobs: self.list(caller, limit.unwrap_or(64))?,
+                jobs: self.list(scope, caller, limit.unwrap_or(64))?,
             }),
         }
     }
@@ -94,6 +111,7 @@ impl JobRegistry {
     /// Detaches an attached running job atomically without killing its process.
     pub(crate) fn detach(
         &self,
+        scope: Option<&ToolSessionScope>,
         caller: Option<CorrelationId>,
         id: JobId,
     ) -> Result<DetachOutcome, ShellError> {
@@ -105,7 +123,7 @@ impl JobRegistry {
         let entry = table
             .entries
             .get_mut(&id)
-            .filter(|e| visible(caller, e))
+            .filter(|e| visible_to(scope, caller, e))
             .ok_or(ShellError::NotFound)?;
         match &mut entry.state {
             JobState::Running {
@@ -117,6 +135,7 @@ impl JobRegistry {
                 if *attached {
                     *attached = false;
                     *detached_ever = true;
+                    entry.lifecycle = JobLifecycle::Detached;
                     let _ = detach_tx.send(true);
                     Ok(DetachOutcome::Detached { job: entry.view() })
                 } else {
@@ -135,18 +154,20 @@ impl JobRegistry {
     ) -> Result<Option<super::ShellToolResult>, ShellError> {
         let mut table = self.lock_table()?;
         table.evict(&self.config);
-        let Some(entry) = table.entries.get(&id) else {
+        let Some(entry) = table.entries.get_mut(&id) else {
             let snap = observer.borrow().clone().ok_or(ShellError::NotFound)?;
             return Ok(Some(super::ShellToolResult {
                 output: super::render::render_with_job(id, &snap.output, snap.pid)?,
             }));
         };
-        match &entry.state {
+        match &mut entry.state {
             JobState::Running {
                 attached: true,
+                cancelling,
                 cancel,
                 ..
             } => {
+                *cancelling = true;
                 cancel.cancel();
                 Ok(None)
             }
@@ -164,6 +185,7 @@ impl JobRegistry {
     /// Signals idempotent cancellation of a job's own process token.
     pub(crate) fn cancel(
         &self,
+        scope: Option<&ToolSessionScope>,
         caller: Option<CorrelationId>,
         id: JobId,
     ) -> Result<CancelOutcome, ShellError> {
@@ -171,11 +193,14 @@ impl JobRegistry {
         table.evict(&self.config);
         let entry = table
             .entries
-            .get(&id)
-            .filter(|e| visible(caller, e))
+            .get_mut(&id)
+            .filter(|e| visible_to(scope, caller, e))
             .ok_or(ShellError::NotFound)?;
-        match &entry.state {
-            JobState::Running { cancel, .. } => {
+        match &mut entry.state {
+            JobState::Running {
+                cancelling, cancel, ..
+            } => {
+                *cancelling = true;
                 cancel.cancel();
                 Ok(CancelOutcome::Signalled { job_id: id })
             }
@@ -186,6 +211,7 @@ impl JobRegistry {
     /// Returns the live or retained view for one job.
     pub(crate) fn status(
         &self,
+        scope: Option<&ToolSessionScope>,
         caller: Option<CorrelationId>,
         id: JobId,
     ) -> Result<JobView, ShellError> {
@@ -194,7 +220,7 @@ impl JobRegistry {
         table
             .entries
             .get(&id)
-            .filter(|e| visible(caller, e))
+            .filter(|e| visible_to(scope, caller, e))
             .map(JobEntry::view)
             .ok_or(ShellError::NotFound)
     }
@@ -202,6 +228,7 @@ impl JobRegistry {
     /// Lists lightweight metadata for active and retained jobs newest-first.
     pub(crate) fn list(
         &self,
+        scope: Option<&ToolSessionScope>,
         caller: Option<CorrelationId>,
         limit: usize,
     ) -> Result<Vec<JobSummary>, ShellError> {
@@ -217,16 +244,16 @@ impl JobRegistry {
             .order
             .iter()
             .filter_map(|id| table.entries.get(id))
-            .filter(|entry| visible(caller, entry))
+            .filter(|entry| visible_to(scope, caller, entry))
             .take(cap)
             .map(JobEntry::summary)
             .collect())
     }
 
     /// Waits up to `timeout` for a job to finish without detaching or cancelling it.
-    /// Cancelling `cancellation` returns [`ShellError::Cancelled`] immediately.
     pub(crate) async fn wait(
         &self,
+        scope: Option<&ToolSessionScope>,
         caller: Option<CorrelationId>,
         cancellation: &Cancellation,
         id: JobId,
@@ -238,7 +265,7 @@ impl JobRegistry {
             let entry = table
                 .entries
                 .get(&id)
-                .filter(|e| visible(caller, e))
+                .filter(|e| visible_to(scope, caller, e))
                 .ok_or(ShellError::NotFound)?;
             match &entry.state {
                 JobState::Finished { .. } => return Ok(entry.view()),
@@ -262,12 +289,9 @@ impl JobRegistry {
     pub(crate) async fn shutdown(&self) {
         if let Ok(mut table) = self.table.lock() {
             table.shutting_down = true;
-            self.shutdown.cancel();
-            self.tasks.close();
-        } else {
-            self.shutdown.cancel();
-            self.tasks.close();
         }
+        self.shutdown.cancel();
+        self.tasks.close();
         self.tasks.wait().await;
         if let Ok(mut subs) = self.subscribers.lock() {
             subs.clear();

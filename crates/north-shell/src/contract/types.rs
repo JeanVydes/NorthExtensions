@@ -29,9 +29,15 @@ impl JobId {
         Self(Uuid::now_v7())
     }
 
+    /// Wraps an existing UUID as a [`JobId`].
+    #[must_use]
+    pub const fn from_uuid(id: Uuid) -> Self {
+        Self(id)
+    }
+
     /// Returns the underlying UUID (used as stable notification deduplication ID).
     #[must_use]
-    pub fn as_uuid(self) -> Uuid {
+    pub const fn as_uuid(self) -> Uuid {
         self.0
     }
 }

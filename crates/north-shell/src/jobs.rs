@@ -2,6 +2,7 @@
 
 mod control;
 mod notify;
+mod provider;
 #[cfg(test)]
 mod reaudit_tests;
 mod render;
@@ -13,6 +14,8 @@ use crate::config::ShellConfig;
 use crate::contract::{DetachOutcome, JobId, JobView, ShellError};
 use norte_core::{Cancellation, ToolContext, ToolOutput};
 use norte_tools::{ShellHandle, ShellMode, ShellRequest, ShellStart, ShellTool};
+use north_operation_api::jobs::JobLifecycle;
+use north_tools::context_scope::ToolSessionScope;
 pub(crate) use notify::NotificationHandle;
 use notify::Subscriber;
 use render::{bound_command, render_detached_view, render_with_job};
@@ -93,6 +96,12 @@ impl JobRegistry {
         };
         let call_id = context.call_id.map(|cid| cid.to_string());
         let command = bound_command(&request.script);
+        let owner = ToolSessionScope::from_context(context);
+        let lifecycle = if request.detach {
+            JobLifecycle::Detached
+        } else {
+            JobLifecycle::Foreground
+        };
         let handle = match self
             .tool
             .start(request, context, process_cancel.clone())
@@ -105,9 +114,11 @@ impl JobRegistry {
                 if let Ok(mut table) = self.lock_table() {
                     table.insert_failed(
                         job_id,
+                        owner,
                         context.correlation,
                         call_id,
                         command,
+                        lifecycle,
                         request.mode,
                         Arc::clone(&shared),
                         &self.config,
@@ -137,13 +148,16 @@ impl JobRegistry {
             } else {
                 let entry = JobEntry {
                     id,
+                    owner: owner.clone(),
                     correlation: context.correlation,
                     call_id,
                     command,
+                    lifecycle,
                     done_tx,
                     state: JobState::Running {
                         attached,
                         detached_ever: request.detach,
+                        cancelling: false,
                         mode: request.mode,
                         pid,
                         reader: Box::new(reader),
@@ -171,12 +185,14 @@ impl JobRegistry {
                 output: render_detached_view(id, &view)?,
             });
         }
-        self.await_attached(id, context, done_rx, detach_rx).await
+        self.await_attached(id, owner.as_ref(), context, done_rx, detach_rx)
+            .await
     }
 
     async fn await_attached(
         &self,
         id: JobId,
+        owner: Option<&ToolSessionScope>,
         context: &ToolContext,
         mut done_rx: watch::Receiver<Option<TerminalSnapshot>>,
         mut detach_rx: watch::Receiver<bool>,
@@ -202,13 +218,13 @@ impl JobRegistry {
                             output: render_with_job(id, &snap.output, snap.pid)?,
                         });
                     }
-                    let view = self.snapshot_or_done(id, &observer)?;
+                    let view = self.snapshot_or_done(id, owner, &observer)?;
                     return Ok(ShellToolResult {
                         output: render_detached_view(id, &view)?,
                     });
                 }
                 () = context.detached(), if self.config.background_enabled => {
-                    return self.finish_hot_detach(id, &observer);
+                    return self.finish_hot_detach(id, owner, &observer);
                 }
                 () = context.cancelled(), if !cancel_sent => {
                     cancel_sent = true;
@@ -223,9 +239,10 @@ impl JobRegistry {
     fn snapshot_or_done(
         &self,
         id: JobId,
+        owner: Option<&ToolSessionScope>,
         done_rx: &watch::Receiver<Option<TerminalSnapshot>>,
     ) -> Result<JobView, ShellError> {
-        if let Ok(view) = self.status(None, id) {
+        if let Ok(view) = self.status(owner, None, id) {
             return Ok(view);
         }
         let snap = done_rx.borrow().clone().ok_or(ShellError::NotFound)?;
@@ -235,9 +252,10 @@ impl JobRegistry {
     fn finish_hot_detach(
         &self,
         id: JobId,
+        owner: Option<&ToolSessionScope>,
         done_rx: &watch::Receiver<Option<TerminalSnapshot>>,
     ) -> Result<ShellToolResult, ShellError> {
-        match self.detach(None, id) {
+        match self.detach(owner, None, id) {
             Ok(DetachOutcome::Detached { job } | DetachOutcome::AlreadyDetached { job }) => {
                 Ok(ShellToolResult {
                     output: render_detached_view(id, &job)?,
