@@ -9,11 +9,40 @@ use crate::storage::jsonl::filesystem::{
 use crate::storage::jsonl::layout::Layout;
 use norte_core::BlobId;
 use north_conversations::{
-    ArtifactLimits, ConversationArtifactMeta, ConversationId, CorruptionReason, StorageOperation,
-    StoreError,
+    ConversationArtifactMeta, ConversationId, CorruptionReason, StorageOperation, StoreError,
 };
 use std::path::Path;
 use std::str::FromStr;
+
+pub(super) fn path_present(path: &Path) -> Result<bool, StoreError> {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(backend(StorageOperation::Open, error)),
+    }
+}
+
+pub(super) fn check_lowercase_blob_hex(
+    conversation: ConversationId,
+    hex: &str,
+) -> Result<BlobId, StoreError> {
+    let valid = hex.len() == 64
+        && hex
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    if !valid {
+        return Err(corrupt(conversation, CorruptionReason::UnexpectedFile));
+    }
+    BlobId::from_str(hex).map_err(|_| corrupt(conversation, CorruptionReason::UnexpectedFile))
+}
+
+pub(super) fn is_active_for_read(
+    layout: &Layout,
+    conversation: ConversationId,
+) -> Result<bool, StoreError> {
+    Ok(!path_present(&layout.retired_marker(conversation))?
+        && path_present(&layout.conversation_dir(conversation))?)
+}
 
 /// Validates every entry inside `<conversation_dir>/artifacts/`: plain files
 /// named `<64 lowercase hex>` or `<64 lowercase hex>.meta.json` only.
@@ -26,14 +55,7 @@ pub(crate) fn check_artifacts_entries(
         ensure_plain_file(&path)
             .map_err(|_| corrupt(conversation, CorruptionReason::UnexpectedFile))?;
         let hex = name.strip_suffix(".meta.json").unwrap_or(&name);
-        let valid_hex = hex.len() == 64
-            && hex
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-            && BlobId::from_str(hex).is_ok();
-        if !valid_hex {
-            return Err(corrupt(conversation, CorruptionReason::UnexpectedFile));
-        }
+        let _ = check_lowercase_blob_hex(conversation, hex)?;
     }
     Ok(())
 }
@@ -43,8 +65,11 @@ pub(crate) fn execute_list_artifacts(
     layout: &Layout,
     conversation: ConversationId,
 ) -> Result<Vec<ConversationArtifactMeta>, StoreError> {
+    if !is_active_for_read(layout, conversation)? {
+        return Ok(Vec::new());
+    }
     let artifacts_dir = layout.artifacts_dir(conversation);
-    if !artifacts_dir.exists() {
+    if !path_present(&artifacts_dir)? {
         return Ok(Vec::new());
     }
     ensure_plain_dir(&artifacts_dir)?;
@@ -53,43 +78,56 @@ pub(crate) fn execute_list_artifacts(
         let Some(hex) = name.strip_suffix(".meta.json") else {
             continue;
         };
-        let id = BlobId::from_str(hex)
-            .map_err(|_| corrupt(conversation, CorruptionReason::UnexpectedFile))?;
+        let id = check_lowercase_blob_hex(conversation, hex)?;
         let meta = read_verified_meta(
             conversation,
             &layout.artifact_meta_file(conversation, &id),
             id,
         )?;
+        let data_path = layout.artifact_data_file(conversation, &id);
+        ensure_plain_file(&data_path)
+            .map_err(|_| corrupt(conversation, CorruptionReason::Unreadable))?;
         entries.push(meta);
     }
     entries.sort_by_key(|m| m.id.to_hex());
     Ok(entries)
 }
 
-/// Deletes one artifact from `conversation/artifacts/` (meta commit marker first, then bytes).
+/// Deletes one artifact from `conversation/artifacts/` (meta commit marker first,
+/// directory synced before removing bytes so a crash can never leave a committed
+/// `.meta.json` pointing at deleted data).
 pub(crate) fn execute_delete_artifact(
     layout: &Layout,
     conversation: ConversationId,
     id: BlobId,
 ) -> Result<bool, StoreError> {
+    if !is_active_for_read(layout, conversation)? {
+        return Ok(false);
+    }
     let artifacts_dir = layout.artifacts_dir(conversation);
-    if !artifacts_dir.exists() {
+    if !path_present(&artifacts_dir)? {
         return Ok(false);
     }
     ensure_plain_dir(&artifacts_dir)?;
     let meta_path = layout.artifact_meta_file(conversation, &id);
-    if !meta_path.exists() {
+    if !path_present(&meta_path)? {
         return Ok(false);
     }
-    ensure_plain_file(&meta_path)?;
-    std::fs::remove_file(&meta_path).map_err(|error| backend(StorageOperation::Remove, error))?;
+    ensure_plain_file(&meta_path)
+        .map_err(|_| corrupt(conversation, CorruptionReason::UnexpectedFile))?;
     let data_path = layout.artifact_data_file(conversation, &id);
-    if data_path.exists() {
-        ensure_plain_file(&data_path)?;
+    let has_data = path_present(&data_path)?;
+    if has_data {
+        ensure_plain_file(&data_path)
+            .map_err(|_| corrupt(conversation, CorruptionReason::UnexpectedFile))?;
+    }
+    std::fs::remove_file(&meta_path).map_err(|error| backend(StorageOperation::Remove, error))?;
+    sync_dir(&artifacts_dir)?;
+    if has_data {
         std::fs::remove_file(&data_path)
             .map_err(|error| backend(StorageOperation::Remove, error))?;
+        sync_dir(&artifacts_dir)?;
     }
-    sync_dir(&artifacts_dir)?;
     Ok(true)
 }
 
@@ -101,10 +139,9 @@ pub(crate) fn copy_artifacts_into_staged(
     source: ConversationId,
     destination: ConversationId,
     staged_dir: &Path,
-    limits: ArtifactLimits,
 ) -> Result<(), StoreError> {
     let source_dir = layout.artifacts_dir(source);
-    if !source_dir.exists() {
+    if !path_present(&source_dir)? {
         return Ok(());
     }
     ensure_plain_dir(&source_dir)?;
@@ -116,7 +153,7 @@ pub(crate) fn copy_artifacts_into_staged(
     ensure_dir(&dest_dir)?;
     ensure_plain_dir(&dest_dir)?;
     for meta in metas {
-        let Some(record) = execute_get_artifact(layout, limits, source, meta.id)? else {
+        let Some(record) = execute_get_artifact(layout, source, meta.id)? else {
             return Err(corrupt(source, CorruptionReason::Unreadable));
         };
         let mut updated = record.meta;

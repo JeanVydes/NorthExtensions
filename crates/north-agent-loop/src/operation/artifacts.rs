@@ -165,6 +165,9 @@ pub(super) async fn prepare_message_artifacts(
         .limits
         .writer_wait
         .min(Duration::from_secs(30));
+    // Phase 1: resolve, verify SHA-256 digest, and check binding limits for ALL blobs
+    // BEFORE persisting any artifact so a late failure never writes partial unreferenced blobs.
+    let mut pending_puts: Vec<PutArtifact> = Vec::new();
     for media in &media_parts {
         let MediaSource::Blob(blob_id) = media.source else {
             continue;
@@ -177,23 +180,21 @@ pub(super) async fn prepare_message_artifacts(
             None
         };
         if let Some(bytes) = session_bytes {
+            if norte_core::BlobId::of(&bytes) != blob_id {
+                return Err(RuntimeError::Failed {
+                    message: "session artifact integrity check failed".to_owned(),
+                    retryable: false,
+                });
+            }
             let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
             check_media_against_binding(&binding, media, 1, Some(size))?;
-            let store = Arc::clone(&service.inner.services.conversations);
-            let put = PutArtifact {
+            pending_puts.push(PutArtifact {
                 conversation: req.conversation,
                 kind: media.kind,
                 mime: media.mime.clone(),
                 name: None,
                 bytes,
-            };
-            let wait = Wait::new(wait_timeout);
-            tokio::task::spawn_blocking(move || store.put_artifact(put, &wait))
-                .await
-                .map_err(|_| RuntimeError::OutcomeUnknown {
-                    message: "artifact persistence task failed".to_owned(),
-                })?
-                .map_err(map_store_error)?;
+            });
             continue;
         }
         // Not authorized in this session: allow ONLY if already durably owned by this conversation.
@@ -213,6 +214,17 @@ pub(super) async fn prepare_message_artifacts(
             });
         };
         check_media_against_binding(&binding, media, 1, Some(meta.bytes))?;
+    }
+    // Phase 2: persist all verified blobs only after the whole message passes validation.
+    for put in pending_puts {
+        let store = Arc::clone(&service.inner.services.conversations);
+        let wait = Wait::new(wait_timeout);
+        tokio::task::spawn_blocking(move || store.put_artifact(put, &wait))
+            .await
+            .map_err(|_| RuntimeError::OutcomeUnknown {
+                message: "artifact persistence task failed".to_owned(),
+            })?
+            .map_err(map_store_error)?;
     }
     Ok(())
 }

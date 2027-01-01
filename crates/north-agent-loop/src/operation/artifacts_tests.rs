@@ -160,6 +160,24 @@ async fn persists_reopens_isolates_and_enforces_model_capabilities() -> R {
         Err(RuntimeError::Failed { .. })
     ));
 
+    // 2b. Multi-attachment failure leaves conv_a completely untouched (no partial put).
+    let partial_parts = vec![
+        ordered_parts[1].clone(),
+        Part::Media(MediaPart::new(
+            MediaKind::Document,
+            MediaSource::Blob(BlobId::of(b"unauthorized-second-blob")),
+            MimeType::new("application/pdf")?,
+        )),
+    ];
+    let partial_err = prepare_message_artifacts(
+        &service,
+        &invocation("alice", session_a.clone())?,
+        &blob_req(conv_a, partial_parts, Some("mm"))?,
+    )
+    .await;
+    assert!(matches!(partial_err, Err(RuntimeError::Denied { .. })));
+    assert_eq!(store_arc.list_artifacts(conv_a, &wait)?.len(), 0);
+
     // 3. Authorized session A persists PNG + PDF into conv_a/artifacts/.
     prepare_message_artifacts(
         &service,

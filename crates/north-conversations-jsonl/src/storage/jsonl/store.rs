@@ -256,7 +256,7 @@ impl ConversationStore for JsonlStore {
         let Some(_guard) = self.read_guard(conversation, wait)? else {
             return Ok(None);
         };
-        artifacts::execute_get_artifact(&self.layout, self.artifact_limits, conversation, id)
+        artifacts::execute_get_artifact(&self.layout, conversation, id)
     }
 
     fn artifact_meta(

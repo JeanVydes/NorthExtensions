@@ -8,6 +8,9 @@
 //! then write/sync/rename metadata last so a crash before metadata rename leaves
 //! an ignored orphan data file that is self-healed on retry.
 
+use crate::storage::jsonl::artifacts_ops::{
+    check_lowercase_blob_hex, is_active_for_read, path_present,
+};
 use crate::storage::jsonl::filesystem::{
     backend, create_exclusive, ensure_dir, ensure_plain_dir, ensure_plain_file, entry_names,
     open_read, rename_no_overwrite, sync_dir, write_and_sync,
@@ -21,7 +24,6 @@ use north_conversations::{
 };
 use std::io::Read;
 use std::path::Path;
-use std::str::FromStr;
 
 pub(super) fn corrupt(conversation: ConversationId, reason: CorruptionReason) -> StoreError {
     StoreError::Corrupt(ConversationIssue {
@@ -32,14 +34,14 @@ pub(super) fn corrupt(conversation: ConversationId, reason: CorruptionReason) ->
     })
 }
 
-fn ensure_active_conversation(
+pub(super) fn ensure_active_conversation(
     layout: &Layout,
     conversation: ConversationId,
 ) -> Result<(), StoreError> {
-    if layout.retired_marker(conversation).exists() {
+    if path_present(&layout.retired_marker(conversation))? {
         return Err(StoreError::RetiredConversation { conversation });
     }
-    if !layout.conversation_dir(conversation).exists() {
+    if !path_present(&layout.conversation_dir(conversation))? {
         return Err(StoreError::NotFound { conversation });
     }
     Ok(())
@@ -49,6 +51,7 @@ fn read_all_bounded(
     conversation: ConversationId,
     path: &Path,
     max_bytes: usize,
+    overflow_reason: CorruptionReason,
 ) -> Result<Vec<u8>, StoreError> {
     let file = open_read(path)?;
     let mut out = Vec::new();
@@ -59,7 +62,7 @@ fn read_all_bounded(
         .read_to_end(&mut out)
         .map_err(|error| backend(StorageOperation::Read, error))?;
     if out.len() > max_bytes {
-        return Err(corrupt(conversation, CorruptionReason::InvalidMetadata));
+        return Err(corrupt(conversation, overflow_reason));
     }
     Ok(out)
 }
@@ -69,7 +72,12 @@ pub(super) fn read_verified_meta(
     path: &Path,
     expected_id: BlobId,
 ) -> Result<ConversationArtifactMeta, StoreError> {
-    let raw = read_all_bounded(conversation, path, 64 * 1024)?;
+    let raw = read_all_bounded(
+        conversation,
+        path,
+        64 * 1024,
+        CorruptionReason::InvalidMetadata,
+    )?;
     let meta: ConversationArtifactMeta = serde_json::from_slice(&raw)
         .map_err(|_| corrupt(conversation, CorruptionReason::InvalidMetadata))?;
     if meta.id != expected_id || meta.conversation != conversation {
@@ -89,8 +97,7 @@ fn scan_artifact_usage(
         let Some(hex) = name.strip_suffix(".meta.json") else {
             continue;
         };
-        let id = BlobId::from_str(hex)
-            .map_err(|_| corrupt(conversation, CorruptionReason::UnexpectedFile))?;
+        let id = check_lowercase_blob_hex(conversation, hex)?;
         let meta = read_verified_meta(
             conversation,
             &layout.artifact_meta_file(conversation, &id),
@@ -128,17 +135,26 @@ pub(crate) fn execute_put_artifact(
     }
     let id = BlobId::of(&request.bytes);
     let artifacts_dir = layout.artifacts_dir(conversation);
-    if !artifacts_dir.exists() {
+    if !path_present(&artifacts_dir)? {
         ensure_dir(&artifacts_dir)?;
-        sync_dir(&layout.conversation_dir(conversation))?;
     }
     ensure_plain_dir(&artifacts_dir)?;
+    sync_dir(&layout.conversation_dir(conversation))?;
 
     let data_path = layout.artifact_data_file(conversation, &id);
     let meta_path = layout.artifact_meta_file(conversation, &id);
-    if meta_path.exists() {
+    if path_present(&meta_path)? {
         let meta = read_verified_meta(conversation, &meta_path, id)?;
-        let existing = read_all_bounded(conversation, &data_path, limits.max_artifact_bytes)?;
+        if !path_present(&data_path)? {
+            return Err(corrupt(conversation, CorruptionReason::Unreadable));
+        }
+        let max_len = usize::try_from(meta.bytes).map_err(|_| StoreError::Overflow)?;
+        let existing = read_all_bounded(
+            conversation,
+            &data_path,
+            max_len,
+            CorruptionReason::DigestMismatch,
+        )?;
         if u64::try_from(existing.len()).ok() != Some(meta.bytes) || BlobId::of(&existing) != id {
             return Err(corrupt(conversation, CorruptionReason::DigestMismatch));
         }
@@ -191,28 +207,33 @@ pub(crate) fn execute_put_artifact(
 /// Reads and verifies one artifact strictly from `conversation/artifacts/`.
 pub(crate) fn execute_get_artifact(
     layout: &Layout,
-    limits: ArtifactLimits,
     conversation: ConversationId,
     id: BlobId,
 ) -> Result<Option<ArtifactRecord>, StoreError> {
+    if !is_active_for_read(layout, conversation)? {
+        return Ok(None);
+    }
     let artifacts_dir = layout.artifacts_dir(conversation);
-    if !artifacts_dir.exists() {
+    if !path_present(&artifacts_dir)? {
         return Ok(None);
     }
     ensure_plain_dir(&artifacts_dir)?;
     let meta_path = layout.artifact_meta_file(conversation, &id);
-    if !meta_path.exists() {
+    if !path_present(&meta_path)? {
         return Ok(None);
     }
     let meta = read_verified_meta(conversation, &meta_path, id)?;
     let data_path = layout.artifact_data_file(conversation, &id);
-    if !data_path.exists() {
+    if !path_present(&data_path)? {
         return Err(corrupt(conversation, CorruptionReason::Unreadable));
     }
-    let max_len = usize::try_from(meta.bytes)
-        .map_err(|_| StoreError::Overflow)?
-        .max(limits.max_artifact_bytes);
-    let bytes = read_all_bounded(conversation, &data_path, max_len)?;
+    let max_len = usize::try_from(meta.bytes).map_err(|_| StoreError::Overflow)?;
+    let bytes = read_all_bounded(
+        conversation,
+        &data_path,
+        max_len,
+        CorruptionReason::DigestMismatch,
+    )?;
     if u64::try_from(bytes.len()).ok() != Some(meta.bytes) || BlobId::of(&bytes) != id {
         return Err(corrupt(conversation, CorruptionReason::DigestMismatch));
     }
@@ -225,13 +246,16 @@ pub(crate) fn execute_artifact_meta(
     conversation: ConversationId,
     id: BlobId,
 ) -> Result<Option<ConversationArtifactMeta>, StoreError> {
+    if !is_active_for_read(layout, conversation)? {
+        return Ok(None);
+    }
     let artifacts_dir = layout.artifacts_dir(conversation);
-    if !artifacts_dir.exists() {
+    if !path_present(&artifacts_dir)? {
         return Ok(None);
     }
     ensure_plain_dir(&artifacts_dir)?;
     let meta_path = layout.artifact_meta_file(conversation, &id);
-    if !meta_path.exists() {
+    if !path_present(&meta_path)? {
         return Ok(None);
     }
     let meta = read_verified_meta(conversation, &meta_path, id)?;

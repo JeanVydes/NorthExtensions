@@ -125,7 +125,6 @@ pub(crate) fn execute_fork(
         source_conversation,
         destination,
         &staged.dir,
-        north_conversations::ArtifactLimits::default(),
     ) {
         discard_staged(layout, &staged);
         return Err(error);

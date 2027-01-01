@@ -238,6 +238,18 @@ fn limits_empty_orphan_healing_tamper_and_unexpected_entries() -> R {
     ));
     std::fs::remove_file(&rogue)?;
 
+    // Dangling symlink for meta or payload must fail closed (never appear absent).
+    #[cfg(unix)]
+    {
+        let dead_id = BlobId::of(b"dangling-symlink-target");
+        let dead_meta = art_dir.join(format!("{}.meta.json", dead_id.to_hex()));
+        std::os::unix::fs::symlink(temp.path().join("nonexistent-target"), &dead_meta)?;
+        assert!(store.get_artifact(conv, dead_id, &wait()).is_err());
+        assert!(store.artifact_meta(conv, dead_id, &wait()).is_err());
+        assert!(store.delete_artifact(conv, dead_id, &wait()).is_err());
+        std::fs::remove_file(&dead_meta)?;
+    }
+
     // Orphan data file without .meta.json (crash before meta rename) is ignored and self-heals.
     let orphan_bytes = b"orphan!".to_vec();
     let orphan_id = BlobId::of(&orphan_bytes);
